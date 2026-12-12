@@ -1,3 +1,6 @@
+import { followReach } from './reach.ts'
+import { standInFor } from './savedApp.ts'
+
 /** Where the service serves the worker (web/bundle.ts, OFFLINE_WORKER). */
 export const WORKER_URL = '/sw.js'
 
@@ -14,9 +17,31 @@ export function openedFromAfar(hostname: string): boolean {
   return !THIS_MAC.has(hostname)
 }
 
-/** Starts the worker that keeps the app for when the Mac is out of reach (savedApp.ts). */
+/**
+ * The reads this page has made so far that the worker keeps, each address once. A worker that has
+ * just taken the page over was not there to keep their answers, so the page asks for them once more.
+ */
+export function readsSoFar(
+  loaded: ReadonlyArray<Pick<PerformanceResourceTiming, 'name' | 'initiatorType'>>,
+  origin: string,
+): string[] {
+  const kept = (address: string): boolean =>
+    standInFor({ method: 'GET', url: address, mode: 'cors', destination: '', headers: new Headers() }, origin)?.read ===
+    true
+  return [...new Set(loaded.filter((entry) => entry.initiatorType === 'fetch').map((entry) => entry.name))].filter(kept)
+}
+
+/** Starts the worker that keeps the app for when the Mac is out of reach (savedApp.ts), and listens to it. */
 export function keepAppInReach(): void {
-  if (!openedFromAfar(location.hostname) || !('serviceWorker' in navigator)) return
+  if (!('serviceWorker' in navigator)) return
+  followReach()
+  // A page open while its worker starts, or is replaced, read everything before that worker could keep it.
+  // Without this, a first visit would leave nothing but the day saved until the app is opened again.
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    const loaded = performance.getEntriesByType('resource') as PerformanceResourceTiming[]
+    for (const address of readsSoFar(loaded, location.origin)) void fetch(address).catch(() => {})
+  })
+  if (!openedFromAfar(location.hostname)) return
   // A worker that fails to start costs nothing: the page works as before and the next visit tries again.
   navigator.serviceWorker.register(WORKER_URL).catch(() => {})
 }

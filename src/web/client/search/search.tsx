@@ -370,10 +370,13 @@ function Preview({
 export function SearchWorkspace({
   route,
   onNavigate,
+  notice,
   children,
 }: {
   route: string
   onNavigate: (href: string) => void
+  /** A line for every screen, shown above the page */
+  notice?: ReactNode
   children: ReactNode
 }) {
   const full = route.split('?')[0] === '/search'
@@ -667,6 +670,7 @@ export function SearchWorkspace({
           )}
         </div>
       </header>
+      {notice}
       <div className="sky-workspace-page" inert={(opened && sheet) || undefined}>
         {full ? (
           <main className="sky-search-page">

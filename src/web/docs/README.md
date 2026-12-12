@@ -1,6 +1,6 @@
 ---
 created: 2026-09-03
-updated: 2026-12-11
+updated: 2026-12-12
 ---
 
 # The web app's shell and client
@@ -278,23 +278,33 @@ The note `2026-11-26-the-phone-gets-a-bar.md` tells why the drawer went.
 
 A phone, or a second computer, opens Sky from the Mac that runs it.
 On a plane, or with the Mac asleep, nothing answers, and without a saved copy the app does not open at all.
-A service worker keeps the last shell, script, and stylesheet the Mac served, and each day as a page last read it,
-and hands them back then.
+A service worker keeps the last shell, script, and stylesheet the Mac served, and the Mac's last answer to each
+thing a page read, and hands them back then.
 `client/offline/worker.ts` is the worker; `savedApp.ts` beside it holds the rule.
 
 - **The app is kept.** The shell at `/` and the two files it loads.
   Every page starts from the same shell, so that one copy stands in for any page's address, and the client routes as usual.
   A test in `bundle_test.ts` fails when the shell loads a file the worker does not keep.
-- **The day is kept.** The Mac's last good answer to `/day` and to each `/day/<date>` a page has read.
-  The worker reads the open day once as it starts, because the page that starts it has already read its day.
-  A date this device never opened has nothing saved, and its page stays empty.
+- **What pages read is kept.** Every read a page makes with `fetch` is kept as the Mac last answered it, by its
+  address with its query: the day, a document, a report.
+  Only page data is kept: an answer that is JSON, not an error, and not longer than a page's data ever is.
+  An answer that has not changed since it was last kept is not written again, since pages ask over and over.
+  A screen this device never opened has nothing saved, and shows its own failure.
+- **What is not kept.** Reads that are only true the moment they are made: the clock, the service's state, the day
+  review's prompt, and the lists of running chats and imports.
+  A copy of one would be wrong.
+  Reads whose address says they are about how an account signs in.
+  Pictures, sound, streams of events and parts of files, which the worker leaves to the browser.
+- **A first visit is enough.** The worker reads the open day once as it starts, and a page that a worker has just
+  taken over asks again for the reads it had already made (`register.ts`), because none of them passed the worker.
 - **The Mac's answer wins.** The script has one fixed address and is rebuilt when the client's source changes.
   A copy handed out first would be an older app.
   The copy stands in only when a request fails, or when the Mac stays silent.
+  Most answers come within a second, and then no copy is looked at and nothing else is asked.
 - **Slow is not gone.** A time limit on the request itself cannot tell a sleeping Mac from one that is rebuilding the
   script or writing a long document.
-  The worker sends a small request beside the real one, for the manifest, and gives up only when that gets no answer
-  in three seconds.
+  Past that second the worker sends a small request beside the real one, for the manifest, and gives up only when
+  three seconds have gone by with no answer to either.
   An answer of any kind means the real one is worth waiting for.
   That word is kept for five seconds, so the requests of one page load wait out a silent Mac once.
   A request that fails outright is not remembered: the next one fails as fast, and a Mac that is back is heard at once.
@@ -303,26 +313,34 @@ and hands them back then.
   On the Mac the service is next door, and a saved copy there would only hide a restart behind an older app.
 - **Two places.** The app's own files stay in the browser's store for a site's pages and scripts.
   What comes from the notebook is kept as files in the browser's private file system (OPFS), under `answers/`:
-  one file per address, `answers/day_2030-04-08.json`.
-  Writing there from a worker needs Safari 26 or later on an iPhone; on an older one no day is kept and the app
+  one file per address, named for it, `answers/day_2030-04-08~<print>.answer`.
+  A file opens with its address on a line of its own, and is read back only for that address.
+  Past 1,500 answers, the ones not refreshed for the longest make room.
+  Writing there from a worker needs Safari 26 or later on an iPhone; on an older one nothing is kept and the app
   still opens.
-- **A saved day says so.** The worker marks a day it hands back (`x-sky-saved`).
+- **Every screen says so.** The worker tells a page, once, when what it reads stops coming from the Mac, and once
+  when it does again (`client/offline/reach.ts`).
+  A page opened later is told at its own first read.
+  The shell shows "Can't reach your Mac · showing what was saved" above every screen
+  (`client/shell/OutOfReachStrip.tsx`), through the workspace's `notice` slot.
+  A read the page itself gave up on says nothing about the Mac.
+  Changes made on those screens still go to the Mac and fail without it; only the day keeps them for later.
+- **A saved day says it itself.** The worker marks every saved answer it hands back (`x-sky-saved`).
   `client/day/dayState.ts` carries the mark as `saved`, and the day page shows "Can't reach your Mac · saved 14:40"
-  (`OutOfReachLine.tsx`) with everything that needs the Mac turned off: editing or deleting a row, organizing,
-  ranking, Most important, Needs response, the Next lists.
+  (`OutOfReachLine.tsx`) in place of the shell's line, with everything that needs the Mac turned off: editing or
+  deleting a row, organizing, ranking, Most important, Needs response, the Next lists.
   The time is the Mac's: each day answer carries `asOf`, the notebook clock when it was built, so the page does no
   clock arithmetic of its own.
   A day the Mac itself gave the page stays on screen when it is at least as new as the copy, and takes the mark.
   The page hears the Mac again through the notebook-changes connection and reads the day afresh; the mark goes
   with that answer.
-- **Nothing else yet.** The worker leaves every other request alone, so the rest of a page shows its own loading
-  or failure state until the Mac answers.
 
 The worker is a second entry of the same Bun build: a plain script with nothing exported, which is how a browser
 loads a worker by default.
 It is served at `/sw.js`, because a worker may answer only for pages at or below its own address.
 `service/handler/http-offline-open-e2e_test.ts` opens the app and Today through an address that passes, refuses,
-or swallows connections; `http-offline-changes-e2e_test.ts` ticks and adds through it.
+or swallows connections; `http-offline-changes-e2e_test.ts` ticks and adds through it, and
+`http-offline-screens-e2e_test.ts` opens a document and other screens.
 
 ### A tick or a new row made out of reach
 

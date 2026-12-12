@@ -48,6 +48,7 @@ import { messageRouteOf } from './messages/messageRoute.ts'
 import { NoteMain } from './notes/NoteMain.tsx'
 import { noteRouteOf } from './notes/noteRoute.ts'
 import { keepAppInReach } from './offline/register.ts'
+import { useOutOfReach } from './offline/useOutOfReach.ts'
 import { OutboxMain } from './outbox/outbox.tsx'
 import { outboxItemOf, outboxLegacyItemPath } from './outbox/outboxRoutes.ts'
 import { PeopleMain, peopleRouteOf } from './people/people.tsx'
@@ -75,6 +76,7 @@ import { DayNav } from './shell/DayNav.tsx'
 import { DaysSheet } from './shell/DaysSheet.tsx'
 import { moreDestinations } from './shell/moreDestinations.ts'
 import { MorePanel } from './shell/MorePanel.tsx'
+import { OutOfReachStrip } from './shell/OutOfReachStrip.tsx'
 import { RestartPending } from './shell/serviceStatus.tsx'
 import { SidebarIcon } from './shell/sidebarIcon.tsx'
 import { SidebarUtilities } from './shell/sidebarUtilities.tsx'
@@ -270,6 +272,8 @@ function Canvas() {
       .sort(),
   ].join('\u0000')
   const { day, applyView: applyDayView } = useDay(dayYmd, dayRefreshKey)
+  // The Mac is out of reach and the screens show what this device saved; every screen says so.
+  const outOfReach = useOutOfReach()
   const clock = useClockNow()
   // This week, for the sidebar: the day waiting to start, and whether next week has a plan.
   const { view: thisWeek, reload: reloadWeek } = useWeek('')
@@ -737,7 +741,11 @@ function Canvas() {
         </div>
       </nav>
 
-      <SearchWorkspace route={path + search} onNavigate={navigate}>
+      <SearchWorkspace
+        route={path + search}
+        onNavigate={navigate}
+        notice={outOfReach && !(onDayPage && day?.saved) ? <OutOfReachStrip /> : null}
+      >
         {explorerFile !== null ? (
           <DocView
             file={explorerFile}

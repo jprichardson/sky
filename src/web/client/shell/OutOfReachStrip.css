@@ -1,0 +1,23 @@
+/* The line above every screen while the Mac is out of reach. It reads like the day's own line under its date. */
+.sky-out-of-reach {
+  flex: none;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  padding: 10px 48px 0;
+  font-size: 14px;
+  line-height: 1.4;
+  color: var(--sky-dim);
+}
+
+.sky-out-of-reach > :first-child {
+  font-weight: 600;
+  color: var(--sky-amber);
+}
+
+@media (max-width: 900px) {
+  .sky-out-of-reach {
+    padding: 10px 14px 0;
+  }
+}

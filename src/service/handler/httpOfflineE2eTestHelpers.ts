@@ -50,3 +50,25 @@ export async function startWorker(page: Page): Promise<void> {
     await navigator.serviceWorker.ready
   }, WORKER_URL)
 }
+
+/** Waits until the worker has kept an answer to an address that starts as given. */
+export async function keptAnswerTo(page: Page, address: string): Promise<void> {
+  // Asked again from here until it is true: a page-side wait does not wait for a check that reads files.
+  for (let tries = 0; tries < 300; tries++) {
+    const kept = await page.evaluate(async (wanted) => {
+      try {
+        const folder = await (await navigator.storage.getDirectory()).getDirectoryHandle('answers')
+        for await (const handle of (folder as unknown as { values(): AsyncIterable<FileSystemFileHandle> }).values()) {
+          // An answer's file opens with the address it answers.
+          if ((await (await handle.getFile()).text()).startsWith(wanted)) return true
+        }
+      } catch {
+        // Nothing has been kept yet.
+      }
+      return false
+    }, address)
+    if (kept) return
+    await page.waitForTimeout(100)
+  }
+  throw new Error(`The worker kept no answer to ${address}.`)
+}
