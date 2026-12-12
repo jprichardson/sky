@@ -324,7 +324,8 @@ Open **Context** in a chat to see which files Sky brought in.
 
 ## Getting started
 
-Follow the [macOS installation guide](docs/INSTALL.md) to create your notebook and open **Today** in your browser.
+Follow the [macOS](docs/INSTALL.md#macos) or [headless Linux](docs/INSTALL.md#headless-linux) installation guide
+to create your notebook and open **Today** in your browser.
 Sky runs from a Git clone with [Bun](https://bun.sh).
 
 If you use a coding agent, give it this prompt.

@@ -1,15 +1,20 @@
 ---
 created: 2026-09-05
-updated: 2026-12-06
+updated: 2026-12-12
 ---
 
 # The service process
 
-`bin/sky-service` is what launchd runs: it takes the lock, finds bun, and
+On macOS, launchd runs `bin/sky-service`. It takes the lock, finds Bun, and
 starts `commands/all/service/start.ts` in a loop. The service exits with
 code 3 when it wants to start again, and the loop starts it; any other exit
 ends the loop and launchd's KeepAlive starts the launcher over. Each start
 gets its own pair of logs under `/tmp/sky-service/`.
+
+On [Linux](../../../docs/INSTALL.md#headless-linux), systemd supervises the launcher per user and captures its output.
+The launcher handles exit code 3 itself so a code refresh leaves running workers alone.
+It can also run in the foreground without systemd.
+Linux notebook watchers poll metadata because recursive Bun file watches can miss changes under load.
 
 ## Restarts wait for idle
 

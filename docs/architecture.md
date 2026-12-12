@@ -14,7 +14,7 @@ rather than the code, read [Overview](overview.md) first.
 sky/
   bin/
     sky                    # CLI entry point — the thing you symlink onto your PATH
-    sky-service            # service launcher, invoked by launchd
+    sky-service            # service launcher for launchd, systemd or foreground use
   services/                # launchd plist templates ({{HOME}}-style placeholders)
   docs/                    # this documentation
   extensions/
@@ -113,7 +113,8 @@ inside `src/`.
 
 ## The service
 
-`src/service/` runs as a launchd agent and serves the web app at `http://127.0.0.1:9999/` by default.
+`src/service/` serves the web app at `http://127.0.0.1:9999/` by default.
+It runs under launchd on macOS and as a systemd user service or foreground process on [Linux](INSTALL.md#headless-linux).
 The browser loads the [React client](../src/web/docs/README.md) and talks to routes in `src/service/handler/`.
 
 It keeps document stores in memory so that queries over the notebook are instant instead of

@@ -1,31 +1,29 @@
 ---
 created: 2026-08-11
-updated: 2026-09-09
+updated: 2026-12-12
 ---
 
 # Dependencies
 
 What Sky needs installed, and what breaks if it isn't there.
 
-Sky shells out to a handful of external programs. Four are required; the rest are
-per-feature and only matter if you use the feature. Nothing here is bundled — Sky
-runs from a git clone and calls what's already on your machine.
+Sky runs from a git clone and uses programs installed on the machine.
+Some features need additional tools.
 
 ## Required
 
-Without these, Sky does not run at all. Setup is in [INSTALL.md](INSTALL.md).
+Setup instructions are in [INSTALL.md](INSTALL.md).
 
 | Requirement | Why | Check |
 |---|---|---|
-| macOS | The service is launchd-based, and several commands call macOS-only tools | `uname` → `Darwin` |
-| [Bun](https://bun.sh) 1.4+ | Runtime, package manager, test runner | `bun --version` |
+| macOS or Linux | Desktop integrations on macOS, [headless operation](INSTALL.md#headless-linux) on Linux | `uname` → `Darwin` or `Linux` |
+| [Bun](https://bun.sh) 1.4.4 | Runtime, package manager, test runner | `bun --version` |
 | git | Cloning and updating the repo. On macOS it arrives with Apple's Command Line Tools; [INSTALL.md step 2](INSTALL.md#2-install-git) walks through the install dialog | `xcode-select -p` on macOS, then `git --version` |
-| An AI provider API key | Journaling questions, `ai:chat`, summaries | see INSTALL.md step 6 |
 
-An editor is a soft requirement: every `*:new` and `*:open` command hands the file
-to one. Sky resolves it from the `EDITOR` (or `VISUAL`) environment variable, so
-`export EDITOR=code` in your shell profile is what makes those commands open
-anything.
+AI features such as journaling questions, `ai:chat` and summaries need a provider key.
+See [step 6](INSTALL.md#6-prepare-the-ai-connections).
+On a desktop, set `EDITOR` or `VISUAL` for commands that open files.
+Headless mode skips automatic editor launches.
 
 ## Optional — install yourself
 
@@ -83,7 +81,7 @@ and are worth knowing about before you go debugging:
 
 ## Bundled with macOS
 
-These need no installation, but they are the concrete reason Sky is macOS-only.
+The commands below use Mac-specific tools and may be unavailable on Linux.
 Listed so a port has a checklist rather than a surprise.
 
 | Tool | Used for |

@@ -5,27 +5,101 @@ updated: 2026-12-12
 
 # Installing Sky
 
-> **Reading this as an AI coding agent?** Good — that's the intended path. Read the whole
-> file first, then execute the numbered steps in order. Each step ends with a verification
-> command and the output it must produce. If a verification fails, stop and report which
-> step failed and what it printed; do not improvise past it. One step (2, on a fresh Mac)
-> needs the person to click through a system dialog you cannot see; the step says exactly
-> what to tell them — wait for them rather than working around it. Check `uname` before
-> step 1: if the machine is not a Mac, tell the person this guide is untested there and let
-> them decide whether to continue. Never overwrite an existing `~/.sky/config.jsonc` or an
-> existing notebook directory without asking.
+> **Installing for someone else?** Check `uname` first.
+> On Linux, follow [Headless Linux](#headless-linux).
+> On macOS, follow the numbered steps in order and verify each one.
+> Step 2 on a fresh Mac may require the person to accept a system dialog.
+> Never overwrite an existing `~/.sky/config.jsonc` or notebook directory without asking.
 
 Sky is **not published to npm**. There is no `npm i -g sky`. It runs from a git clone on
 [Bun](https://bun.sh), and `bin/sky` is a shell launcher you put on your `PATH`. This is
 deliberate: Sky reads and writes your entire notebook, and you should be able to read every
 line of what does that.
 
-**Sky is macOS-only for now.** It is developed, run, and tested on a Mac, and this guide
-assumes one. It has not been tested on Windows or Linux. Parts of the CLI are plain bash
-and Bun and may work on Linux; the background service is launchd-based and a handful of
-commands call macOS-only tools, so expect gaps. Windows is untried entirely. Supporting
-both is planned — in time this gets fixed — but today, if you are not on a Mac, you are
-off the tested path.
+## Headless Linux
+
+Use a dedicated Linux user or VM to give Sky its own notebook, accounts and settings.
+The CLI, web app, file watcher and scheduled commands run without a desktop session.
+Commands that depend on Apple apps, Mac idle detection or interactive editing still need a desktop.
+
+For a local test with Lima, create a guest without mounting your home directory.
+Run this command on the Mac.
+
+```bash
+limactl start --name=sky-test --mount-none --containerd=none template:ubuntu-24.04
+```
+
+To test local changes before pushing them, run this optional step at the root of your checkout on the Mac.
+It copies the app sources and lockfiles into a new directory and leaves gitignored files such as `src/.env` behind.
+
+```bash
+git ls-files -z --cached --others --exclude-standard -- bin services packages src .bun-version bun.lock package.json |
+  COPYFILE_DISABLE=1 tar --no-mac-metadata --no-xattrs -czf - --null -T - |
+  limactl shell --workdir=/tmp sky-test bash -ec 'mkdir ~/sky-app && tar -xzf - -C ~/sky-app'
+```
+
+Open a guest shell and run the rest of the Linux instructions there.
+
+```bash
+limactl shell --workdir=/tmp sky-test
+```
+
+On Ubuntu 24.04, install the runtime and use a separate directory for the code.
+If you already have the source, use that checkout in place of the clone.
+
+```bash
+sudo apt-get update
+sudo apt-get install -y curl git unzip
+curl -fsSL https://bun.sh/install | bash -s "bun-v1.4.4"
+export PATH="$HOME/.bun/bin:$HOME/sky-app/bin:$PATH"
+if [ ! -d ~/sky-app ]; then git clone https://github.com/skywrite/sky.git ~/sky-app; fi
+cd ~/sky-app
+test "$(bun --version)" = "$(cat .bun-version)" || exit 1
+(cd src && bun install --frozen-lockfile)
+bun install --frozen-lockfile
+```
+
+Keep the `PATH` line in your shell profile for future sessions.
+For a new notebook, choose the timezone whose midnight should start the next day.
+Use a different port from any Sky already running on the Mac.
+
+```bash
+sky init --headless --timezone America/Chicago --port 10000
+sky services sky-service --load
+sky services
+sky util:now
+curl -fsS --retry 10 --retry-connrefused --retry-delay 1 http://127.0.0.1:10000/clock/_api/now
+```
+
+The service should show as running, and the two clocks should agree.
+Open [Today](http://127.0.0.1:10000/) through Lima's localhost forwarding or an SSH tunnel.
+Sky listens on loopback.
+Without a systemd user session, run `~/sky-app/bin/sky-service` in the foreground in place of the two service commands.
+
+- Omitting `--timezone` follows the Linux system timezone, which may be UTC even on a local VM.
+  Use `--timezone UTC` to pin UTC. The default port is 9999.
+  Each day starts at local midnight without waiting for user activity.
+  After downtime, Sky starts the current day and leaves skipped dates alone.
+- `sky init --headless` skips prompts and refuses to replace an existing configuration.
+  To use an existing notebook, set `"headless": true` and optionally `"timezone": "America/Chicago"`
+  in `~/.sky/config.jsonc`. Keep any custom `commands.day.start` list compatible with the guest.
+  Run `sky services sky-service --load` to install a missing user unit.
+- To start at boot and continue after logout, enable lingering with `sudo loginctl enable-linger "$USER"`.
+  The VM must be running for scheduled commands to execute.
+  Use `sky services sky-service --restart` after config changes.
+  Run `sky services sky-service --unload` to stop and disable the service.
+- View logs with `journalctl --user -u sky-service`.
+  If the guest restricts access to its journal, use
+  `sudo journalctl _SYSTEMD_USER_UNIT=sky-service.service _UID="$(id -u)"`.
+- For AI features, put the relevant provider keys in the guest's private `src/.env` as described in
+  [step 6](#6-prepare-the-ai-connections). Both launchers read it.
+  Keep account credentials and browser profiles separate from your personal notebook.
+- For browser tasks, run `bunx --no-install playwright install --with-deps chromium` from `src/`.
+  Sky uses a persistent profile. Keep the Chromium sandbox enabled.
+  If Ubuntu restricts user namespaces, grant access to the Playwright Chromium executable
+  as shown in the [browser CI job](../.github/workflows/tests.yml).
+
+## macOS
 
 Budget about five minutes — plus the Command Line Tools download in step 2 if the Mac has
 never had them, which is the one slow part.
@@ -34,7 +108,7 @@ never had them, which is the one slow part.
 
 | Requirement | Why | Check |
 |---|---|---|
-| macOS | The only tested platform — see above | `uname` → `Darwin` |
+| macOS | Desktop integrations and launchd | `uname` → `Darwin` |
 | [Bun](https://bun.sh) 1.4.4 (pinned) | Runtime, package manager, test runner | `bun --version` → `1.4.4` |
 | git | Cloning and updating the repo | step 2 — on a fresh Mac, do not run `git` blind |
 | API keys for AI features | Chat, drafting, journal questions, and summaries | see steps 6 and 9 |
@@ -123,10 +197,6 @@ currently available from the Software Update server`, Apple is not serving the t
 this macOS version. The person signs in at <https://developer.apple.com/download/all/>,
 downloads "Command Line Tools for Xcode" matching their macOS, and runs the `.pkg`. Then
 re-run `xcode-select -p`.
-
-**Linux / Windows.** Untested, as noted at the top. Linux: `sudo apt install git`
-(Debian/Ubuntu) or the distro equivalent. Windows: Git for Windows from
-<https://git-scm.com/download/win>. The rest of this guide assumes a POSIX shell.
 
 **Verify:**
 
@@ -267,10 +337,9 @@ ls ~/Sky
 
 ## 8. Start your first day
 
-For a fresh public clone, set `commands.day.start` in `~/.sky/config.jsonc` to the following list.
-The default also tries to run `prices:all:fetch`, which isn't included in this repo, and `util:weather`,
-which needs location and weather setup.
-Either can prevent the day from starting.
+New installations start with the built-in recurring task update.
+Older configurations may try to run `prices:all:fetch` or `util:weather` without the required tools or location.
+If these prevent startup, use the following list in `~/.sky/config.jsonc`.
 
 ```jsonc
 "commands": {
