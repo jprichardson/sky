@@ -40,7 +40,10 @@ export const NBFS_LAYOUT = skyConfig.nbfs.layout
 
 export const DIR_HOME = os.homedir()
 export const DIR_DESKTOP = path.join(DIR_HOME, 'Desktop')
-export const DIR_USER_SERVICES = path.join(DIR_HOME, 'Library', 'LaunchAgents')
+export const DIR_USER_SERVICES =
+  process.platform === 'linux'
+    ? path.join(process.env.XDG_CONFIG_HOME || path.join(DIR_HOME, '.config'), 'systemd', 'user')
+    : path.join(DIR_HOME, 'Library', 'LaunchAgents')
 export const DIR_TMP_SYS = os.tmpdir()
 
 // Date-keyed day captures (`attachments/YYYY/MM/DD/`): screenshots, voice memos, PDFs,

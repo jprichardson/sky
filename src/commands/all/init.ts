@@ -1,12 +1,15 @@
-import { mkdir, stat } from 'node:fs/promises'
+import { mkdir, stat, writeFile } from 'node:fs/promises'
 import * as os from 'node:os'
 import * as path from 'node:path'
+import process from 'node:process'
 import * as p from '@clack/prompts'
 import { parse as parseJSONC } from 'jsonc-parser'
-import { Command, CommandResult } from '#commands/mod.ts'
-import type { CommandDescription } from '#commands/mod.ts'
+import { Command, CommandResult, Flag } from '#commands/mod.ts'
+import type { CommandArgs, CommandDescription, InferParams } from '#commands/mod.ts'
 import { DIR_CODE, DIR_CODE_SERVICES, DIR_USER_SERVICES, SKY_CONFIG_DIR, SKY_CONFIG_PATH } from '#config'
+import { installSystemdUnit } from '#lib/services/systemd.ts'
 import { isCommandAvailable } from '#lib/sys/mod.ts'
+import { operatingTimezone } from '#shared/config/loader.ts'
 import { exists, readDir, readTextFile, writeTextFile } from '#shared/fs/mod.ts'
 import { buildManifest } from './cli/_commandsManifest.ts'
 import { parseWhoami } from './slack/cli/lib/agent-slack/mod.ts'
@@ -43,15 +46,15 @@ function generateConfig(opts: {
   userDataDir: string
   editor: string
   commandDirs?: string[]
+  startCommands?: string[]
+  timezone?: string
+  port?: number
   slackWorkspace?: string
 }): string {
   const dir = JSON.stringify(opts.dir)
   const userDataDir = JSON.stringify(opts.userDataDir)
   const editor = JSON.stringify(opts.editor)
-  const commandsBlock =
-    opts.commandDirs && opts.commandDirs.length > 0
-      ? `,\n\n  // Additional command directories (e.g., sky-extras)\n  "commands": {\n    "dirs": ${JSON.stringify(opts.commandDirs)}\n  }`
-      : ''
+  const commands = { dirs: opts.commandDirs, day: { start: opts.startCommands ?? ['day:sr:update'] } }
   const slackBlock = opts.slackWorkspace
     ? `,\n\n  // Slack workspace used by slack:* commands (detected via agent-slack CLI)\n  "slack": { "workspace": ${JSON.stringify(opts.slackWorkspace)} }`
     : `\n\n  // Slack workspace used by slack:* commands (requires the agent-slack CLI)\n  // "slack": { "workspace": "https://yourteam.slack.com" }`
@@ -59,7 +62,8 @@ function generateConfig(opts: {
   return `{
   // Sky configuration — https://github.com/skywrite/sky
   // Config version (do not change manually)
-  "version": 1,
+  "version": 1,${opts.timezone ? `\n  "timezone": ${JSON.stringify(opts.timezone)},` : ''}
+  "server": { "port": ${opts.port ?? 9999} },
 
   // Root directory for your notebook (notes, journal, projects, etc.)
   "dir": ${dir},
@@ -73,7 +77,8 @@ function generateConfig(opts: {
   // Life domains — the prefix on day-file sections ("Professional Todos").
   // Fixed for now: goals, recurring and scheduled items all assume this pair,
   // so editing it here does not change the sections Sky writes.
-  "categories": ["Professional", "Personal"]${commandsBlock}${slackBlock}
+  "categories": ["Professional", "Personal"],
+  "commands": ${JSON.stringify(commands)}${slackBlock}
 
   // AI model preferences (uncomment to override defaults)
   // "ai": {
@@ -84,8 +89,6 @@ function generateConfig(opts: {
   //   }
   // },
 
-  // Server port for the Sky service
-  // "server": { "port": 9999 }
 }
 `
 }
@@ -153,18 +156,34 @@ async function installServicePlists(editor: string): Promise<number> {
   return count
 }
 
+const params = {
+  headless: Flag.bool('Create an unattended notebook without prompts or desktop integrations', { default: false }),
+  timezone: Flag.string('Operating IANA timezone (defaults to the system timezone)', { optional: true }),
+  port: Flag.number('Local web service port', { optional: true }),
+}
+
 export default class InitCommand extends Command {
   static override description: CommandDescription = {
     name: 'init',
     description: 'Initialize a new Sky notebook',
+    params,
   }
 
-  async run(): Promise<CommandResult> {
-    p.intro('Sky — initialize your notebook')
+  async run({ args, context }: CommandArgs<InferParams<typeof params>>): Promise<CommandResult> {
+    const { headless, port, timezone } = args
+    if (port !== undefined && (!Number.isInteger(port) || port < 1 || port > 65535))
+      return CommandResult.fail('Choose a port between 1 and 65535.')
+    if (timezone !== undefined) operatingTimezone(timezone)
+    if (!headless) p.intro('Sky — initialize your notebook')
 
     let preservedCommandDirs: string[] = []
+    let preservedStartCommands: string[] | undefined
     let preservedSlackWorkspace: string | undefined
     if (await exists(SKY_CONFIG_PATH)) {
+      if (headless)
+        return CommandResult.fail(
+          `${SKY_CONFIG_PATH} already exists. Nothing was overwritten. Set "headless" to true in that config to use this notebook.`,
+        )
       const overwrite = await p.confirm({
         message: `${SKY_CONFIG_PATH} already exists. Overwrite?`,
         initialValue: false,
@@ -175,21 +194,24 @@ export default class InitCommand extends Command {
       }
       try {
         const parsed = parseJSONC(await readTextFile(SKY_CONFIG_PATH)) as {
-          commands?: { dirs?: string[] }
+          commands?: { dirs?: string[]; day?: { start?: string[] } }
           slack?: { workspace?: string }
         }
         if (Array.isArray(parsed.commands?.dirs)) preservedCommandDirs = parsed.commands.dirs
+        if (Array.isArray(parsed.commands?.day?.start)) preservedStartCommands = parsed.commands.day.start
         if (typeof parsed.slack?.workspace === 'string') preservedSlackWorkspace = parsed.slack.workspace
       } catch {}
     }
 
     const defaultDir = path.join(os.homedir(), 'Sky')
 
-    let dir = await p.text({
-      message: 'Where should Sky store your notebook?',
-      placeholder: defaultDir,
-      defaultValue: defaultDir,
-    })
+    let dir = headless
+      ? context.config.DIR_BASE
+      : await p.text({
+          message: 'Where should Sky store your notebook?',
+          placeholder: defaultDir,
+          defaultValue: defaultDir,
+        })
     if (p.isCancel(dir)) return CommandResult.success()
     const normalizedDir = normalizeDirectoryInput(dir)
     if (!normalizedDir) throw new Error('Notebook path cannot be empty.')
@@ -197,21 +219,25 @@ export default class InitCommand extends Command {
     const resolvedDir = resolvePromptPath(dir)
 
     const defaultDataDir = dir + '-Data'
-    let userDataDir = await p.text({
-      message: 'Where should Sky store data files?',
-      placeholder: defaultDataDir,
-      defaultValue: defaultDataDir,
-    })
+    let userDataDir = headless
+      ? context.config.DIR_USER_DATA
+      : await p.text({
+          message: 'Where should Sky store data files?',
+          placeholder: defaultDataDir,
+          defaultValue: defaultDataDir,
+        })
     if (p.isCancel(userDataDir)) return CommandResult.success()
     const normalizedUserDataDir = normalizeDirectoryInput(userDataDir)
     if (!normalizedUserDataDir) throw new Error('User data path cannot be empty.')
     userDataDir = normalizedUserDataDir
     const resolvedUserDataDir = resolvePromptPath(userDataDir)
 
-    const editor = await p.text({ message: 'Preferred editor?', placeholder: 'code', defaultValue: 'code' })
+    const editor = headless
+      ? ''
+      : await p.text({ message: 'Preferred editor?', placeholder: 'code', defaultValue: 'code' })
     if (p.isCancel(editor)) return CommandResult.success()
 
-    const s = p.spinner()
+    const s = headless ? { start: () => {}, stop: (message: string) => context.output.log(message) } : p.spinner()
 
     // Create content directories
     s.start('Creating notebook directories...')
@@ -236,7 +262,7 @@ export default class InitCommand extends Command {
     // Create user data directories
     s.start('Creating data directories...')
     await ensureDirectory(resolvedUserDataDir, 'User data')
-    for (const d of ['attachments', 'state', 'tmp']) {
+    for (const d of ['attachments', 'state', 'tmp', ...(headless ? ['input', 'output'] : [])]) {
       await mkdir(path.join(resolvedUserDataDir, d), { recursive: true })
     }
     s.stop(`Created data directories in ${resolvedUserDataDir}`)
@@ -244,7 +270,7 @@ export default class InitCommand extends Command {
     // Detect agent-slack and its default workspace for slack:* commands
     s.start('Detecting agent-slack CLI...')
     let slackWorkspace = preservedSlackWorkspace
-    if (await isCommandAvailable('agent-slack')) {
+    if (!headless && (await isCommandAvailable('agent-slack'))) {
       const whoami = await runAgentSlack(['auth', 'whoami'])
       const parsed = whoami.success ? parseWhoami(whoami.stdout) : undefined
       const detected = parsed?.defaultWorkspaceUrl ?? parsed?.workspaceUrls[0]
@@ -255,37 +281,67 @@ export default class InitCommand extends Command {
           : 'agent-slack detected — no workspace configured yet (see agent-slack auth)',
       )
     } else {
-      s.stop('agent-slack not found — skipping Slack workspace config')
+      s.stop(
+        headless
+          ? 'Skipped Slack detection in headless mode.'
+          : 'agent-slack not found — skipping Slack workspace config',
+      )
     }
 
     // Write config
     s.start('Writing config...')
     await mkdir(SKY_CONFIG_DIR, { recursive: true })
-    const configContent = generateConfig({
-      dir,
-      userDataDir,
-      editor,
-      commandDirs: preservedCommandDirs,
-      slackWorkspace,
-    })
-    await writeTextFile(SKY_CONFIG_PATH, configContent)
+    if (headless) {
+      const settings = {
+        version: 1,
+        headless,
+        dir,
+        userDataDir,
+        timezone,
+        server: port === undefined ? undefined : { port },
+      }
+      await writeFile(SKY_CONFIG_PATH, JSON.stringify(settings, null, 2) + '\n', { flag: 'wx' })
+    } else {
+      await writeTextFile(
+        SKY_CONFIG_PATH,
+        generateConfig({
+          dir,
+          userDataDir,
+          editor,
+          timezone,
+          port,
+          slackWorkspace,
+          commandDirs: preservedCommandDirs,
+          startCommands: preservedStartCommands,
+        }),
+      )
+    }
     s.stop(`Config written to ${SKY_CONFIG_PATH}`)
 
-    // Install launchd service plists
-    s.start('Installing service plists...')
-    const serviceCount = await installServicePlists(editor)
-    s.stop(
-      serviceCount > 0
-        ? `Installed ${serviceCount} service plist${serviceCount === 1 ? '' : 's'} to ${DIR_USER_SERVICES}`
-        : 'No service plists to install',
-    )
+    if (process.platform === 'linux') {
+      s.start('Installing user service...')
+      s.stop(`User service configured at ${await installSystemdUnit()}`)
+    } else if (process.platform === 'darwin') {
+      s.start('Installing service plists...')
+      const serviceCount = await installServicePlists(editor)
+      s.stop(
+        serviceCount > 0
+          ? `Installed ${serviceCount} service plist${serviceCount === 1 ? '' : 's'} to ${DIR_USER_SERVICES}`
+          : 'No service plists to install',
+      )
+    }
 
     // Build command manifest
     s.start('Building command manifest...')
     await buildManifest()
     s.stop('Command manifest built')
 
-    p.outro(`Done! Next steps:
+    if (headless)
+      context.output.log(
+        `Ready. Run sky services sky-service --load or start ${path.join(DIR_CODE, 'bin', 'sky-service')} in the foreground.`,
+      )
+    else
+      p.outro(`Done! Next steps:
   sky day:start              Start your first day
   sky journal:me:update      Tell Sky about yourself (powers AI coaching)
   sky journal:new            Write your first journal entry`)

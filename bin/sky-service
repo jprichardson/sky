@@ -1,5 +1,17 @@
 #!/usr/bin/env bash
 
+# A Linux user unit supervises this launcher. Keep the launcher alive on
+# code refreshes so systemd leaves ongoing worker processes alone.
+if [[ "$OSTYPE" == linux* ]]; then
+    export PATH="$HOME/.bun/bin:$HOME/.bin:$PATH"
+    cd "$(dirname "$(readlink -f "$0")")/../src" || exit 1
+    while true; do
+        "${SKY_BUN:-bun}" --env-file=.env run commands/all/service/start.ts
+        status=$?
+        if [[ $status != 3 ]]; then exit "$status"; fi
+    done
+fi
+
 FILE_LOCK=/tmp/sky-service.lock
 
 if test -f "$FILE_LOCK"; then

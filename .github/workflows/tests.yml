@@ -69,7 +69,29 @@ jobs:
         run: bun install --frozen-lockfile
       - name: Run service tests (HTTP handlers, websocket, GraphQL)
         working-directory: src
+        env:
+          SKY_WATCH_TESTS: "1"
         run: bun run dev:test:web
+      - name: Start a fresh headless notebook on Linux
+        run: |
+          export HOME="$(mktemp -d)"
+          export XDG_CONFIG_HOME="$HOME/.config"
+          export PATH="$PWD/bin:$PATH"
+          sky init --headless --timezone Pacific/Auckland --port 17999
+          test -f "$XDG_CONFIG_HOME/systemd/user/sky-service.service"
+          if sky init --headless --timezone UTC; then exit 1; fi
+          sky util:now
+          setsid bin/sky-service &
+          launcher=$!
+          trap 'kill -- "-$launcher" 2>/dev/null || true' EXIT
+          curl -fsS --retry 15 --retry-delay 1 --retry-connrefused http://127.0.0.1:17999/clock/_api/now |
+            jq -e '.calendarDay and .notebook == .system and .notebook.timezone == "Pacific/Auckland"'
+          for attempt in {1..20}; do
+            if grep -rqs '^started: 00:00$' "$HOME/Sky/time"; then break; fi
+            sleep 1
+          done
+          grep -r '^started: 00:00$' "$HOME/Sky/time"
+          sky day:open
 
   browser:
     name: protected browser tests

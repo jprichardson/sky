@@ -4,10 +4,8 @@ import { FILE_SKY_CODE_ENV } from '../config.ts'
 declare const Bun: unknown
 
 // Load .env file if not already loaded
-if (!process.env.ENV_FILE_LOADED) {
-  if (typeof Bun !== 'undefined') {
-    console.warn('Bun does not support process.loadEnvFile(). Use --env-file=.env flag.')
-  } else if (typeof (process as any).loadEnvFile === 'function') {
+if (!process.env.ENV_FILE_LOADED && typeof Bun === 'undefined') {
+  if (typeof (process as any).loadEnvFile === 'function') {
     // deno-lint-ignore no-explicit-any
     try {
       ;(process as any).loadEnvFile(FILE_SKY_CODE_ENV) // deno-lint-ignore no-explicit-any

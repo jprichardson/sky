@@ -12,9 +12,9 @@ export type ServiceListStatus = {
 
 export type ServiceStatus = {
   label: string
-  installed: boolean // plist file present in ~/Library/LaunchAgents
-  loaded: boolean // launchctl load
-  running: boolean // launchctl list returns pid
+  installed: boolean
+  loaded: boolean
+  running: boolean
   pid: string
   lastError: boolean
 }

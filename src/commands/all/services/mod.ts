@@ -1,8 +1,10 @@
+import process from 'node:process'
 import colors from 'picocolors'
 import * as stringSimilarity from 'string-similarity'
 import { Arg, Command, CommandResult, Flag } from '#commands/mod.ts'
 import type { CommandArgs, CommandDescription, InferParams } from '#commands/mod.ts'
 import * as services from '#lib/services/mod.ts'
+import { manageSystemd, systemdStatus } from '#lib/services/systemd.ts'
 
 const params = {
   service: Arg.string('The service name', { optional: true }),
@@ -26,6 +28,21 @@ export default class ServicesRunTask extends Command {
   async run({ args, context }: CommandArgs<Params>): Promise<CommandResult> {
     const { output } = context
     const { service, start, stop, load, unload, reload, restart } = args
+
+    if (process.platform === 'linux') {
+      try {
+        if (service) {
+          const action = (['start', 'stop', 'load', 'unload', 'reload', 'restart'] as const).find((key) => args[key])
+          if (!action) return CommandResult.fail('Choose a service action, e.g. sky services sky-service --start.')
+          await manageSystemd(service, action)
+        }
+        const status = [await systemdStatus()]
+        output.table(status)
+        return CommandResult.success(status)
+      } catch (error) {
+        return CommandResult.fail((error as Error).message)
+      }
+    }
 
     // with no service name, we list all
     // local notebook services
