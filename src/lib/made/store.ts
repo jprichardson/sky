@@ -1,4 +1,4 @@
-import { mkdir, readdir, readFile, rename, stat, writeFile } from 'node:fs/promises'
+import { mkdir, readdir, readFile, rename, writeFile } from 'node:fs/promises'
 import * as path from 'node:path'
 import { z } from 'zod'
 import { imageCreationStamp } from '#lib/notebook/imageName.ts'
@@ -60,7 +60,7 @@ export function madeSlug(title: string): string {
  * rewritten, so a reader needs no lock.
  */
 export class MadeStore {
-  private cached: { stamp: string; records: MadeRecord[] } | null = null
+  private cached = new Map<string, MadeRecord>()
 
   constructor(
     readonly dir: string,
@@ -83,7 +83,7 @@ export class MadeStore {
       const record: MadeRecord = { schema: 1, id, ...input }
       try {
         await writeFile(path.join(this.dir, `${id}.json`), `${JSON.stringify(record, null, 2)}\n`, { flag: 'wx' })
-        this.cached = null
+        this.cached.delete(`${id}.json`)
         return record
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
@@ -94,28 +94,33 @@ export class MadeStore {
   /** Every record, in no promised order. A file that is not a record is passed over. */
   async list(): Promise<MadeRecord[]> {
     let names: string[]
-    let stamp: string
     try {
-      // Adding a file moves the folder's own modified time, so a reader in another part of the
-      // service sees a record the chat just wrote.
-      stamp = String((await stat(this.dir)).mtimeMs)
-      if (this.cached?.stamp === stamp) return this.cached.records
+      // Linux can give consecutive additions the same directory mtime. Records are immutable,
+      // so check the names and reuse only records we have already read in full.
       names = (await readdir(this.dir)).filter((name) => name.endsWith('.json') && name !== HIDDEN)
     } catch (error) {
-      if (missing(error)) return []
+      if (missing(error)) {
+        this.cached.clear()
+        return []
+      }
       throw error
     }
-    const records: MadeRecord[] = []
+    const records = new Map<string, MadeRecord>()
     for (const name of names) {
+      const cached = this.cached.get(name)
+      if (cached) {
+        records.set(name, cached)
+        continue
+      }
       try {
         const parsed = StoredRecord.safeParse(JSON.parse(await readFile(path.join(this.dir, name), 'utf8')))
-        if (parsed.success && `${parsed.data.id}.json` === name) records.push(parsed.data)
+        if (parsed.success && `${parsed.data.id}.json` === name) records.set(name, parsed.data)
       } catch {
         // A half-written or foreign file is not a record.
       }
     }
-    this.cached = { stamp, records }
-    return records
+    this.cached = records
+    return [...records.values()]
   }
 
   /**
@@ -143,7 +148,7 @@ export class MadeStore {
       if (missing(error)) return false
       throw error
     }
-    this.cached = null
+    this.cached.delete(name)
     return true
   }
 

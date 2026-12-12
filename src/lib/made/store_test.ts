@@ -1,4 +1,4 @@
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, rm, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import * as path from 'node:path'
 import { assert, test } from '#test'
@@ -38,6 +38,7 @@ test('a record is kept under a readable name no other record has', async () => {
     await writeFile(path.join(root, 'made', 'notes.json'), '{"not":"a record"}')
     await writeFile(path.join(root, 'made', 'half.json'), '{')
     const reader = new MadeStore(path.join(root, 'made'))
+    await utimes(reader.dir, 1, 1)
     assert({
       given: 'another reader over the same folder, which also holds two files that are not records',
       should: 'read the three records back whole and pass over the rest',
@@ -46,8 +47,9 @@ test('a record is kept under a readable name no other record has', async () => {
     })
 
     const fourth = await store.add({ ...pdf('Northwind contract summary'), at: 2 })
+    await utimes(reader.dir, 1, 1)
     assert({
-      given: 'a record added after the reader first read',
+      given: 'a record added without a change in the directory timestamp',
       should: 'show in its next reading',
       actual: (await reader.list()).some((record) => record.id === fourth.id),
       expected: true,
