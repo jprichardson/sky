@@ -1,7 +1,7 @@
 import * as path from 'node:path'
 import { chromium } from 'playwright'
 import type { BrowserContext, Page } from 'playwright'
-import { DIR_STATE } from '#config'
+import { DIR_STATE, HEADLESS } from '#config'
 import { connectExistingBrowser, type ExistingBrowserConnection } from '#lib/browser/existing/connection.ts'
 import { ExistingBrowserSettingsStore, type ExistingBrowserSettings } from '#lib/browser/existing/settings.ts'
 import { browserBinary } from '#lib/browser/mcp/browserDriver.ts'
@@ -272,7 +272,7 @@ export function createGoogleBrowserController(
   ): Promise<T> {
     const run = profileQueue.then(async () => {
       options.signal?.throwIfAborted()
-      const headless = options.headless ?? false
+      const headless = options.headless ?? HEADLESS
       const existing = await deps.settings.read()
       if (warm && !sameMode(warm, existing, headless)) {
         await closeWarmSession(warm)

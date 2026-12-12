@@ -2,7 +2,7 @@
  * Open a file in the user's editor and wait for them to close it.
  */
 
-import openEditor from 'open-editor'
+import { openEditor } from '#lib/shell/openEditor.ts'
 
 export interface OpenInEditorOptions {
   /** Line number to jump to (1-indexed) */

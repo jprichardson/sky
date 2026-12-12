@@ -1,6 +1,7 @@
 import { mkdir } from 'node:fs/promises'
 import process from 'node:process'
 import { fileURLToPath } from 'node:url'
+import { HEADLESS } from '#config'
 import { ExistingBrowserSettingsStore } from '../existing/settings.ts'
 import { McpClient, McpError } from '../mcp/client.ts'
 import { browserTaskHost } from '../task/host.ts'
@@ -28,6 +29,7 @@ export async function launchPrivateBrowser(
   environment.SKY_PRIVATE_BROWSER_PROFILE = profileDir ?? SKY_PRIVATE_BROWSER_PROFILE
   // Explicit test profiles stay isolated. Every other task honors the saved browser choice.
   const existing = !profileDir && !options.headless && (await new ExistingBrowserSettingsStore().read())
+  if (!existing && request.headless === undefined) request.headless = HEADLESS
   if (existing) environment.SKY_USE_EXISTING_BROWSER = '1'
   else delete environment.SKY_USE_EXISTING_BROWSER
   for (const name of Object.keys(environment)) {

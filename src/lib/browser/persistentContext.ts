@@ -28,7 +28,17 @@ const CHROMIUM_PATHS = [
 
 /** First installed Chromium-family browser, or null when none is present. */
 export async function findChromiumBrowser(): Promise<string | null> {
-  for (const binary of CHROMIUM_PATHS) {
+  const paths =
+    process.platform === 'linux'
+      ? [
+          chromium.executablePath(),
+          '/usr/bin/chromium',
+          '/usr/bin/chromium-browser',
+          '/usr/bin/google-chrome',
+          '/usr/bin/brave-browser',
+        ]
+      : CHROMIUM_PATHS
+  for (const binary of paths) {
     if (await exists(binary)) return binary
   }
   return null
@@ -36,7 +46,11 @@ export async function findChromiumBrowser(): Promise<string | null> {
 
 export class NoBrowserError extends Error {
   constructor() {
-    super('No Chromium-family browser found — install Brave, Google Chrome, Chromium, or Edge')
+    super(
+      process.platform === 'linux'
+        ? 'No Chromium browser found. Run bunx --no-install playwright install --with-deps chromium from the Sky src directory.'
+        : 'No Chromium-family browser found — install Brave, Google Chrome, Chromium, or Edge',
+    )
     this.name = 'NoBrowserError'
   }
 }

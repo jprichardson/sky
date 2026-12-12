@@ -1,6 +1,5 @@
 import * as path from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
-import openEditor from 'open-editor'
 import colors from 'picocolors'
 import { clearTranscriptRun } from '#commands/all/audio/transcript/lib/transcriptRun.ts'
 import {
@@ -16,6 +15,7 @@ import type { CommandArgs, CommandDescription, InferParams } from '#commands/mod
 import { DayDirFileWriter, writeDayItems } from '#lib/nbfs/mod.ts'
 import { autoRelMessage, mergeRel } from '#lib/notebook/enrich/autoRel.ts'
 import { autoTagMessage } from '#lib/notebook/enrich/autoTag.ts'
+import { openEditor } from '#lib/shell/openEditor.ts'
 import slugify from '#lib/string/slugify.ts'
 import TagSet from '#shared/models/TagSet/mod.ts'
 import { actionKindRel } from '#shared/nbfs/mod.ts'

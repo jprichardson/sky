@@ -1,10 +1,10 @@
 import * as path from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
-import openEditor from 'open-editor'
 import { parsePartialDate } from '#commands/lib/args/parsePartialDate.ts'
 import { ArgOrFlag, Command, CommandResult, Flag } from '#commands/mod.ts'
 import type { CommandArgs, CommandDescription, InferParams } from '#commands/mod.ts'
 import { createNumberedFile } from '#lib/nbfs/createNumberedFile.ts'
+import { openEditor } from '#lib/shell/openEditor.ts'
 import { PlainDate } from '#universal/dates/nbdt/mod.ts'
 import { generatePersonHierarchyPath, newPersonMarkdown, personFileStem } from './lib/create.ts'
 

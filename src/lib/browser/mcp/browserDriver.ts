@@ -6,7 +6,7 @@ import * as path from 'node:path'
 import process from 'node:process'
 import { setTimeout as delay } from 'node:timers/promises'
 import { chromium } from 'playwright'
-import { DIR_CODE_SRC, DIR_HOME } from '#config'
+import { DIR_CODE_SRC, DIR_HOME, HEADLESS } from '#config'
 import { isProcessAlive, withProcessLock } from '#lib/jobs/files.ts'
 import { exists } from '#shared/fs/mod.ts'
 import { clearProfileLock, findChromiumBrowser, NoBrowserError, quietProfilePreferences } from '../persistentContext.ts'
@@ -151,7 +151,7 @@ export async function ensureBrowserDriver(options: BrowserDriverOptions = {}): P
             userDataDir: profileDir,
             launchOptions: {
               executablePath,
-              headless: options.headless ?? false,
+              headless: options.headless ?? HEADLESS,
               chromiumSandbox: true,
               ignoreDefaultArgs: AUTOMATION_SWITCHES,
               args: ['--disable-blink-features=AutomationControlled'],

@@ -1,9 +1,9 @@
 import * as path from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
-import openEditor from 'open-editor'
 import { Command, CommandResult, dayArg } from '#commands/mod.ts'
 import type { CommandArgs, CommandDescription, InferParams } from '#commands/mod.ts'
 import { dayFile } from '#lib/nbfs/mod.ts'
+import { openEditor } from '#lib/shell/openEditor.ts'
 import { exists, outputFile } from '#shared/fs/mod.ts'
 import DayDocument from '#shared/models/Day/mod.ts'
 
@@ -37,6 +37,10 @@ export default class DayOpenTask extends Command {
       await outputFile(file, dayObj.toMarkdown())
     }
 
+    if (config.HEADLESS) {
+      context.output.log(file)
+      return CommandResult.success()
+    }
     openEditor([{ file }])
 
     await delay(500)

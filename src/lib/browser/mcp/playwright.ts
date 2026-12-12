@@ -1,7 +1,7 @@
 import { mkdir, writeFile } from 'node:fs/promises'
 import * as path from 'node:path'
 import process from 'node:process'
-import { DIR_CODE_SRC, DIR_HOME } from '#config'
+import { DIR_CODE_SRC, DIR_HOME, HEADLESS } from '#config'
 import { clearProfileLock, NoBrowserError, quietProfilePreferences } from '../persistentContext.ts'
 import { browserBinary, clearDownloadBookkeeping } from './browserDriver.ts'
 import { McpClient } from './client.ts'
@@ -79,7 +79,7 @@ export async function launchPlaywrightMcp(options: PlaywrightMcpOptions): Promis
           userDataDir: profileDir,
           launchOptions: {
             executablePath,
-            headless: options.headless ?? false,
+            headless: options.headless ?? HEADLESS,
             chromiumSandbox: true,
             ignoreDefaultArgs: AUTOMATION_SWITCHES,
             args: ['--disable-blink-features=AutomationControlled'],
