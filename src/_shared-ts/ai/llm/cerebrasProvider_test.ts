@@ -1,8 +1,22 @@
 import { createSecret } from '#lib/secrets/marshal.ts'
 import { TestSecretsProvider } from '#lib/secrets/TestSecretsProvider.ts'
 import { assert, test } from '#test'
+import { findKey } from '../keychainAuthFetch.ts'
 import { aiModelByProfile } from '../models.ts'
-import { CEREBRAS_BASE_URL, createCerebrasProvider } from './cerebrasProvider.ts'
+import { CEREBRAS_BASE_URL, CEREBRAS_SECRET, createCerebrasProvider } from './cerebrasProvider.ts'
+
+test('Cerebras can run with an environment key on an unattended server', async () => {
+  const secrets = new TestSecretsProvider()
+  const found = await findKey(secrets, CEREBRAS_SECRET, (name) =>
+    name === 'CEREBRAS_API_KEY' ? 'atlas-test' : undefined,
+  )
+  assert({
+    given: 'a provider key in the environment and no keychain entries',
+    should: 'read CEREBRAS_API_KEY',
+    actual: found,
+    expected: { source: 'env', key: 'atlas-test' },
+  })
+})
 
 function recordingFetch(): { calls: { url: string; auth: string | null }[]; fetch: typeof fetch } {
   const calls: { url: string; auth: string | null }[] = []

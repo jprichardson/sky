@@ -1,6 +1,6 @@
 ---
 created: 2026-09-01
-updated: 2026-12-11
+updated: 2026-12-12
 ---
 
 # Model registry — roles, profiles, providers
@@ -124,7 +124,8 @@ brought back after a restart sends the prompts it sent before (`ChatStore/autosa
   entry `cerebras/main` on the first request and holds it for the process
   (`keychainAuthFetch.ts`, the fetch that signs with a keychain key).
   Store it under Settings → Connections → Cerebras or with
-  `sky secrets:set cerebras main`. Saving or removing any of these keys in
+  `sky secrets:set cerebras main`. Without a keychain entry, Sky checks `CEREBRAS_API_KEY`.
+  Saving or removing any of these keys in
   Settings calls `forgetKey`, so the running service signs its next request
   with the change; no restart needed. It is
   the OpenAI provider pointed at `api.cerebras.ai` through `.chat()`, since
