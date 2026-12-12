@@ -112,7 +112,7 @@ setInterval(() => reload.request('twelve hours up'), 12 * 60 * 60 * 1000)
 // also immunizes the process (and every child it spawns) against the
 // post-wake wobble where Intl transiently reports UTC: an explicit TZ
 // outranks the host default.
-let trackedTimezone = await readSystemTimezone()
+let trackedTimezone = config.TIMEZONE ?? (await readSystemTimezone())
 if (trackedTimezone) {
   process.env.TZ = trackedTimezone
   logTz.info('Starting with system timezone {tz} (TZ pinned)', { tz: trackedTimezone })
@@ -121,6 +121,7 @@ if (trackedTimezone) {
 }
 
 setInterval(async () => {
+  if (config.TIMEZONE) return
   const currentTz = await readSystemTimezone()
   // null = transient read failure (relink window): keep the current zone
   // rather than restarting over a hiccup like the old comparison did.
@@ -337,7 +338,7 @@ export default async function run() {
       // that actually happens gets its own info/error record below.
       const tick = beginEvent(logHeartbeat, 'tick', { level: 'debug' })
       try {
-        const idleMs = await getDarwinIdleMs()
+        const idleMs = config.HEADLESS ? null : await getDarwinIdleMs()
         tick.set({ idleMs, tz: trackedTimezone })
 
         // Hourly pulse at info (and on the first tick after boot): the always-on

@@ -23,6 +23,8 @@ export interface ClockReading {
 }
 
 export interface ClockSnapshot {
+  /** Advance the date at local midnight even between service refreshes. */
+  calendarDay?: boolean
   notebook: ClockReading
   system: ClockReading
 }

@@ -31,6 +31,7 @@ const REMINDERS_LIST = 'Reminders'
 const WAKE_SLACK_MS = 2000
 
 export interface ReminderExpungeConfig extends WorkstreamStorageConfig {
+  HEADLESS?: boolean
   DIR_TIME: string
   DIR_STATE: string
   FILE_REMINDERS?: string
@@ -155,8 +156,9 @@ export async function expungeReminders(options: ReminderExpungeOptions): Promise
     return { outcome: 'nothing', expunged: [], remaining: 0, skippedReason: 'Today has not started yet.' }
   }
 
-  const lastActiveMs = resolveLastActiveMs(nowMs, idleMs, wokeAt, lastInputMs)
-  if (!force && (lastActiveMs === null || nowMs - lastActiveMs >= ACTIVE_IDLE_THRESHOLD_MS)) {
+  // An unattended day starts at its calendar boundary. Retain expiry and grace safeguards.
+  const lastActiveMs = config.HEADLESS ? dayStartedMs : resolveLastActiveMs(nowMs, idleMs, wokeAt, lastInputMs)
+  if (!force && !config.HEADLESS && (lastActiveMs === null || nowMs - lastActiveMs >= ACTIVE_IDLE_THRESHOLD_MS)) {
     return { outcome: 'nothing', expunged: [], remaining: 0, skippedReason: 'Owner appears idle or away.' }
   }
 

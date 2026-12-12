@@ -31,7 +31,11 @@ export function createClockHost(config: typeof ConfigModule, env: Record<string,
   return {
     now: (): ClockSnapshot => {
       const context = CommandContext.server(config, env)
-      return { notebook: readingOf(context.notebookNow), system: readingOf(context.systemNow) }
+      return {
+        notebook: readingOf(context.notebookNow),
+        system: readingOf(context.systemNow),
+        ...(config.HEADLESS ? { calendarDay: true } : {}),
+      }
     },
 
     convert: async (query: string) => {

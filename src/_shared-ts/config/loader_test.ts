@@ -6,6 +6,47 @@ import { assert, test } from '#test'
 import { loadSkyConfig } from './loader.ts'
 import { setConfigValue } from './write.ts'
 
+test('headless setup defaults to a calendar day with portable startup tasks', async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'sky-calendar-'))
+  const file = path.join(dir, 'config.jsonc')
+  try {
+    const personal = loadSkyConfig(file)
+    await writeFile(file, JSON.stringify({ headless: true, timezone: 'Pacific/Auckland', userDataDir: dir }))
+    const agent = loadSkyConfig(file)
+    await writeFile(file, JSON.stringify({ headless: true, commands: { day: { start: ['custom:start'] } } }))
+    const custom = loadSkyConfig(file)
+    assert({
+      given: 'a headless notebook with and without a timezone and an explicit custom startup command',
+      should: 'keep headless mode opt-in, default to the system zone, skip desktop opens and preserve overrides',
+      actual: [
+        Boolean(personal.headless),
+        agent.headless,
+        agent.timezone,
+        agent.openSavedIn,
+        agent.commands.day.start,
+        custom.timezone,
+        custom.commands.day.start,
+      ],
+      expected: [false, true, 'Pacific/Auckland', 'none', ['day:sr:update'], undefined, ['custom:start']],
+    })
+    await writeFile(file, JSON.stringify({ headless: true, timezone: 'Invalid/Nowhere' }))
+    let message = ''
+    try {
+      loadSkyConfig(file)
+    } catch (error) {
+      message = (error as Error).message
+    }
+    assert({
+      given: 'a misspelled timezone',
+      should: 'identify the invalid setting instead of silently scheduling in another zone',
+      actual: message.includes('timezone') && message.includes('IANA'),
+      expected: true,
+    })
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
 test('calendar classification is opt-in and persists as a boolean without replacing other settings', async () => {
   const dir = await mkdtemp(path.join(tmpdir(), 'sky-calendar-config-'))
   const file = path.join(dir, 'config.jsonc')

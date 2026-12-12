@@ -1,6 +1,6 @@
 ---
 created: 2026-08-30
-updated: 2026-11-22
+updated: 2026-12-12
 ---
 
 # Clock — notebook time against the world's
@@ -17,6 +17,10 @@ The notebook clock sits beside "sky" at the top left of every page —
 one line normally, a second orange system line when the two diverge.
 Clicking it opens `/clock`: an input on top, the pinned Notebook and UTC
 clocks under it, then a list of common regions.
+
+In [headless mode](../../day/docs/README.md#reviewing-a-previous-day), `calendarDay` in the snapshot tells the client
+to advance the date at midnight in the service's timezone, including between refreshes.
+Both notebook and system readings use the configured timezone when one is set.
 
 - `mod.ts` — the wire types and routes. `GET /clock/_api/now` is one
   snapshot of both clocks; `POST /clock/_api/convert` relays a raw line

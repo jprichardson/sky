@@ -57,6 +57,10 @@ export interface PodcastConfig {
 
 export interface SkyConfig {
   version: number
+  /** Calendar days, unattended startup and no desktop interaction. */
+  headless?: boolean
+  /** Operating IANA time zone. Omit to follow the machine. */
+  timezone?: string
   dir: string
   userDataDir: string
   codeDir: string

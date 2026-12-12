@@ -1,6 +1,6 @@
 ---
 created: 2026-09-03
-updated: 2026-12-01
+updated: 2026-12-12
 ---
 
 # The day's items, the day's rail, and the day's files
@@ -294,8 +294,14 @@ height cap. See [2026-09-05 — larger type without clipped tasks](2026-09-05-la
 
 ## Reviewing a previous day
 
-The service starts the system's current day when its date is later than the active notebook day and the Mac has been
-idle for the configured number of hours.
+In headless mode the notebook always follows the calendar in Sky's configured timezone, defaulting to the system zone.
+The clock works before the first day file exists.
+On startup and every 30 seconds the service checks for a new date, without idle detection or a review prompt.
+It starts only the current day at its first valid local minute.
+The locked `day:start` stamp prevents duplicate work across restarts and allows a failed startup to retry.
+
+In desktop mode the service starts the system's current day when its date is later than the active notebook day
+and the Mac has been idle for the configured number of hours.
 The effective start is the later of local midnight and the idle deadline, recorded to notebook minute precision even
 when the service first sees it after sleep.
 This timestamp governs where recordings from around the cutoff are filed.

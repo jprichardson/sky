@@ -1,5 +1,6 @@
 import * as os from 'node:os'
 import * as path from 'node:path'
+import process from 'node:process'
 import { workstreamStoragePaths } from '#lib/workstreams/storagePaths.ts'
 import { loadSkyConfig } from './config/loader.ts'
 import { notebookDirs } from './config/notebookDirs.ts'
@@ -9,6 +10,11 @@ export type { AiProfileConfig, OpenSavedTarget, SkyConfig } from './config/types
 export { SKY_CONFIG_DIR, SKY_CONFIG_PATH } from './config/loader.ts'
 
 const skyConfig = loadSkyConfig()
+
+// Apply once at process startup so CLI commands, service clocks and child jobs agree.
+export const HEADLESS = skyConfig.headless === true
+export const TIMEZONE = skyConfig.timezone
+if (TIMEZONE) process.env.TZ = TIMEZONE
 
 // ── From config ────────────────────────────────────────────────
 

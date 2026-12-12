@@ -232,7 +232,9 @@ export default class CommandContext {
       env,
       output: new ConsoleOutput(commandName, disablePrefix, 0),
       notebookNow: options?.notebookNow,
-      notebookNowProvider: options?.notebookNowProvider ?? (() => fetchNowSync({ now: systemNow })),
+      notebookNowProvider:
+        options?.notebookNowProvider ??
+        (() => fetchNowSync({ now: systemNow, timeDir: config.DIR_TIME, headless: config.HEADLESS })),
       systemNow,
       secrets: new KeychainSecretsProvider(),
       prompt: new ClackPrompter(),
@@ -283,7 +285,7 @@ export default class CommandContext {
       config,
       env,
       output: new BufferedOutput(),
-      notebookNowProvider: () => fetchNowSync({ now: systemNow }),
+      notebookNowProvider: () => fetchNowSync({ now: systemNow, timeDir: config.DIR_TIME, headless: config.HEADLESS }),
       systemNow,
       secrets: new KeychainSecretsProvider(),
     })

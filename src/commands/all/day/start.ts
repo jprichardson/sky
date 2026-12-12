@@ -2,6 +2,7 @@ import * as path from 'node:path'
 import { Command, CommandResult, dayArg, Flag } from '#commands/mod.ts'
 import type { CommandArgs, CommandDescription, InferParams } from '#commands/mod.ts'
 import { missing, withProcessLock } from '#lib/jobs/files.ts'
+import { startOfCalendarDay } from '#lib/nbfs/calendarStart.ts'
 import { ensureDay, withDayWrite } from '#lib/nbfs/mod.ts'
 import { rolloverReminders } from '#lib/nbfs/reminderRollover.ts'
 import { loadStreaks, stampStreaksList } from '#lib/streaks/mod.ts'
@@ -50,11 +51,14 @@ export default class DayStartTask extends Command {
   async run(commandArgs: CommandArgs<StartArgs>): Promise<CommandResult> {
     const { tasks, args, context } = commandArgs
     const { config } = context
-    const { journal, tz, day, skipLocation, startedAt, ifUnstarted } = args
+    const { journal, tz, day, skipLocation, ifUnstarted } = args
     const targetDate =
       day ??
-      startedAt?.plainDateTime.plainDate ??
+      args.startedAt?.plainDateTime.plainDate ??
       (tz ? new PlainDate(ZonedDateTime.now().inTimeZone(tz).date) : new PlainDate())
+    const startedAt =
+      args.startedAt ??
+      (config.HEADLESS ? startOfCalendarDay(targetDate.ymd, tz ?? context.systemNow.timezone) : undefined)
     if (startedAt && startedAt.date !== targetDate.ymd)
       return CommandResult.fail(`The effective start time must be on ${targetDate.ymd}.`)
     const preserveStart = Boolean(startedAt || ifUnstarted)
@@ -117,7 +121,7 @@ export default class DayStartTask extends Command {
       }
 
       // Set location on day document
-      if (tasks && !skipLocation) {
+      if (tasks && !skipLocation && !config.HEADLESS) {
         await tasks.run('day:location', { day: targetDate }).catch(() => {})
       }
 

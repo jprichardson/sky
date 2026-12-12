@@ -31,10 +31,10 @@ export default class DayRemindersExpungeTask extends Command {
     const now = context.systemNow ?? new ZonedDateTime()
 
     const [clock, idleMs, wokeAt, lastInputMs] = await Promise.all([
-      fetchNow({ timeDir: config.DIR_TIME }).catch(() => null),
-      getDarwinIdleMs(),
-      getDarwinWakeMs(),
-      readReviewLastInputMs(config.DIR_USER_DATA),
+      fetchNow({ timeDir: config.DIR_TIME, headless: config.HEADLESS, now }).catch(() => null),
+      config.HEADLESS ? null : getDarwinIdleMs(),
+      config.HEADLESS ? null : getDarwinWakeMs(),
+      config.HEADLESS ? null : readReviewLastInputMs(config.DIR_USER_DATA),
     ])
 
     const result = await expungeReminders({

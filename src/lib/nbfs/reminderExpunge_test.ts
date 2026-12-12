@@ -148,6 +148,31 @@ test('expungeReminders respects day-match, quiet hours, idle, and 6-hour active-
   })
 })
 
+test('headless reminder expiry uses day start without waiting for keyboard activity', async () => {
+  await withNotebook(async ({ config, writeDay, remindersOf }) => {
+    const ymd = '2031-04-10'
+    await writeDay(ymd, '---\nstarted: 00:00\ntz: UTC\n---\n\n## Reminders\n\n- Review Atlas\n')
+    await recordReminderCreated(config.DIR_STATE, ['- Review Atlas'], new ZonedDateTime('2031-04-01T10:00', 'UTC'), {
+      reset: true,
+    })
+    const sweep = (time: string) =>
+      expungeReminders({
+        config: { ...config, HEADLESS: true },
+        now: new ZonedDateTime({ date: ymd, time, timezone: 'UTC' }),
+        autoRollover: true,
+        expireDays: 3,
+        idleMs: null,
+        notebookDay: new PlainDate(ymd),
+      })
+    assert({
+      given: 'an unattended notebook with no last input and an expired reminder',
+      should: 'keep quiet hours and allow the daytime sweep',
+      actual: [(await sweep('02:15')).outcome, (await sweep('09:15')).outcome, await remindersOf(ymd)],
+      expected: ['nothing', 'acted', []],
+    })
+  })
+})
+
 test('keepReminder resets the 3-day clock and protects a reminder from expunge', async () => {
   await withNotebook(async ({ config, writeDay, remindersOf }) => {
     const tz = 'UTC'

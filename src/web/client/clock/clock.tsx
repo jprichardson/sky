@@ -176,6 +176,7 @@ interface LiveNotebook {
 
 function liveNotebook(snap: ClockSnapshot, at: Date): LiveNotebook {
   const p = partsIn(at, snap.notebook.timezone)
+  if (snap.calendarDay) return { time: `${pad(p.h)}:${pad(p.mi)}`, wd: p.wd, extended: false }
   const gap = Math.max(0, daysSince(snap.notebook.date, p))
   return { time: `${pad(p.h + 24 * gap)}:${pad(p.mi)}`, wd: weekdayOf(snap.notebook.date), extended: gap > 0 }
 }
@@ -568,7 +569,10 @@ export function ClockMain({
                         time={notebook.time}
                         name="Notebook"
                         timezone={snap.notebook.timezone}
-                        rel={relDay(ymdParts(snap.notebook.date), anchor)}
+                        rel={relDay(
+                          snap.calendarDay ? partsIn(at, snap.notebook.timezone) : ymdParts(snap.notebook.date),
+                          anchor,
+                        )}
                         offset={offsetLabel(offsetMinutes(at, snap.notebook.timezone))}
                         change={changeLabel(snap.notebook.timezone, at)}
                         tone="pinned"

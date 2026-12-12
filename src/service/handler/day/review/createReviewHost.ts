@@ -3,13 +3,15 @@ import { getManifest } from '#commands/all/cli/_commandsManifest.ts'
 import { findRecapFile } from '#commands/all/recap/lib/writeRecapFile.ts'
 import CommandContext from '#commands/lib/core/CommandContext.ts'
 import CommandService from '#commands/lib/core/CommandService.ts'
+import { CalendarStart } from '#lib/nbfs/calendarStart.ts'
 import { getDarwinIdleMs, getDarwinWakeMs, isCommandAvailable, runCommand } from '#lib/sys/mod.ts'
 import type * as ConfigModule from '#shared/config.ts'
 import { loadSkyConfig } from '#shared/config/loader.ts'
 import { exists } from '#shared/fs/mod.ts'
 import { dayDir, fetchNow } from '#shared/nbfs/mod.ts'
-import { Instant, instantNow, PlainDate } from '#universal/dates/nbdt/mod.ts'
+import { Instant, instantNow, PlainDate, ZonedDateTime } from '#universal/dates/nbdt/mod.ts'
 import currentTimezoneIANA from '#universal/dates/timezones/currentTimezoneIANA.ts'
+import { hold } from '../../../activity.ts'
 import { ReviewIdle } from './idle.ts'
 import { installedRecaps } from './recaps.ts'
 import type { ReviewRuntime } from './types.ts'
@@ -40,11 +42,28 @@ export function createReviewRuntime(
   const idle = new ReviewIdle(path.join(config.DIR_USER_DATA, 'state/day-review'), (startedAt) =>
     run('day:start', { day: startedAt.plainDateTime.plainDate, startedAt }),
   )
+  const calendar = new CalendarStart(async (startedAt) => {
+    const release = hold('starting the day')
+    try {
+      await run('day:start', {
+        day: startedAt.plainDateTime.plainDate,
+        startedAt,
+        ifUnstarted: true,
+        skipLocation: true,
+      })
+    } finally {
+      release()
+    }
+  })
   let sampling = false
   const sample = async () => {
     if (sampling) return
     sampling = true
     try {
+      if (config.HEADLESS) {
+        await calendar.sample(new ZonedDateTime())
+        return
+      }
       // The clock is read first: readings the Mac slept between then make the idle timer look older, never newer.
       const now = Instant.from(instantNow()).epochMilliseconds
       const [idleMs, wokeAt, clock] = await Promise.all([
@@ -68,7 +87,10 @@ export function createReviewRuntime(
         )
       }
     } catch (error) {
-      console.warn('Day review idle check:', (error as Error).message)
+      console.warn(
+        config.HEADLESS ? 'Could not start today. Retrying in 30 seconds.' : 'Day review idle check:',
+        (error as Error).message,
+      )
     } finally {
       sampling = false
     }
@@ -80,13 +102,18 @@ export function createReviewRuntime(
         void sample()
       }, 30_000).unref()
     },
-    status: async () => ({
-      ...(await idle.status()),
-      ...(loadSkyConfig().dayReview?.idleHours === 0 ? { pending: null } : {}),
-    }),
+    status: async () =>
+      config.HEADLESS
+        ? { pending: null, supported: false, startedDay: calendar.startedDay }
+        : {
+            ...(await idle.status()),
+            ...(loadSkyConfig().dayReview?.idleHours === 0 ? { pending: null } : {}),
+          },
     acknowledge: (day) => idle.acknowledge(day),
-    startStatus: (day) => idle.startStatus(day),
+    startStatus: (day) => (config.HEADLESS ? Promise.resolve(null) : idle.startStatus(day)),
     startAgain: (day) => {
+      if (config.HEADLESS)
+        throw new Error('Headless Sky starts today automatically and retries failed starts every 30 seconds.')
       if (loadSkyConfig().dayReview?.idleHours === 0)
         throw new Error('Automatic day start is off. Use Start on the day page.')
       return idle.startAgain(day)

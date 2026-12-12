@@ -1,4 +1,4 @@
-import { DIR_TIME } from '#config'
+import { DIR_TIME, HEADLESS } from '#config'
 import DayDocument from '#shared/models/Day/mod.ts'
 import { readDaySync } from '#shared/nbfs/mod.ts'
 import { PlainDateTime, ZonedDateTime } from '#universal/dates/nbdt/mod.ts'
@@ -8,10 +8,12 @@ import { PlainDateTime, ZonedDateTime } from '#universal/dates/nbdt/mod.ts'
 export interface FetchNowOptions {
   timeDir?: string
   now?: ZonedDateTime
+  headless?: boolean
 }
 
 export default function fetchNowSync(options: FetchNowOptions = {}): ZonedDateTime {
   const { timeDir = DIR_TIME, now = new ZonedDateTime() } = options
+  if (options.headless ?? HEADLESS) return now.normalize()
   const nowPlainDate = now.plainDateTime.plainDate
 
   let dayModel: DayDocument | undefined

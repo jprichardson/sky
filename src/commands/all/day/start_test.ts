@@ -15,6 +15,30 @@ import { Instant, PlainDate, ZonedDateTime } from '#universal/dates/nbdt/mod.ts'
 import { withDayNotebook } from './_testNotebook.ts'
 import DayStart from './start.ts'
 
+test('day:start in a headless notebook uses the calendar boundary even on a manual start', async () => {
+  await withDayNotebook(async (notebook) => {
+    const context = notebook.context.fork({ config: { ...notebook.context.config, HEADLESS: true } })
+    const day = context.systemNow.plainDateTime.plainDate
+    const run = spyOn(notebook.tasks, 'run').mockResolvedValue(CommandResult.success())
+    const fetch = spyOn(globalThis, 'fetch').mockResolvedValue(new Response())
+    try {
+      const input = { ...notebook, context, args: { day, tz: undefined, journal: false, skipLocation: false } }
+      const first = await new DayStart().run(input)
+      const again = await new DayStart().run(input)
+      const doc = await readDay(day, context.config.DIR_TIME)
+      assert({
+        given: 'two starts at 08:00 without explicit flags',
+        should: 'stamp midnight once and skip desktop location checks',
+        actual: [first.ok, again.ok, doc.started?.time, doc.timezone, run.mock.calls.map(([name]) => name)],
+        expected: [true, true, '00:00', 'UTC', ['day:meeting:check']],
+      })
+    } finally {
+      run.mockRestore()
+      fetch.mockRestore()
+    }
+  })
+})
+
 for (const ymd of ['2031-03-16', '2025-12-31', '2026-01-01']) {
   test(`day:start creates only the requested day: ${ymd}`, async () => {
     await withDayNotebook(async (notebook) => {

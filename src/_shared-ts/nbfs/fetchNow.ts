@@ -1,6 +1,6 @@
 // TODO: refactor shared logic between fetchNow and fetchNowSync
 
-import { DIR_TIME } from '#config'
+import { DIR_TIME, HEADLESS } from '#config'
 import DayDocument from '#shared/models/Day/mod.ts'
 import { PlainDateTime, ZonedDateTime } from '#universal/dates/nbdt/mod.ts'
 import { type FetchNowOptions } from './fetchNowSync.ts'
@@ -8,6 +8,7 @@ import readDay from './readDay.ts'
 
 export default async function fetchNow(options: FetchNowOptions = {}): Promise<ZonedDateTime> {
   const { timeDir = DIR_TIME, now = new ZonedDateTime() } = options
+  if (options.headless ?? HEADLESS) return now.normalize()
   const nowPlainDate = now.plainDateTime.plainDate
 
   let dayModel: DayDocument | undefined

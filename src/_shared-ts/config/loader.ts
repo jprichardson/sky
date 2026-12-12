@@ -10,6 +10,7 @@ import {
   type PodcastHost,
   type PodcastVoice,
 } from '../universal/ai/podcastVoices.ts'
+import isValidTimezoneIANA from '../universal/dates/timezones/isValidTimezoneIANA.ts'
 import type {
   DayReviewConfig,
   GoogleAccountCategory,
@@ -192,6 +193,15 @@ export function dayReviewConfig(config?: Pick<SkyConfig, 'dayReview'>): DayRevie
   return { ...DAY_REVIEW_DEFAULTS, ...config?.dayReview }
 }
 
+export function operatingTimezone(zone: unknown): string {
+  if (typeof zone !== 'string' || !zone || /^[+-]/.test(zone) || !isValidTimezoneIANA(zone)) {
+    throw new Error(
+      'Invalid Sky timezone. Use an IANA name such as America/Chicago or UTC, or omit timezone to follow the system.',
+    )
+  }
+  return zone
+}
+
 export function loadSkyConfig(configPath = SKY_CONFIG_PATH): SkyConfig {
   const config = defaults()
 
@@ -205,6 +215,12 @@ export function loadSkyConfig(configPath = SKY_CONFIG_PATH): SkyConfig {
       )
     }
 
+    if (parsed.timezone !== undefined) config.timezone = operatingTimezone(parsed.timezone)
+    if (parsed.headless === true) {
+      config.headless = true
+      config.openSavedIn = 'none'
+      config.commands.day.start = ['day:sr:update']
+    }
     if (parsed.dir) config.dir = expandTilde(parsed.dir)
     if (parsed.userDataDir) config.userDataDir = expandTilde(parsed.userDataDir)
     if (parsed.codeDir) config.codeDir = expandTilde(parsed.codeDir)
@@ -330,6 +346,11 @@ export function loadSkyConfig(configPath = SKY_CONFIG_PATH): SkyConfig {
   // cache keys on exact strings — mismatched case breaks instanceof)
   config.dir = canonicalizePath(config.dir)
   config.userDataDir = canonicalizePath(config.userDataDir)
+  if (config.headless) {
+    if (!file?.parsed.inputDir && !process.env.SKY_INPUT_DIR) config.inputDir = path.join(config.userDataDir, 'input')
+    if (!file?.parsed.outputDir && !process.env.SKY_OUTPUT_DIR)
+      config.outputDir = path.join(config.userDataDir, 'output')
+  }
   config.codeDir = canonicalizePath(config.codeDir)
 
   return config

@@ -5,6 +5,7 @@ import { assert, test } from '#test'
 import { ZonedDateTime } from '#universal/dates/nbdt/mod.ts'
 import dayFile from './dayFile.ts'
 import fetchNow from './fetchNow.ts'
+import fetchNowSync from './fetchNowSync.ts'
 
 // Helper to create a temp directory with day files
 function createTestDir(): string {
@@ -186,5 +187,34 @@ test('fetchNow - calculates extended hours when past midnight', async () => {
     })
   } finally {
     cleanupTestDir(testDir)
+  }
+})
+
+test('the calendar clock is independent of the most recently started file', async () => {
+  const timeDir = createTestDir()
+  try {
+    const now = new ZonedDateTime('2031-01-01T00:15', 'Pacific/Auckland')
+    const readings = async (headless: boolean) => {
+      const options = { timeDir, now, headless }
+      return [await fetchNow(options), fetchNowSync(options)].map((value) => [value.date, value.time, value.timezone])
+    }
+    const fresh = await readings(true)
+    const file = path.join(timeDir, dayFile('2030-12-31'))
+    await fs.promises.mkdir(path.dirname(file), { recursive: true })
+    await fs.promises.writeFile(file, '---\nstarted: 08:00\ntz: Pacific/Auckland\n---\n\n# **2030-12-31 - Tue**\n')
+    const calendar = ['2031-01-01', '00:15', 'Pacific/Auckland']
+    const personal = ['2030-12-31', '24:15', 'Pacific/Auckland']
+    assert({
+      given: 'an empty notebook or a previous open day at the year boundary',
+      should: 'return the calendar date headlessly and retain personal extended hours in both readers',
+      actual: [fresh, await readings(true), await readings(false)],
+      expected: [
+        [calendar, calendar],
+        [calendar, calendar],
+        [personal, personal],
+      ],
+    })
+  } finally {
+    cleanupTestDir(timeDir)
   }
 })
