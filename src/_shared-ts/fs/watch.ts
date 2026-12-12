@@ -11,6 +11,7 @@
 import { existsSync } from 'node:fs'
 import { watch as fsWatch, type WatchEventType } from 'node:fs'
 import * as path from 'node:path'
+import process from 'node:process'
 
 export type FsEventKind = 'create' | 'modify' | 'remove' | 'access' | 'other'
 
@@ -127,14 +128,19 @@ function watchFsDeno(paths: string | string[]): FsWatcher {
 
 // ── chokidar backend ─────────────────────────────────────────────────
 //
-// chokidar v4+ dropped fsevents, so it uses kqueue on macOS (less efficient).
-// In Deno, chokidar can't load native addons at all and falls back to polling.
-// Kept here for reference; prefer the node:fs backend for new deployments.
+// Recursive fs.watch can silently stop delivering events under Bun on Linux,
+// especially with the service source watcher active. Poll file metadata there.
 
 import { watch as chokidarWatch } from 'chokidar'
 
 function watchFsChokidar(paths: string | string[]): FsWatcher {
-  const watcher = chokidarWatch(paths, { ignoreInitial: true })
+  const watcher = chokidarWatch(paths, {
+    ignoreInitial: true,
+    usePolling: true,
+    interval: 1000,
+    binaryInterval: 1000,
+    followSymlinks: false,
+  })
 
   const queue: FsEvent[] = []
   let resolve: (() => void) | null = null
@@ -148,11 +154,10 @@ function watchFsChokidar(paths: string | string[]): FsWatcher {
   }
 
   watcher
+    .on('error', (error) => console.error('Notebook file watcher error', error))
     .on('add', (p: string) => push('create', p))
     .on('change', (p: string) => push('modify', p))
     .on('unlink', (p: string) => push('remove', p))
-    .on('addDir', (p: string) => push('create', p))
-    .on('unlinkDir', (p: string) => push('remove', p))
 
   let closed = false
 
@@ -186,13 +191,7 @@ function watchFsChokidar(paths: string | string[]): FsWatcher {
 
 // ── public API ────────────────────────────────────────────────────────
 
-// Active backend — node:fs watch with recursive: true (FSEvents on macOS, zero deps)
-export const watchFs: (paths: string | string[]) => FsWatcher = watchFsNode
+export const watchFs: (paths: string | string[]) => FsWatcher =
+  process.platform === 'linux' ? watchFsChokidar : watchFsNode
 
-// Alternative backends (uncomment to switch):
-// export const watchFs: (paths: string | string[]) => FsWatcher = watchFsDeno
-// export const watchFs: (paths: string | string[]) => FsWatcher = watchFsChokidar
-
-// Suppress unused warnings — backends are swapped by commenting/uncommenting
 void watchFsDeno
-void watchFsChokidar

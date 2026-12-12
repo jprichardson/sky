@@ -5,12 +5,8 @@ import { env } from '#shared/sys/mod.ts'
 import { assert, test } from '#test'
 import { createTempDir, delay, liveWatcher, PATIENCE_MS } from './test-helpers.ts'
 
-// These use the file system's own events, so they run only when asked: SKY_WATCH_TESTS=1, on a Mac.
-// fs.watch({recursive: true}) under Bun on Linux can deliver no events at all (a second watcher in
-// the same process may stay silent), and on a Mac fseventsd serves every watcher on the machine:
-// while it is busy — a sync client indexing its folders, say — deliveries stall for seconds.
-// mod_test.ts covers the watcher's behavior with scripted events on every machine.
-const ignore = process.platform !== 'darwin' || !env.get('SKY_WATCH_TESTS')
+// Opt in to testing the actual backend, including Linux polling, alongside the scripted events.
+const ignore = !['darwin', 'linux'].includes(process.platform) || !env.get('SKY_WATCH_TESTS')
 
 test('MarkdownWatcher yields create event for new .md file', { ignore }, async () => {
   const tempDir = await createTempDir('mdwatch-create-')

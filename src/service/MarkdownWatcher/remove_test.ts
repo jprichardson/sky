@@ -5,9 +5,7 @@ import { env } from '#shared/sys/mod.ts'
 import { assert, test } from '#test'
 import { createTempDir, eventually, liveWatcher, PATIENCE_MS } from './test-helpers.ts'
 
-// See create_test.ts: these run only when asked, SKY_WATCH_TESTS=1 on a Mac; mod_test.ts covers the
-// behavior with scripted events everywhere.
-const ignore = process.platform !== 'darwin' || !env.get('SKY_WATCH_TESTS')
+const ignore = !['darwin', 'linux'].includes(process.platform) || !env.get('SKY_WATCH_TESTS')
 
 test('MarkdownWatcher yields remove event for deleted .md file', { ignore }, async () => {
   const tempDir = await createTempDir('mdwatch-remove-')
