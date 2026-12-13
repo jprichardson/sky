@@ -12,8 +12,8 @@ story from there.
 
 - [Automatic updates and notebook migrations](automatic-updates.md) — install Sky without Git and review changes
   since each notebook's last verified migration, even after skipped or interrupted updates.
-- [Reusable roles for expertise and ongoing responsibility](roles.md) — GTM specialists, COOs, and brand directors
-  with reusable methods and memory, assigned within or across workstreams and accessible through conversation.
+- [Roles and agents](roles-and-agents.md) — what Sky can already do unattended and how to test one isolated agent
+  that takes a press release from an incoming request to final human review.
 - [The client build's retry leaves with Bun's resolver fix](bundle-retry-leaves-with-bun-fix.md) —
   `web/bundle.ts` builds the client once more when a build only failed to
   resolve files, around a `bun test` bug (oven-sh/bun#22941); it goes once

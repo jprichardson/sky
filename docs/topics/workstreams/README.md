@@ -1,6 +1,6 @@
 ---
 created: 2026-09-04
-updated: 2026-11-29
+updated: 2026-12-13
 ---
 
 # Workstreams — from a loose objective to work that moves forward
@@ -926,8 +926,8 @@ unnecessary interruptions, and effort consumed alongside useful artifacts.
 
 ## Practical limits and further work
 
-The [Roles proposal](../../todo/roles.md) explores reusable expertise and ongoing responsibility within and across
-workstreams, including a way to begin using a role through conversation before organizing work.
+The [Roles and agents proposal](../../todo/roles-and-agents.md) explores how one Sky could accept assignments,
+prioritize work across projects and follow through under a standing role.
 
 Observation covers the workstream record, related work, selected notebook
 sources, and saved artifacts. The model's input and effort are capped, and
