@@ -193,6 +193,12 @@ async function loadLineage(filePath: string, options: LoadResumeOptions, seen: S
       const turn = state.conversation[failure.at]
       if (turn?.role === 'assistant') turn.error = failure.message
     }
+    for (const { at, cutShort, stepLimit } of recovery?.turnCuts ?? []) {
+      const turn = state.conversation[at]
+      if (turn?.role !== 'assistant' || turn.error) continue
+      turn.cutShort = cutShort
+      if (stepLimit !== undefined) turn.stepLimit = stepLimit
+    }
   }
 
   return {

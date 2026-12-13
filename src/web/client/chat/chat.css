@@ -735,6 +735,16 @@
   text-decoration: none;
 }
 
+.sky-turn-limit {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sky-space-2) var(--sky-space-3);
+  color: var(--sky-text-2);
+  font-size: 15px;
+  line-height: 1.5;
+}
+
 .sky-turn-error {
   display: flex;
   flex-direction: column;

@@ -1,6 +1,6 @@
 ---
 created: 2026-09-01
-updated: 2026-12-05
+updated: 2026-12-12
 ---
 
 # Chat model — the pieces under every chat host
@@ -280,17 +280,19 @@ Read the [2026-11-21 note](2026-11-21-data-that-changes-rides-the-message.md).
 
 ## When the engine ends a turn
 
-A tool loop ends in one of two hands. The model's: it writes, and the
-turn is done. The engine's: the step cap (`maxSteps`, forty by default —
-a backstop, not a budget; it was five) or the repetition guard says stop. An engine-ended turn used to end on the
-last tool result and read as a finished reply — the opening sentence, the
-sources, nothing about the work left undone. Now it gets a **closing
-step**: one more model step whose last message is a notice — the reason,
-and the ask to write, not call. The notice is prompt only, never history.
-Its text is the reply's last paragraph. If the model
-calls tools anyway, the engine writes a fixed closing line itself. The
-result carries `cutShort` (`steps` or `repetition`); the CLI prints a dim
-line from it, the page shows the closing text.
+A tool round can contain several parallel calls.
+The default limit is 40 rounds per model invocation, with a warning when five remain.
+The model can answer early or use the remaining rounds to resolve important gaps.
+At the limit or when the repetition guard trips, the engine reserves one more step for the full answer.
+Tool schemas stay available for earlier calls, with `toolChoice: 'none'` to prevent new ones.
+The warning and closing instructions follow tool results in the request and stay out of the next turn's history.
+
+The closing step asks for conclusions, supporting evidence and any unresolved questions.
+Asking for a short progress report here can waste the entire research effort.
+The engine records why tool use stopped separately from the prose in `cutShort` (`steps` or `repetition`).
+The live report and recovery metadata carry the reason and applicable step limit so the page can explain the stop
+after a reload.
+**Continue research** sends a follow-up in the same chat using the completed work.
 
 The **repetition guard** (`ChatEngine/repetitionGuard.ts`) wraps every
 tool for the turn. The same tool, the same input, the same result is a

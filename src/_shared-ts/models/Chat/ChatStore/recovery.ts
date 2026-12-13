@@ -1,5 +1,6 @@
 import type { ModelMessage } from 'ai'
 import { WRITING_DRAFT_ID } from '#lib/writingVoice/draftId.ts'
+import { turnLimitOf, type TurnCut } from '#universal/ai/turnLimit.ts'
 import { readWorkingContext, type WorkingContextState } from '../ChatEngine/workingContext.ts'
 import type { NotebookRead } from '../document/notebookReads.ts'
 import type { ConversationMessage } from '../type.d.ts'
@@ -13,6 +14,7 @@ export interface ChatRecovery {
   modelMessages?: ModelMessage[]
   workingContext?: WorkingContextState
   turnErrors?: { at: number; message: string }[]
+  turnCuts?: { at: number; cutShort: TurnCut; stepLimit?: number }[]
   legalReview?: { id: string; turn: number }
   writingDrafts?: { id: string; turn: number }[]
   writingDraftFocus?: string
@@ -51,6 +53,15 @@ export function readChatRecovery(value: unknown): ChatRecovery | undefined {
         ? [{ at: value.at as number, message: value.message.slice(0, 2000) }]
         : []
     })
+  if (Array.isArray(raw.turnCuts)) {
+    recovery.turnCuts = raw.turnCuts.flatMap((entry: unknown) => {
+      if (!entry || typeof entry !== 'object') return []
+      const { at, ...limit } = entry as Record<string, unknown>
+      if (typeof at !== 'number' || !Number.isSafeInteger(at) || at < 0) return []
+      const { cutShort, stepLimit } = turnLimitOf(limit)
+      return cutShort ? [{ at, cutShort, stepLimit }] : []
+    })
+  }
   if (Array.isArray(raw.writingDrafts)) {
     recovery.writingDrafts = raw.writingDrafts.flatMap((entry: unknown) => {
       if (!entry || typeof entry !== 'object') return []
@@ -95,4 +106,9 @@ export function readChatRecovery(value: unknown): ChatRecovery | undefined {
 
 export function turnErrors(conversation: readonly ConversationMessage[]) {
   return conversation.flatMap((turn, at) => (turn.error ? [{ at, message: turn.error }] : []))
+}
+
+export function turnCuts(conversation: readonly ConversationMessage[]) {
+  const cuts = conversation.flatMap(({ cutShort, stepLimit }, at) => (cutShort ? [{ at, cutShort, stepLimit }] : []))
+  return cuts.length ? cuts : undefined
 }

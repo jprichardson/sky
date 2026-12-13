@@ -14,6 +14,7 @@ import {
 } from 'react'
 import type { CalendarPreparedDraft } from '#lib/calendarScheduler/types.ts'
 import type { WritingDraftView } from '#lib/writingVoice/draftTypes.ts'
+import type { ConversationMessage } from '#shared/models/Chat/type.d.ts'
 import { splitChatFiles } from '#universal/ai/chatFiles.ts'
 import { splitChatImages } from '#universal/ai/chatImages.ts'
 import type { ChatPlan, QueuedChatInstruction } from '#universal/ai/chatPlan.ts'
@@ -28,6 +29,7 @@ import { imageMarkupInstructions, type ImageMarkup } from '#universal/ai/imageMa
 import { sourceReference, splitSources } from '#universal/ai/sources.ts'
 import type { TokenUsage } from '#universal/ai/tokenUsage.ts'
 import { toolDisplayName } from '#universal/ai/toolDisplay.ts'
+import { turnLimitOf, turnLimitText, type TurnLimit } from '#universal/ai/turnLimit.ts'
 import { ZonedDateTime } from '#universal/dates/nbdt/mod.ts'
 import type { BranchPoint } from '../../../service/handler/chat/branchPoint.ts'
 import type { ToolFilePath } from '../../../service/handler/chat/toolFilePath.ts'
@@ -93,7 +95,7 @@ import { VoicePresence } from './voicePresence.tsx'
 // State
 // -----------------------------------------------------------------------------
 
-export interface Turn {
+export interface Turn extends TurnLimit {
   role: 'user' | 'assistant'
   content: string
   /** Browser files while sending; durable links replace these when the server accepts the message. */
@@ -318,7 +320,7 @@ type Action =
   | { type: 'run-line'; id: string; tool: string; at: number; text: string }
   | { type: 'run-finished'; id: string; tool: string; at: number; status: Run['status']; finished: number }
   | { type: 'run-summary'; id: string; tool: string; at: number; text: string }
-  | {
+  | (TurnLimit & {
       type: 'finished'
       id: string
       content: string
@@ -330,7 +332,7 @@ type Action =
       timing?: string
       adjustment?: ContextAdjustment
       branchPoint?: BranchPoint
-    }
+    })
   | { type: 'failed'; id: string; message: string; timing?: string }
   | { type: 'rendered'; id: string; index: number; html: string }
   | { type: 'saving'; id: string }
@@ -640,6 +642,7 @@ function reduce(state: ThreadState, action: Action): ThreadState {
         turns: withReply(state.turns, (r) => ({
           ...r,
           content: action.content,
+          ...turnLimitOf(action),
           sources: action.sources ?? r.sources,
           note: r.note ?? state.provenance ?? undefined,
           usage: action.usage ?? r.usage,
@@ -729,7 +732,7 @@ export function threadTitle(turns: Turn[], inherited = 0): string | null {
 interface ThreadBody {
   plan?: ChatPlan | null
   queued?: QueuedChatInstruction[]
-  turns: Array<{ role: 'user' | 'assistant'; content: string; when?: string; error?: string }>
+  turns: ConversationMessage[]
   branchPoints?: Array<BranchPoint | null>
   documents: number
   kept: number | null
@@ -766,6 +769,7 @@ function turnsOf(body: ThreadBody): Turn[] {
       role: t.role,
       content: text,
       error: t.error,
+      ...turnLimitOf(t),
       sources: sources.length > 0 ? sources : undefined,
       time: t.when?.slice(11),
       html: t.role === 'assistant' ? (renderMarkdown(text, true) ?? undefined) : undefined,
@@ -1284,6 +1288,7 @@ export function useChat(id: string) {
                   id,
                   type: 'finished',
                   content: text,
+                  ...turnLimitOf(d),
                   sources: sources.length > 0 ? sources : undefined,
                   usage: d.usage as TokenUsage | undefined,
                   timing: d.timingText as string | undefined,
@@ -2079,6 +2084,7 @@ export interface BranchMark {
  */
 export function ThreadColumn({
   chat,
+  sendDisabled = false,
   title,
   branches = [],
   onBranched,
@@ -2089,6 +2095,7 @@ export function ThreadColumn({
   replyMode = false,
 }: {
   chat: Chat
+  sendDisabled?: boolean
   title?: string
   /** The branches that left this thread, live or saved */
   branches?: BranchMark[]
@@ -2121,6 +2128,14 @@ export function ThreadColumn({
     return () => window.removeEventListener('hashchange', reveal)
   }, [state.id, state.loaded])
   const busy = state.phase !== 'idle'
+  const canContinue =
+    !busy && !sendDisabled && !chat.tuning && !!state.settings && !state.interrupted && state.queued.length === 0
+  const continueResearch = () => {
+    // Send separately so an unsent draft and its attachments stay in the composer.
+    void chat.send(
+      'Continue the research from the existing findings. Focus on unresolved questions and give me the full answer.',
+    )
+  }
   const writing = useWritingDrafts(state.id, `${state.turns.length}:${state.phase}`)
   const draftPositions = useMemo(() => {
     if (!replyMode) return writingDraftReplies(writing.drafts, state.turns, state.runs, busy)
@@ -2259,6 +2274,11 @@ export function ThreadColumn({
               runs={turn.role === 'assistant' ? state.runs.filter((run) => run.at === i) : undefined}
               labelOf={(profile) => state.settings?.model.choices.find((c) => c.name === profile)?.label ?? profile}
               shared={!replyMode && i < state.inherited}
+              onContinue={
+                turn.cutShort && canContinue && i >= state.inherited && i === state.turns.length - 1
+                  ? continueResearch
+                  : undefined
+              }
               onRetry={
                 turn.error && !busy && i === state.turns.length - 1 && state.turns[i - 1]?.role === 'user'
                   ? () => void chat.send(state.turns[i - 1]!.content)
@@ -2700,6 +2720,7 @@ export function ChatMain({
   const { state } = chat
   const call = useChatVoice(chat)
   const voiceMode = call.active
+  const sendDisabled = voiceMode || call.preparing || call.syncing || call.unsaved
   const [endRequested, setEndRequested] = useState(false)
   const scrollRef = useRef<HTMLDivElement>(null)
   const pauseFollow = useFollow(
@@ -2709,11 +2730,7 @@ export function ChatMain({
   )
   const busy = state.phase !== 'idle'
   const draft = useChatDraft(state.id)
-  const attachments = useChatFiles(
-    state.id,
-    (busy && !state.plan) || voiceMode || call.preparing || call.syncing || call.unsaved,
-    draft,
-  )
+  const attachments = useChatFiles(state.id, (busy && !state.plan) || sendDisabled, draft)
   const empty = state.turns.length === 0 && !state.interrupted && !state.gather && !call.visible
   // The end button needs something to end: a turn, a message a restart
   // interrupted, or a draft in the composer. With no turn there is nothing
@@ -2904,6 +2921,7 @@ export function ChatMain({
                 <div className="sky-col">
                   <ThreadColumn
                     chat={chat}
+                    sendDisabled={sendDisabled}
                     title={title}
                     branches={branches}
                     onBranched={replyMode ? undefined : onBranched}
@@ -2956,7 +2974,7 @@ export function ChatMain({
                 </p>
               )
             }
-            sendDisabled={voiceMode || call.preparing || call.syncing || call.unsaved}
+            sendDisabled={sendDisabled}
             trailingAction={
               <VoiceButton
                 active={call.active}
@@ -3053,6 +3071,7 @@ export function TurnView({
   unwindNote,
   onUnwindConfirm,
   onUnwindCancel,
+  onContinue,
   onRetry,
 }: {
   turn: Turn
@@ -3084,6 +3103,7 @@ export function TurnView({
   unwindNote?: UnwindNoteState | null
   onUnwindConfirm?: () => void
   onUnwindCancel?: () => void
+  onContinue?: () => void
   onRetry?: () => void
 }) {
   const userMessage = useMemo(() => {
@@ -3135,6 +3155,7 @@ export function TurnView({
   // Voice replies keep these speaker labels when saved and reopened.
   const branch = /^(?:Sky|Sonny): /.test(turn.content) ? undefined : onBranch
   const content = splitChatImages(turn.content).text
+  const limit = turnLimitText(turn)
   const copyable = content.trim() !== ''
   const images = replyImages(
     turn.content,
@@ -3182,6 +3203,16 @@ export function TurnView({
           </div>
         )}
         <ChatImages images={images} />
+        {!streaming && limit && !turn.error && (
+          <div className="sky-turn-limit" role="status">
+            <span>{limit}</span>
+            {onContinue && (
+              <Button variant="primary" size="sm" onClick={onContinue}>
+                Continue research
+              </Button>
+            )}
+          </div>
+        )}
         {turn.adjustment && !streaming && <p className="sky-fate">{contextAdjustmentNote(turn.adjustment)}</p>}
         {turn.sources && turn.sources.length > 0 && !streaming && <SourcesFold sources={turn.sources} />}
         {runs && runs.length > 0 && <RunList runs={runs} folded={!streaming} />}

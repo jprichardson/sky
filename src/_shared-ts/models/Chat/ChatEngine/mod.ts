@@ -20,6 +20,7 @@ import {
   type StopCondition,
   streamText,
   type SystemModelMessage,
+  ToolChoiceViolationError,
   type ToolSet,
   type UserContent,
   wrapLanguageModel,
@@ -33,6 +34,7 @@ import { thrownOutcome, TimingSpan, withTiming } from '#shared/timing/mod.ts'
 import { installTimingTelemetry } from '#shared/timing/sdk.ts'
 import { timingSummary, type TimingSummary } from '#shared/timing/summary.ts'
 import type { ContextAdjustment } from '#universal/ai/contextAdjustment.ts'
+import type { TurnCut, TurnLimit } from '#universal/ai/turnLimit.ts'
 import { PlainDate, PlainDateTime } from '#universal/dates/nbdt/mod.ts'
 import type { ToolCallRecord } from '../document/ContextLog/mod.ts'
 import type { ConversationMessage } from '../type.d.ts'
@@ -92,9 +94,9 @@ export type ChatEngineEvent =
   | { type: 'context-adjusted'; adjustment: ContextAdjustment }
 
 /** Why the engine ended a tool loop: the step cap, or the repetition guard. */
-export type TurnCut = 'steps' | 'repetition'
+export type { TurnCut }
 
-export interface TurnResult {
+export interface TurnResult extends TurnLimit {
   /** The person stopped this reply; its partial text and completed tools are retained. */
   stopped?: boolean
   timing?: TimingSummary
@@ -117,12 +119,6 @@ export interface TurnResult {
   heldTokens?: number
   /** True when the approval-round cap cut the loop short. */
   approvalRoundsExhausted: boolean
-  /**
-   * Set when the engine, not the model, ended the tool loop — at the step
-   * cap or on the repetition guard — and a closing step wrote the reply's
-   * last paragraph.
-   */
-  cutShort?: TurnCut
   /** The turn's token counts, every step and approval round summed; zero when the invoker reports none. */
   usage: TokenUsage
 }
@@ -235,12 +231,7 @@ export interface ChatEngineOptions {
   /** The turn's event stream — progress lines, SSE frames, or nothing. */
   onEvent?: (event: ChatEngineEvent) => void
   maxApprovalRounds?: number
-  /**
-   * Model steps (text + tool calls) per invocation round. Default 40 — a
-   * backstop no honest turn reaches, not a budget: the repetition guard
-   * catches loops, and a turn that does hit it gets a closing step. Was 5,
-   * which cut research-then-build turns short with nothing said.
-   */
+  /** Tool rounds per invocation, excluding the final answer. Defaults to 40. */
   maxSteps?: number
   /** Test seam — production streams via streamText. */
   invokeModel?: ModelInvoker
@@ -675,15 +666,10 @@ export default class ChatEngine {
         // a later step's error is observable at all. Tool failures are not
         // errors here — they flow as tool-error parts and never fire this.
         let streamError: unknown
-        // The closing step. When the loop is ended by the engine rather than
-        // by the model — the step cap, or the guard — the model gets one more
-        // step, told to write and not to call, so it says what it did and
-        // what is left. Without it a cut turn ends on a tool result and reads
-        // as complete. The notice goes where the model reads last, a message
-        // after the step's tool results: in the system prompt it was ignored
-        // live and broke the prompt cache for the step. Tools stay defined:
-        // this provider drops them for a tool choice of none, and Anthropic
-        // refuses a history of tool calls that defines no tools.
+        // The SDK carries prepared messages forward within this invocation.
+        // Warn once, after the latest results, preserving the cached prefix.
+        // Only response messages enter the next turn's history.
+        const warningSteps = Math.min(5, Math.max(1, Math.floor(this.maxSteps / 4)))
         let closingAt: number | undefined
         let piecesAtClosing = 0
         const prepareStep: PrepareStepFunction<ToolSet> = (step) => {
@@ -706,11 +692,17 @@ export default class ChatEngine {
             }
           }
           const reason = guard.exhausted ? 'repetition' : step.stepNumber >= this.maxSteps ? 'steps' : undefined
-          if (!reason) return base
+          if (!reason) {
+            if (step.stepNumber > 0 && step.stepNumber === this.maxSteps - warningSteps) {
+              return { ...base, messages: [...base.messages, stepWarning(warningSteps)] }
+            }
+            return base
+          }
           closingAt = step.stepNumber
           cutShort = reason
           piecesAtClosing = roundPieces
-          return { ...base, messages: [...base.messages, closingMessage(reason, this.maxSteps)] }
+          // Keep the schemas for prior tool calls, but disable execution during synthesis.
+          return { ...base, toolChoice: 'none', messages: [...base.messages, closingMessage(reason, this.maxSteps)] }
         }
         const closingDone: StopCondition<ToolSet> = ({ steps }) => closingAt !== undefined && steps.length > closingAt
         const stream = streamText({
@@ -755,9 +747,22 @@ export default class ChatEngine {
           // Interrupted streams retain partial output without firing onError.
           if (result.error === undefined && (await stream.finishReason) === 'interrupted')
             result.error = new Error('The model response was interrupted before it finished. Ask Sky to continue.')
-          // A closing step that called tools anyway wrote nothing — the
-          // cut must still be said, so the engine says it.
-          if (closingAt !== undefined && cutShort && roundPieces === piecesAtClosing) sink.write(closingLine(cutShort))
+          if (closingAt !== undefined && cutShort) {
+            // The SDK withholds calls that violate toolChoice. Keep the completed
+            // work and an explicit ending even if the provider tried another call.
+            if (ToolChoiceViolationError.isInstance(result.error) && result.error.toolChoice.type === 'none') {
+              result.error = undefined
+            }
+            if (result.error === undefined && roundPieces === piecesAtClosing) {
+              const text = closingLine(cutShort)
+              sink.write(text)
+              result.responseMessages.push({
+                role: 'assistant',
+                content: text,
+                providerOptions: { sky: { hostNotice: true } },
+              })
+            }
+          }
           return result
         } catch (err) {
           // When zero steps completed (e.g. every retry of the first request
@@ -1007,6 +1012,7 @@ export default class ChatEngine {
         ...(requestTokens !== undefined ? { requestTokens } : {}),
         ...(heldTokens !== undefined ? { heldTokens } : {}),
         ...(cutShort ? { cutShort } : {}),
+        ...(cutShort === 'steps' ? { stepLimit: this.maxSteps } : {}),
       }
     } catch (err) {
       // An action may still be writing when its provider stream fails or is
@@ -1056,6 +1062,17 @@ export default class ChatEngine {
 // The closing step
 // -----------------------------------------------------------------------------
 
+function stepWarning(remaining: number): ModelMessage {
+  return {
+    role: 'user',
+    content: [
+      `[Sky] You have at most ${remaining} more tool ${remaining === 1 ? 'round' : 'rounds'} before the final answer.`,
+      'Start synthesizing the evidence now. Answer as soon as you have enough.',
+      'Use remaining calls only for gaps that could change the answer or actions essential to the request.',
+    ].join(' '),
+  }
+}
+
 /**
  * What the model is told on the closing step — the reason, then the ask —
  * as the last message of the step. It is prompt only: response messages
@@ -1064,11 +1081,19 @@ export default class ChatEngine {
 export function closingMessage(reason: TurnCut, maxSteps: number): ModelMessage {
   const why =
     reason === 'steps'
-      ? `This turn has used its ${maxSteps} tool steps.`
-      : 'This turn is ending: the same tool call was refused three times because it kept returning the same result.'
+      ? `This turn has used its ${maxSteps} tool ${maxSteps === 1 ? 'step' : 'steps'}.`
+      : 'The same tool call was refused three times because it kept returning the same result.'
   return {
     role: 'user',
-    content: `[Sky] ${why} Do not call any tool now. In a few short lines, tell me what you did, what you found, and what is left undone. Say plainly that the work is not finished, and that I can say "continue" to carry on.`,
+    content: [
+      `[Sky] ${why} Do not call any tool now.`,
+      'Give the most complete answer you can from the evidence already gathered.',
+      'Address each part of the request in the requested format. Lead with your conclusions and cite the sources supporting key findings.',
+      'When asked for advice, explain your recommendation, tradeoffs and next steps.',
+      'Distinguish verified findings from uncertainty. Identify material gaps and how they affect the answer.',
+      'Only claim actions confirmed by their results. Specify any requested actions left undone.',
+      'Skip the progress recap and requests to continue.',
+    ].join(' '),
   }
 }
 

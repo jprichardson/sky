@@ -1,4 +1,6 @@
-export interface ConversationMessage {
+import type { TurnLimit } from '#universal/ai/turnLimit.ts'
+
+export interface ConversationMessage extends TurnLimit {
   role: 'user' | 'assistant'
   content: string
   /** A failed assistant turn. Kept outside its prose so hosts can consistently render and retry it. */

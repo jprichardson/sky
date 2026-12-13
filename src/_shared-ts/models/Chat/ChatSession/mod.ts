@@ -36,6 +36,7 @@ import type { ContextAdjustment } from '#universal/ai/contextAdjustment.ts'
 import type { Effort } from '#universal/ai/effort.ts'
 import { estimatedTokens, modelTokens } from '#universal/ai/readingBudget.ts'
 import { withSources } from '#universal/ai/sources.ts'
+import { turnLimitOf, type TurnLimit } from '#universal/ai/turnLimit.ts'
 import type { PlainDate, PlainDateTime } from '#universal/dates/nbdt/mod.ts'
 import { type ExternalFileRef, recordExternalFiles } from '../artifactRel.ts'
 import { type AttachmentRead, conversationAttachmentReads, documentAttachmentReads } from '../attachmentReads.ts'
@@ -56,12 +57,11 @@ import ChatEngine, {
   type ToolApprovalConfig,
   timeStampLine,
   TurnError,
-  type TurnCut,
 } from '../ChatEngine/mod.ts'
 import { NOTEBOOK_ADDITION, WorkingContext } from '../ChatEngine/workingContext.ts'
 import { type ChatPrompt, clearChatAutosave, writeChatAutosave, writeChatPrompt } from '../ChatStore/autosave.ts'
 import { loadResumeSession, type ResumeSession } from '../ChatStore/mod.ts'
-import { turnErrors } from '../ChatStore/recovery.ts'
+import { turnCuts, turnErrors } from '../ChatStore/recovery.ts'
 import { chatFilePath, type SaveChatReport, type SaveEnricher, type SaveProgress, saveChat } from '../ChatStore/save.ts'
 import { conversationKey, hasCompleteModelHistory, modelHistoryThrough } from '../document/history.ts'
 import { inheritedMessages, prefixOf } from '../document/lineage.ts'
@@ -291,7 +291,7 @@ export interface StartReport {
   closed?: boolean
 }
 
-export interface TurnReport {
+export interface TurnReport extends TurnLimit {
   adjustment?: ContextAdjustment
   stopped?: boolean
   timing?: TimingDetail
@@ -301,8 +301,6 @@ export interface TurnReport {
   /** Deduplicated web-search sources; the saved turn ends in one Sources list holding these and any the reply named itself */
   sourceUrls: string[]
   approvalRoundsExhausted: boolean
-  /** Set when the engine ended the tool loop (step cap, or repeated calls) and a closing step wrote the reply's last paragraph. */
-  cutShort?: TurnCut
   /** The turn's token counts, every model step summed; absent when the turn failed */
   usage?: TokenUsage
   /** The turn failed; its error and any partial reply are persisted in the conversation. */
@@ -1139,16 +1137,17 @@ export default class ChatSession {
 
       const sourceUrls = [...new Set(result.sourceUrls)]
       const text = withChatImages(result.text, replyImages)
-      const assistant: ConversationMessage = { role: 'assistant', content: withSources(text, sourceUrls) }
+      const limit = turnLimitOf(result)
+      const assistant: ConversationMessage = { role: 'assistant', content: withSources(text, sourceUrls), ...limit }
       const when = await this.stamp()
       if (when) assistant.when = when
       this.turns.push(assistant)
 
       report.text = text
+      Object.assign(report, limit)
       report.sourceUrls = sourceUrls
       report.approvalRoundsExhausted = result.approvalRoundsExhausted
       if (result.stopped) report.stopped = true
-      if (result.cutShort) report.cutShort = result.cutShort
       report.usage = result.usage
     } catch (err) {
       // A failed turn keeps its tool trail — an executed side-effectful
@@ -1244,6 +1243,7 @@ export default class ChatSession {
         modelMessages: hasCompleteModelHistory(history, this.turns) ? history : undefined,
         workingContext: this.engine.workingContext.state,
         turnErrors: turnErrors(this.turns),
+        turnCuts: turnCuts(this.turns),
         host: this.snapshotHostState?.(),
       },
       turns: this.turns,
@@ -1320,6 +1320,7 @@ export default class ChatSession {
           modelMessages,
           workingContext: this.engine.workingContext.state,
           turnErrors: turnErrors(this.turns),
+          turnCuts: turnCuts(this.turns),
           host: this.snapshotHostState?.(),
         },
       })

@@ -8,6 +8,7 @@ import ChatDocument, { type ChatParent, setUserSpeakerLabel } from '../document/
 import type { ConversationMessage } from '../type.d.ts'
 import { chatLogDirOf, writeChatLog } from './logFile.ts'
 import { ancestorsOf, listDayChats, loadResumeSession } from './mod.ts'
+import { turnCuts } from './recovery.ts'
 
 setUserSpeakerLabel('Jane')
 
@@ -335,6 +336,37 @@ test('loadResumeSession - a saved chat reads its recorded context from its log f
       should: 'load as its conversation alone, the signal to gather context afresh',
       actual: await read({ baseDir }),
       expected: { messages: 2, lastTurn: 0, queries: [], universe: [], modelHistory: 0, recovered: false },
+    })
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('loadResumeSession - tool limits follow the matching replies through filing', async () => {
+  const { root, home, transcript } = await notebookWithLogs()
+  try {
+    const turns: ConversationMessage[] = [
+      OPENING[0]!,
+      { ...OPENING[1]!, cutShort: 'steps', stepLimit: 12 },
+      { role: 'user', content: 'Check the delivery dates.' },
+      { role: 'assistant', content: 'The reports omit delivery dates.', cutShort: 'repetition' },
+    ]
+    const file = await transcript('09-30_Atlas.md', 'Atlas', turns)
+    const session = { version: 1 as const, historyKey: conversationKey(turns), turnCuts: turnCuts(turns) }
+    await writeChatLog(file, home, [], { session })
+    const loaded = await loadResumeSession(file, home)
+    assert({
+      given: 'a filed chat with two different limits',
+      should: 'restore each reason and the original step limit separately from the answer text',
+      actual: loaded.state.conversation,
+      expected: turns,
+    })
+    await writeChatLog(file, home, [], { session: { ...session, historyKey: conversationKey(OPENING) } })
+    assert({
+      given: 'a log from a different revision of the conversation',
+      should: 'leave the replies free of stale limit notices',
+      actual: turnCuts((await loadResumeSession(file, home)).state.conversation),
+      expected: undefined,
     })
   } finally {
     await rm(root, { recursive: true, force: true })

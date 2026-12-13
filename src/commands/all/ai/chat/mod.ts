@@ -56,6 +56,7 @@ import { contextAdjustmentText } from '#universal/ai/contextAdjustment.ts'
 import { effectiveEffort } from '#universal/ai/effort.ts'
 import { readingCap } from '#universal/ai/readingBudget.ts'
 import { toolDisplayName } from '#universal/ai/toolDisplay.ts'
+import { turnLimitText } from '#universal/ai/turnLimit.ts'
 import { gatherContext } from '../_lib/gatherContext.ts'
 import { SessionBlessings, harvestFileRefs } from './lib/approvals.ts'
 import { clearTerminalTitle, setTerminalTitle } from './lib/terminalTitle.ts'
@@ -953,15 +954,8 @@ export default class AiChatTask extends Command {
       if (turn.approvalRoundsExhausted) {
         output.log(colors.dim('Too many approval requests, moving on.'))
       }
-      if (turn.cutShort) {
-        output.log(
-          colors.dim(
-            turn.cutShort === 'steps'
-              ? 'Stopped at the tool-step limit; the reply says what is left.'
-              : 'Stopped after a tool call kept repeating; the reply says what is left.',
-          ),
-        )
-      }
+      const limit = turnLimitText(turn)
+      if (limit) output.log(colors.dim(`${limit} Type "continue" to keep going.`))
       if (turn.usage) output.log(colors.dim(usageLine(turn.usage, reasoningProfileName)))
       if (turn.timing) output.log(colors.dim(timingLine(turn.timing)))
 

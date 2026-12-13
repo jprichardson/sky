@@ -1189,16 +1189,45 @@ function probeTool(answer = 'ok') {
   }
 }
 
-test('a turn cut at the step cap gets a closing step, and its text is the reply', async () => {
+test('a long search gets one advance warning and can answer before the cap', async () => {
   const model = new MockLanguageModelV3({
     doStream: [
-      probeCall('c1', '{"n":1}'),
-      probeCall('c2', '{"n":2}'),
-      textStep('Two probes done; the doc is not built yet. Say continue to carry on.'),
+      ...Array.from({ length: 36 }, (_, n) => probeCall(`probe-${n}`, JSON.stringify({ n }))),
+      textStep('Atlas is ready.'),
+      textStep('The same evidence applies.'),
     ],
   })
+  const engine = new ChatEngine({ model: { model }, approvalHandler: async () => DECLINE })
+  const probe = probeTool()
+  const options = { ...TURN_OPTS, tools: probe.tools }
+  engine.appendUserMessage('Check the Atlas milestones.')
+  const result = await engine.runTurn(options)
+  engine.appendUserMessage('Does that cover the demo?')
+  await engine.runTurn(options)
+  const warnings = model.doStreamCalls.map(
+    (call) => call.prompt.filter((message) => JSON.stringify(message).includes('5 more tool rounds')).length,
+  )
+  assert({
+    given: 'a model that needs one more lookup after the advance warning and then answers on its own',
+    should: 'warn once with five rounds left, allow that lookup and keep the next turn free of the warning',
+    actual: {
+      warnings: warnings.slice(34),
+      ran: probe.ran(),
+      text: result.text,
+      cut: result.cutShort,
+      persisted: JSON.stringify(engine.snapshotMessages()).includes('5 more tool rounds'),
+    },
+    expected: { warnings: [0, 1, 1, 0], ran: 36, text: 'Atlas is ready.', cut: undefined, persisted: false },
+  })
+})
+
+test('a turn cut at the step cap gets a closing step, and its text is the reply', async () => {
+  const answer = 'Choose Atlas based on both reports.\n\nThe budget is confirmed. The launch date is still open.'
+  const model = new MockLanguageModelV3({
+    doStream: [probeCall('c1', '{"n":1}'), probeCall('c2', '{"n":2}'), textStep(answer)],
+  })
   const engine = new ChatEngine({ model: { model }, approvalHandler: () => Promise.resolve(DECLINE), maxSteps: 2 })
-  engine.appendUserMessage('probe twice, then build')
+  engine.appendUserMessage('Compare the reports and recommend a project.')
   const probe = probeTool()
   const result = await engine.runTurn({ instructions: ['system prompt'], tools: probe.tools, toolApproval: {} })
 
@@ -1209,27 +1238,40 @@ test('a turn cut at the step cap gets a closing step, and its text is the reply'
   const lastText = Array.isArray(last?.content) ? String(last.content[0]?.text ?? '') : String(last?.content ?? '')
   assert({
     given: 'a two-step cap and a model still calling tools after its second step',
-    should:
-      'run one more step whose last message is the closing notice, keep the tools defined for it, and flag the turn as cut at the cap',
+    should: 'reserve a text-only step for the full answer, with both results and no status-only instruction',
     expected: {
-      text: 'Two probes done; the doc is not built yet. Say continue to carry on.',
+      text: answer,
       cutShort: 'steps',
+      stepLimit: 2,
       calls: 3,
       ran: 2,
       lastRole: 'user',
       lastOpens: '[Sky] This turn has used its 2 tool steps.',
       systems: 1,
       toolsDefined: 1,
+      choice: 'none',
+      evidence: 2,
+      synthesis: true,
+      statusOnly: false,
+      noticesInHistory: false,
     },
     actual: {
       text: result.text,
       cutShort: result.cutShort,
+      stepLimit: result.stepLimit,
       calls: model.doStreamCalls.length,
       ran: probe.ran(),
       lastRole: last?.role,
       lastOpens: lastText.split(' Do not call')[0],
       systems: prompt.filter((m) => m.role === 'system').length,
       toolsDefined: closingCall.tools?.length,
+      choice: closingCall.toolChoice?.type,
+      evidence: prompt.filter((m) => m.role === 'tool').length,
+      synthesis: ['most complete answer', 'each part', 'cite the sources', 'material gaps'].every((s) =>
+        lastText.includes(s),
+      ),
+      statusOnly: lastText.includes('few short lines'),
+      noticesInHistory: JSON.stringify(engine.snapshotMessages()).includes('[Sky]'),
     },
   })
 })
@@ -1250,8 +1292,9 @@ test('a closing step that calls tools anyway still ends with the engine saying t
       text: 'This turn stopped at its tool-step limit before finishing. Say "continue" to carry on.',
       cutShort: 'steps',
       calls: 2,
+      ran: 1,
     },
-    actual: { text: result.text, cutShort: result.cutShort, calls: model.doStreamCalls.length },
+    actual: { text: result.text, cutShort: result.cutShort, calls: model.doStreamCalls.length, ran: probe.ran() },
   })
 })
 
@@ -1286,6 +1329,7 @@ test('a model repeating one call is refused, then closed out', async () => {
       thirdSawRefusal: true,
       closingToldWhy: true,
       toolsDefinedAtClosing: 1,
+      choice: 'none',
     },
     actual: {
       ran: probe.ran(),
@@ -1296,6 +1340,7 @@ test('a model repeating one call is refused, then closed out', async () => {
       thirdSawRefusal: promptOf(3).includes('Error: refused'),
       closingToldWhy: promptOf(5).includes('refused three times'),
       toolsDefinedAtClosing: model.doStreamCalls[5]?.tools?.length,
+      choice: model.doStreamCalls[5]?.toolChoice?.type,
     },
   })
 })

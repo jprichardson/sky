@@ -30,6 +30,8 @@ export function replyThreadTestHost(
   baseDir: string,
   over: {
     calls?: ReplyTestCall[]
+    /** Exercise the SDK's actual tool loop with a mock provider instead of the scripted turn below. */
+    model?: ResolvedModel
     wait?: (call: ReplyTestCall) => Promise<void>
     /** `thread` gives a tool factory what the production one gets: the thread's id, recorded runs and start. */
     tools?: (
@@ -67,7 +69,7 @@ export function replyThreadTestHost(
       choices: () => [{ name: MODEL, label: 'Test model', provider: 'Test', roles: ['Thinking'] }],
       resolve: (name) => {
         if (name !== MODEL) throw new Error('Unknown test model')
-        return { model: {} as ResolvedModel, profile: { model: name } }
+        return { model: over.model ?? ({} as ResolvedModel), profile: { model: name } }
       },
       profileFor: () => MODEL,
     },
@@ -118,7 +120,7 @@ export function replyThreadTestHost(
         restore: restore?.resume ? undefined : restore?.state,
         parent: restore?.resume ? null : restore?.parent,
         attachments: restore?.attachments,
-        model: {} as ResolvedModel,
+        model: over.model ?? ({} as ResolvedModel),
         profile: { model: MODEL },
         producers: {
           produceInitialQuery: async () => ({ ok: true, value: { paths: [] } }),
@@ -178,6 +180,7 @@ export function replyThreadTestHost(
               },
             }
           }),
+        ...(over.model ? { invokeModel: undefined } : {}),
       }),
   }
 }
