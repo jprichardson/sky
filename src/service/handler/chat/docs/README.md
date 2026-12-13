@@ -1,6 +1,6 @@
 ---
 created: 2026-09-01
-updated: 2026-12-12
+updated: 2026-12-13
 ---
 
 # Chat over HTTP — a thread, its tuning, and the story of its context
@@ -125,6 +125,10 @@ line in a fence. A draft staged to end in a blank line — a selection's quote,
 a file's "About" link — opens with an empty paragraph under it, where the
 caret waits. Pasted files become clips; a dropped file is left to the
 conversation's drop target.
+
+A chat opens with the caret in the composer on a computer. On a phone the
+caret waits for a tap, so the keyboard stays down until then; see
+[Phones](../../../../web/docs/README.md#phones).
 
 ### Files in the conversation
 

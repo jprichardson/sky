@@ -40,6 +40,8 @@ import { renderStatic } from '../editor/wysiwyg/render.ts'
 import { fileHref } from '../explorer/explorer.tsx'
 import { RenderedBlocks, RenderedHtml } from '../lib/renderedHtml.tsx'
 import { RunMade } from '../made/RunMade.tsx'
+import { focusRaisesKeyboard } from '../shell/focusRaisesKeyboard.ts'
+import { useKeyboardFrame } from '../shell/useKeyboardFrame.ts'
 import { VoiceButton, VoiceStatus, VoiceTranscript } from '../voice/voice.tsx'
 import { ChatActivity, type TurnQueries } from './chatActivity.tsx'
 import { agentModelDetails } from './chatAgentModel.ts'
@@ -76,6 +78,7 @@ import { slackToMarkdown } from './slackMarkdown.ts'
 import { compactLine } from './toolLines.ts'
 import { FieldsView, RunLines } from './toolLinesView.tsx'
 import { awaitReturn, frames } from './turnStream.ts'
+import { useTapToWrite } from './useTapToWrite.ts'
 import { VoicePresence } from './voicePresence.tsx'
 
 /**
@@ -1534,6 +1537,8 @@ export type Chat = ReturnType<typeof useChat>
  */
 export function useFollow(ref: RefObject<HTMLDivElement | null>, deps: unknown[], active = true) {
   const lastHeight = useRef(0)
+  /** The scroll area's own height before this change: a phone's keyboard shortens it */
+  const lastView = useRef(0)
   const lastScrollTop = useRef(0)
   const reading = useRef(false)
   const trackReading = useCallback(() => {
@@ -1562,15 +1567,18 @@ export function useFollow(ref: RefObject<HTMLDivElement | null>, deps: unknown[]
     const follow = () => {
       // Native scrolling can land before its scroll event or this streaming update.
       trackReading()
-      const wasNearBottom = lastHeight.current - el.scrollTop - el.clientHeight < 160
+      const wasNearBottom = lastHeight.current - el.scrollTop - (lastView.current || el.clientHeight) < 160
       if (active && !reading.current && wasNearBottom) el.scrollTop = el.scrollHeight
       lastScrollTop.current = el.scrollTop
       lastHeight.current = el.scrollHeight
+      lastView.current = el.clientHeight
     }
     follow()
     // Images acquire their dimensions after the reply has rendered.
     const observer = new ResizeObserver(follow)
     if (el.firstElementChild) observer.observe(el.firstElementChild)
+    // The area itself gets shorter when a phone's keyboard opens; the last lines stay in view above it.
+    observer.observe(el)
     return () => observer.disconnect()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, deps)
@@ -2497,6 +2505,9 @@ export function Composer({
     return () => window.removeEventListener('sky-draft-focus', focus)
   }, [state.id])
   const fileRef = useRef<HTMLInputElement>(null)
+  const boxRef = useRef<HTMLDivElement>(null)
+  useTapToWrite(boxRef, () => inputRef.current?.focusEnd())
+  const [keysOnScreen] = useState(focusRaisesKeyboard)
   const threadId = useRef(state.id)
   threadId.current = state.id
   const [sendError, setSendError] = useState<string | null>(null)
@@ -2578,7 +2589,7 @@ export function Composer({
         />
       )}
       <ChatControls key={state.id} chat={chat} open={settingsOpen} onOpenChange={setSettingsOpen} />
-      <div className="sky-composer">
+      <div className="sky-composer" ref={boxRef}>
         {status}
         {state.queued.length > 0 && (
           <p className="sky-plan-queue-note" role="status">
@@ -2697,6 +2708,8 @@ export function Composer({
               withArrow
               openDelay={350}
               events={{ hover: true, focus: true, touch: false }}
+              // A phone has no Enter to explain, and its hover stays on a button long after the tap.
+              disabled={keysOnScreen}
             >
               <ActionIcon
                 variant="primary"
@@ -2748,20 +2761,24 @@ export function ChatMain({
   liveChats?: ReactNode
 }) {
   const { state } = chat
+  useKeyboardFrame()
+  // On a phone the chat opens with the keyboard down; a tap on the message box raises it.
+  const [opensQuietly] = useState(focusRaisesKeyboard)
   const call = useChatVoice(chat)
   const voiceMode = call.active
   const sendDisabled = voiceMode || call.preparing || call.syncing || call.unsaved
   const [endRequested, setEndRequested] = useState(false)
   const scrollRef = useRef<HTMLDivElement>(null)
+  const empty = state.turns.length === 0 && !state.interrupted && !state.gather && !call.visible
+  // An empty chat shows its hint or the live chats, which stay at the top; only a conversation is followed.
   const pauseFollow = useFollow(
     scrollRef,
     [state.turns, state.runs, state.gather, call.voice.state.turns, voiceMode],
-    !voiceMode,
+    !voiceMode && !empty,
   )
   const busy = state.phase !== 'idle'
   const draft = useChatDraft(state.id)
   const attachments = useChatFiles(state.id, (busy && !state.plan) || sendDisabled, draft)
-  const empty = state.turns.length === 0 && !state.interrupted && !state.gather && !call.visible
   // The end button needs something to end: a turn, a message a restart
   // interrupted, or a draft in the composer. With no turn there is nothing
   // to save, so it reads Discard.
@@ -2996,6 +3013,7 @@ export function ChatMain({
             chat={chat}
             draft={draft}
             hidden={voiceMode}
+            autoFocus={!opensQuietly}
             placeholder={
               busy && state.plan ? 'Add an instruction…' : state.saved ? 'Continue this chat…' : 'Message sky…'
             }

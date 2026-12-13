@@ -23,6 +23,11 @@ body {
   height: 100dvh;
 }
 
+/* A phone's keyboard is up: the frame ends where the keys begin (useKeyboardFrame.ts). */
+:root[data-keyboard] :is(#root, .sky-app) {
+  height: var(--sky-visible-height);
+}
+
 /* the app claims the whole root; a sparse thread must not shrink the column */
 .sky-app {
   flex: 1;

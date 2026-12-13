@@ -252,6 +252,12 @@ Pages end above the bar, so nothing they show sits behind it.
 A chat with turns hides the bar: its `data-conversation` mark gives the messages and the message box the whole screen.
 `client/shell/useNarrowLayout.ts` gives the shell's code the same 900px line the stylesheets use.
 
+A chat opens with the keyboard down, and a tap on its message box raises it.
+While the keyboard is up, the frame ends where the keys begin and the bar steps aside
+(`client/shell/useKeyboardFrame.ts`, called by the chat page only).
+The note `2026-12-13-the-keyboard-hid-the-message-box.md` tells what a phone does to a page under its keyboard,
+and why the page takes its shape at the tap.
+
 More (`client/shell/MorePanel.tsx`) floats above the bar.
 It shows the wordmark, clock, and pending restart or import above the navigation.
 Projects, People, Organizations, and Places come first. Tools and installed extension pages follow, with Settings last.

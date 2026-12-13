@@ -46,6 +46,15 @@
     display: none;
   }
 
+  /* While the keyboard is up, the rows above it go to the page. The bar returns with the keyboard down. */
+  :root[data-keyboard] .sky-app {
+    padding-bottom: 0;
+  }
+
+  :root[data-keyboard] .sky-bar {
+    display: none;
+  }
+
   .sky-bar-tabs {
     flex: 1;
     min-width: 0;

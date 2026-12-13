@@ -428,6 +428,11 @@
   flex-shrink: 0;
 }
 
+/* With a phone's keyboard up, the rows above it go to the conversation, not to the room under its last line. */
+:root[data-keyboard] .sky-chat-viewport .sky-col {
+  padding-bottom: 20px;
+}
+
 /* The document action stays readable beside the conversation controls on a phone. */
 @media (max-width: 900px) {
   .sky-chat-head {
