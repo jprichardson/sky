@@ -7,6 +7,7 @@
 @import './dialogs.css';
 @import '../chat/chat.css';
 @import '../chat/chatPlan.css';
+@import '../chat/ResearchBar.css';
 @import '../chat/composer.css';
 @import '../chat/chat-tools.css';
 @import '../chat/toolLines.css';

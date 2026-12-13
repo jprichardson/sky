@@ -10,6 +10,7 @@ import ChatEngine, {
   timeStampLine,
   TurnError,
 } from './mod.ts'
+import { ResearchTracker } from './research.ts'
 import { NOTEBOOK_ADDITION } from './workingContext.ts'
 
 // ---------------------------------------------------------------------------
@@ -1188,6 +1189,122 @@ function probeTool(answer = 'ok') {
     },
   }
 }
+
+function searchStep(n: number) {
+  return mockStep(
+    [{ type: 'tool-call', toolCallId: `search-${n}`, toolName: 'web_search', input: JSON.stringify({ n }) }],
+    'tool-calls',
+  )
+}
+
+function searchTool(output: (n: number) => unknown) {
+  return {
+    web_search: {
+      inputSchema: jsonSchema<{ n: number }>({ type: 'object', properties: { n: { type: 'number' } } }),
+      execute: async ({ n }: { n: number }) => output(n),
+    },
+  }
+}
+
+test('productive research keeps going across repeated checkpoints past the default cap', async () => {
+  const model = new MockLanguageModelV3({
+    doStream: [
+      ...Array.from({ length: 52 }, (_, index) => searchStep(index)),
+      textStep('The evidence supports Atlas.'),
+    ],
+  })
+  const engine = new ChatEngine({ model: { model }, approvalHandler: async () => DECLINE })
+  engine.appendUserMessage('Check the sources for Atlas.')
+  const result = await engine.runTurn({ ...TURN_OPTS, tools: searchTool((n) => [{ url: `https://example.com/${n}` }]) })
+  const prompt = model.doStreamCalls.at(-1)!.prompt
+  assert({
+    given: '52 rounds that surface distinct sources',
+    should: 'reassess the need for calls every ten rounds and let the model finish on its own',
+    actual: {
+      text: result.text,
+      sources: result.sourceUrls.length,
+      cut: result.cutShort,
+      checkpoints: prompt.filter((m) => JSON.stringify(m).includes('Reassess the latest research')).length,
+      warned: JSON.stringify(prompt).includes('5 more tool rounds'),
+      savedInstructions: JSON.stringify(engine.snapshotMessages()).includes('[Sky]'),
+    },
+    expected: {
+      text: 'The evidence supports Atlas.',
+      sources: 52,
+      cut: undefined,
+      checkpoints: 5,
+      warned: false,
+      savedInstructions: false,
+    },
+  })
+})
+
+test('searches that change the query without surfacing new evidence close with a full answer', async () => {
+  const model = new MockLanguageModelV3({
+    doStream: [
+      ...Array.from({ length: 11 }, (_, index) => searchStep(index)),
+      textStep('Only the pilot was verified.'),
+    ],
+  })
+  const engine = new ChatEngine({ model: { model }, approvalHandler: async () => DECLINE })
+  engine.appendUserMessage('Verify the Atlas timeline.')
+  const result = await engine.runTurn({
+    ...TURN_OPTS,
+    tools: searchTool((n) =>
+      n % 3 === 1
+        ? []
+        : n % 3 === 2
+          ? { success: false, error: `Failed request ${n}` }
+          : [0, 1].map((i) => ({ url: `https://example.com/${(i + n) % 2}`, snippet: `Query ${n}` })),
+    ),
+  })
+  const last = model.doStreamCalls.at(-1)!
+  assert({
+    given: 'rephrased queries, reordered repeated results, failures and empty searches',
+    should: 'recognize a stall independently of input repetition and keep the evidence for synthesis',
+    actual: [
+      result.text,
+      result.cutShort,
+      last.toolChoice?.type,
+      JSON.stringify(last.prompt.at(-1)).includes('most complete answer'),
+      last.prompt.filter((m) => m.role === 'tool').length,
+    ],
+    expected: ['Only the pilot was verified.', 'stalled', 'none', true, 11],
+  })
+})
+
+test('wrap up skips new tools even if the provider was already generating the next call', async () => {
+  const research = new ResearchTracker()
+  let step = 0
+  let ran = 0
+  const model = new MockLanguageModelV3({
+    doStream: async () => {
+      if (step === 3) research.wrapUp(research.snapshot!.id)
+      return step === 4 ? textStep('Atlas has three confirmed reports.') : searchStep(step++)
+    },
+  })
+  const engine = new ChatEngine({ model: { model }, approvalHandler: async () => DECLINE })
+  engine.appendUserMessage('Find the Atlas reports.')
+  const result = await engine.runTurn({
+    ...TURN_OPTS,
+    research,
+    tools: searchTool(() => [{ url: `https://example.com/${++ran}` }]),
+  })
+  const last = model.doStreamCalls.at(-1)!
+  assert({
+    given: 'the person requests an answer during generation of a fourth lookup',
+    should: 'skip that lookup and answer with the first three without a stop or limit notice',
+    actual: [
+      ran,
+      result.text,
+      result.stopped,
+      result.cutShort,
+      last.toolChoice?.type,
+      JSON.stringify(last.prompt).includes('Skipped because'),
+    ],
+    expected: [3, 'Atlas has three confirmed reports.', undefined, undefined, 'none', true],
+  })
+})
 
 test('a long search gets one advance warning and can answer before the cap', async () => {
   const model = new MockLanguageModelV3({

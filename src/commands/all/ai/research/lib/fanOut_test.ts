@@ -385,6 +385,30 @@ test('research says why when the merge reaches its output limit before writing',
   })
 })
 
+test('wrapping up a chat lets the active notebook searches report and merge what they found', async () => {
+  const model = researchModel()
+  let wrapping = false
+  const { options } = fixture(model, {
+    shouldWrapUp: () => wrapping,
+    onEvent: (event) => {
+      if (event.type === 'tool-execution-end') wrapping = true
+    },
+  })
+  const outcome = await runResearch(options)
+  const continuations = model.doStreamCalls.filter((call) => call.prompt.some((message) => message.role === 'tool'))
+  assert({
+    given: 'the parent asks to wrap up while the source readers are working',
+    should: 'collect their final reports without more lookups and still merge the results',
+    actual: [
+      outcome.status,
+      continuations.length > 0,
+      continuations.every((call) => call.toolChoice?.type === 'none'),
+      model.doGenerateCalls.length,
+    ],
+    expected: ['done', true, true, 1],
+  })
+})
+
 test('one stop ends every agent and the merge, and returns no report', async () => {
   const controller = new AbortController()
   const signals: AbortSignal[] = []

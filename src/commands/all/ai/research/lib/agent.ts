@@ -20,6 +20,7 @@ export interface SourceAgentOptions {
   maxSteps: number
   /** The caller's Stop: it ends the turn, which then returns what it had as a stopped reply. */
   signal?: AbortSignal
+  shouldWrapUp?: () => boolean
   onEvent?: (event: ChatEngineEvent) => void
 }
 
@@ -47,6 +48,7 @@ export async function runSourceAgent(opts: SourceAgentOptions): Promise<SourceAg
     tools: opts.tools,
     toolApproval: {},
     abortSignal: opts.signal,
+    shouldWrapUp: opts.shouldWrapUp,
   })
   return {
     text: result.text.trim(),

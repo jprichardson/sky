@@ -1,0 +1,34 @@
+.sky-research-bar {
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.sky-research-copy {
+  min-width: 0;
+  display: grid;
+  flex: 1;
+  gap: 5px;
+}
+.sky-research-percent {
+  margin-left: auto;
+  color: var(--sky-action-primary);
+}
+.sky-research-track {
+  height: 5px;
+  overflow: hidden;
+  border-radius: 6px;
+  background: var(--sky-border-soft);
+}
+.sky-research-track > div {
+  height: 100%;
+  background: var(--sky-action-primary);
+  border-radius: inherit;
+}
+.sky-research-copy [role='alert'] {
+  color: var(--mantine-color-error);
+  font-size: 14px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .sky-research-track > div {
+    transition: width 250ms ease-out;
+  }
+}

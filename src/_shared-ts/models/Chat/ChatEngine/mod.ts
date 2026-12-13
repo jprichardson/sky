@@ -13,7 +13,6 @@
  */
 
 import {
-  isStepCount,
   type LanguageModelUsage,
   type ModelMessage,
   type PrepareStepFunction,
@@ -40,6 +39,7 @@ import type { ToolCallRecord } from '../document/ContextLog/mod.ts'
 import type { ConversationMessage } from '../type.d.ts'
 import { RepetitionGuard, guardTools } from './repetitionGuard.ts'
 import { requestBudgetMiddleware, type RequestNotebook } from './requestBudget.ts'
+import { ResearchTracker } from './research.ts'
 import { stoppedReply, stoppedToolMessages, untilAborted } from './stop.ts'
 import { streamRetryMiddleware } from './streamRetry.ts'
 import { observeTools, ToolProgress, type ToolExecutionEvent } from './toolExecution.ts'
@@ -93,7 +93,7 @@ export type ChatEngineEvent =
   | { type: 'turn-complete'; toolRecords: ToolCallRecord[] }
   | { type: 'context-adjusted'; adjustment: ContextAdjustment }
 
-/** Why the engine ended a tool loop: the step cap, or the repetition guard. */
+/** Why the engine ended a tool loop early. */
 export type { TurnCut }
 
 export interface TurnResult extends TurnLimit {
@@ -214,6 +214,9 @@ export type ToolApprovalConfig = Record<string, ToolApprovalPolicy>
 
 export interface RunTurnOptions {
   abortSignal?: AbortSignal
+  research?: ResearchTracker
+  /** A nested notebook search observes its parent chat's request to finish. */
+  shouldWrapUp?: () => boolean
   /** Finish the current tool, then return to the host without starting another action. */
   shouldYield?: () => boolean
   /** Prompt-cache segments — each gets its own breakpoint (base system prompt, context prompt). */
@@ -231,7 +234,7 @@ export interface ChatEngineOptions {
   /** The turn's event stream — progress lines, SSE frames, or nothing. */
   onEvent?: (event: ChatEngineEvent) => void
   maxApprovalRounds?: number
-  /** Tool rounds per invocation, excluding the final answer. Defaults to 40. */
+  /** An explicit cap also applies to research. Otherwise productive research can exceed 40 rounds. */
   maxSteps?: number
   /** Test seam — production streams via streamText. */
   invokeModel?: ModelInvoker
@@ -321,6 +324,7 @@ export default class ChatEngine {
   private readonly onEvent?: (event: ChatEngineEvent) => void
   private readonly maxApprovalRounds: number
   private readonly maxSteps: number
+  private readonly adaptiveResearch: boolean
   private readonly invokeModel?: ModelInvoker
   private readonly cacheKey?: string
 
@@ -335,6 +339,7 @@ export default class ChatEngine {
     this.onEvent = opts.onEvent
     this.maxApprovalRounds = opts.maxApprovalRounds ?? 3
     this.maxSteps = opts.maxSteps ?? 40
+    this.adaptiveResearch = opts.maxSteps === undefined
     this.invokeModel = opts.invokeModel
     this.cacheKey = opts.cacheKey
   }
@@ -526,6 +531,8 @@ export default class ChatEngine {
 
   private async runTimedTurn(opts: RunTurnOptions): Promise<TurnResult> {
     const { abortSignal } = opts
+    const research = this.adaptiveResearch ? (opts.research ?? new ResearchTracker()) : undefined
+    const wrapping = () => research?.wrapping || opts.shouldWrapUp?.() || false
     const turnMessages: ModelMessage[] = []
     const executions: Promise<unknown>[] = []
     const completedExecutions = new Map<string, ModelMessage[]>()
@@ -541,6 +548,8 @@ export default class ChatEngine {
     }
 
     const emit = (event: ChatEngineEvent) => {
+      if (event.type === 'tool-execution-start' && event.phase === 'running')
+        research?.start(event.toolName, event.toolCallId)
       if (event.type === 'tool-execution-start' && event.input !== undefined) inputs.set(event.toolCallId, event.input)
       if (event.type === 'tool-execution-end' && event.output !== undefined) {
         const input = inputs.get(event.toolCallId)
@@ -574,7 +583,13 @@ export default class ChatEngine {
     // identical call — same input, same result twice — is refused unrun,
     // and three refusals end the loop.
     const guard = new RepetitionGuard()
-    const tools = observeTools(guardTools(opts.tools as ToolSet, guard), progress.report, abortSignal, executions)
+    const tools = observeTools(
+      guardTools(opts.tools as ToolSet, guard),
+      progress.report,
+      abortSignal,
+      executions,
+      wrapping,
+    )
     let cutShort: TurnCut | undefined
 
     // The reply, accumulated from exactly what was emitted. A boundary
@@ -609,7 +624,7 @@ export default class ChatEngine {
       providerMetadata,
     }: {
       toolCalls?: Array<{ toolName: string; toolCallId?: string; input: unknown }>
-      toolResults?: unknown[]
+      toolResults?: Array<{ toolName: string; output: unknown }>
       response: { messages: ModelMessage[] }
       providerMetadata?: Record<string, Record<string, unknown> | undefined>
     }) => {
@@ -622,6 +637,7 @@ export default class ChatEngine {
         emit({ type: 'context-adjusted', adjustment: withProviderClearing(lastAdjustment, providerCleared) })
       }
       turnMessages.push(...response.messages)
+      research?.endStep(toolCalls ?? [], toolResults ?? [])
       collectToolActivity({ steps: [{ toolResults }] })
       for (const tc of toolCalls ?? []) {
         emit({ type: 'tool-call', toolName: tc.toolName, toolCallId: tc.toolCallId, input: tc.input })
@@ -671,6 +687,7 @@ export default class ChatEngine {
         // Only response messages enter the next turn's history.
         const warningSteps = Math.min(5, Math.max(1, Math.floor(this.maxSteps / 4)))
         let closingAt: number | undefined
+        let closingReason: TurnCut | 'wrap' | undefined
         let piecesAtClosing = 0
         const prepareStep: PrepareStepFunction<ToolSet> = (step) => {
           const base = cacheTailStep(step)
@@ -691,18 +708,29 @@ export default class ChatEngine {
               ],
             }
           }
-          const reason = guard.exhausted ? 'repetition' : step.stepNumber >= this.maxSteps ? 'steps' : undefined
-          if (!reason) {
-            if (step.stepNumber > 0 && step.stepNumber === this.maxSteps - warningSteps) {
+          if (wrapping()) closingReason = 'wrap'
+          else if (guard.exhausted) closingReason = 'repetition'
+          else if (research?.stalled) closingReason = 'stalled'
+          else if (step.stepNumber >= this.maxSteps && !research?.sustained) closingReason = 'steps'
+          else {
+            if (step.stepNumber > 0 && research?.checkpoint) {
+              return { ...base, messages: [...base.messages, researchCheckpoint()] }
+            }
+            if (!research?.sustained && step.stepNumber > 0 && step.stepNumber === this.maxSteps - warningSteps) {
               return { ...base, messages: [...base.messages, stepWarning(warningSteps)] }
             }
             return base
           }
           closingAt = step.stepNumber
-          cutShort = reason
+          if (closingReason !== 'wrap') cutShort = closingReason
+          research?.writing()
           piecesAtClosing = roundPieces
           // Keep the schemas for prior tool calls, but disable execution during synthesis.
-          return { ...base, toolChoice: 'none', messages: [...base.messages, closingMessage(reason, this.maxSteps)] }
+          return {
+            ...base,
+            toolChoice: 'none',
+            messages: [...base.messages, closingMessage(closingReason, this.maxSteps)],
+          }
         }
         const closingDone: StopCondition<ToolSet> = ({ steps }) => closingAt !== undefined && steps.length > closingAt
         const stream = streamText({
@@ -715,8 +743,9 @@ export default class ChatEngine {
           // boundary is where they become a ToolSet.
           tools,
           toolApproval: opts.toolApproval,
-          // One step past the cap is the closing step, when it is needed.
-          stopWhen: [isStepCount(this.maxSteps + 1), closingDone],
+          // prepareStep chooses when to close. A separate SDK step count would
+          // silently truncate a progressing search before it could answer.
+          stopWhen: closingDone,
           // Each tool step replays the turn so far; re-tailing the cache
           // breakpoint per step keeps that replay a cache read. The same
           // hook turns the last step into the closing one.
@@ -747,14 +776,14 @@ export default class ChatEngine {
           // Interrupted streams retain partial output without firing onError.
           if (result.error === undefined && (await stream.finishReason) === 'interrupted')
             result.error = new Error('The model response was interrupted before it finished. Ask Sky to continue.')
-          if (closingAt !== undefined && cutShort) {
+          if (closingReason) {
             // The SDK withholds calls that violate toolChoice. Keep the completed
             // work and an explicit ending even if the provider tried another call.
             if (ToolChoiceViolationError.isInstance(result.error) && result.error.toolChoice.type === 'none') {
               result.error = undefined
             }
             if (result.error === undefined && roundPieces === piecesAtClosing) {
-              const text = closingLine(cutShort)
+              const text = closingLine(closingReason)
               sink.write(text)
               result.responseMessages.push({
                 role: 'assistant',
@@ -910,15 +939,17 @@ export default class ChatEngine {
           const { approvalId, toolCall } = request as any
           progress.start(toolCall.toolCallId, toolCall.toolName, 'waiting', toolCall.input)
 
-          // Auto-deny tools the user already rejected this turn
-          if (deniedTools.has(toolCall.toolName)) {
+          // A wrap request can arrive while the provider prepares an approval.
+          if (wrapping() || deniedTools.has(toolCall.toolName)) {
             progress.end(toolCall.toolCallId, toolCall.toolName, { error: 'Tool call was declined.' })
             recordDeniedTool(toolCall)
             approvals.push({
               type: 'tool-approval-response',
               approvalId,
               approved: false,
-              reason: `User already denied ${toolCall.toolName} this turn. Do not request it again this turn.`,
+              reason: wrapping()
+                ? 'The user asked to wrap up without more tools.'
+                : `User already denied ${toolCall.toolName} this turn. Do not request it again this turn.`,
             })
             continue
           }
@@ -1062,6 +1093,14 @@ export default class ChatEngine {
 // The closing step
 // -----------------------------------------------------------------------------
 
+function researchCheckpoint(): ModelMessage {
+  return {
+    role: 'user',
+    content:
+      '[Sky] Reassess the latest research against the original request. Answer in full now if you have enough evidence or if the latest results are redundant. Continue only for specific unresolved questions where new evidence could change the answer. Do not narrate this check.',
+  }
+}
+
 function stepWarning(remaining: number): ModelMessage {
   return {
     role: 'user',
@@ -1078,11 +1117,13 @@ function stepWarning(remaining: number): ModelMessage {
  * as the last message of the step. It is prompt only: response messages
  * never include it, so the history the next turn sees stays clean.
  */
-export function closingMessage(reason: TurnCut, maxSteps: number): ModelMessage {
-  const why =
-    reason === 'steps'
-      ? `This turn has used its ${maxSteps} tool ${maxSteps === 1 ? 'step' : 'steps'}.`
-      : 'The same tool call was refused three times because it kept returning the same result.'
+export function closingMessage(reason: TurnCut | 'wrap', maxSteps: number): ModelMessage {
+  const why = {
+    steps: `This turn has used its ${maxSteps} tool ${maxSteps === 1 ? 'step' : 'steps'}.`,
+    repetition: 'The same tool call was refused three times because it kept returning the same result.',
+    stalled: 'The latest research rounds have yielded little new evidence.',
+    wrap: 'The user asked you to wrap up the research now and answer the original request.',
+  }[reason]
   return {
     role: 'user',
     content: [
@@ -1098,7 +1139,9 @@ export function closingMessage(reason: TurnCut, maxSteps: number): ModelMessage 
 }
 
 /** The engine's own last line when the closing step wrote none. */
-export function closingLine(reason: TurnCut): string {
+export function closingLine(reason: TurnCut | 'wrap'): string {
+  if (reason === 'wrap' || reason === 'stalled')
+    return 'Research ended, but Sky could not write the answer. Ask Sky to summarize the findings already gathered.'
   return reason === 'steps'
     ? 'This turn stopped at its tool-step limit before finishing. Say "continue" to carry on.'
     : 'This turn stopped because a tool call kept repeating with the same result. Say "continue" to carry on.'

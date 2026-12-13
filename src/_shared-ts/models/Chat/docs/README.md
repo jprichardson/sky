@@ -281,15 +281,28 @@ Read the [2026-11-21 note](2026-11-21-data-that-changes-rides-the-message.md).
 ## When the engine ends a turn
 
 A tool round can contain several parallel calls.
-The default limit is 40 rounds per model invocation, with a warning when five remain.
-The model can answer early or use the remaining rounds to resolve important gaps.
-At the limit or when the repetition guard trips, the engine reserves one more step for the full answer.
+The normal budget is 40 rounds per model invocation, with a warning when five remain.
+When at least eight of the last ten rounds were searches or reads, the engine lets research continue while it
+finds fresh evidence.
+Every ten rounds it asks the model to reassess whether another lookup could change the answer.
+Ten recent rounds without new findings trigger synthesis even if the queries keep changing.
+`ChatEngine/research.ts` compares successful results by source or content, ignoring the order of search hits.
+Explicit budgets, including those of the individual notebook search agents, remain binding.
+
+The progress estimate counts completed rounds and allows for reading new leads, checking them and writing the answer.
+It can change as sources turn up and never determines when to stop.
+**Wrap it up** targets the specific live reply, including its nested notebook searches.
+Calls already running can finish, but calls still being generated must be skipped even if the model request
+started before the button was pressed.
+**Stop** still aborts the turn.
+
+For a wrap request, a stalled search, a step limit or a repetition, the engine reserves one step for the full answer.
 Tool schemas stay available for earlier calls, with `toolChoice: 'none'` to prevent new ones.
-The warning and closing instructions follow tool results in the request and stay out of the next turn's history.
+Warnings, research checks and closing instructions follow tool results and stay out of the next turn's history.
 
 The closing step asks for conclusions, supporting evidence and any unresolved questions.
 Asking for a short progress report here can waste the entire research effort.
-The engine records why tool use stopped separately from the prose in `cutShort` (`steps` or `repetition`).
+The engine records automatic stops separately from the prose in `cutShort` (`steps`, `repetition` or `stalled`).
 The live report and recovery metadata carry the reason and applicable step limit so the page can explain the stop
 after a reload.
 **Continue research** sends a follow-up in the same chat using the completed work.

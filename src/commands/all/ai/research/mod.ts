@@ -166,6 +166,7 @@ export default class AiResearchTask extends Command {
         tools: { tasks, baseDir: config.DIR_BASE as string, today: context.notebookNow.plainDateTime.plainDate },
         // The caller's Stop (an ended voice call, a stopped chat turn) ends every agent and the merge with it.
         signal: context.signal,
+        shouldWrapUp: parent?.shouldWrapUp,
         onEvent: (event) => {
           // Each call in full, indented under the run: the web page reads the arrow as a call and shows it as a card.
           if (event.type === 'tool-call') {

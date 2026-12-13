@@ -35,6 +35,7 @@ import { type ChatImage, splitChatImages, withChatImages } from '#universal/ai/c
 import type { ContextAdjustment } from '#universal/ai/contextAdjustment.ts'
 import type { Effort } from '#universal/ai/effort.ts'
 import { estimatedTokens, modelTokens } from '#universal/ai/readingBudget.ts'
+import type { ResearchProgress } from '#universal/ai/researchProgress.ts'
 import { withSources } from '#universal/ai/sources.ts'
 import { turnLimitOf, type TurnLimit } from '#universal/ai/turnLimit.ts'
 import type { PlainDate, PlainDateTime } from '#universal/dates/nbdt/mod.ts'
@@ -58,6 +59,7 @@ import ChatEngine, {
   timeStampLine,
   TurnError,
 } from '../ChatEngine/mod.ts'
+import { ResearchTracker } from '../ChatEngine/research.ts'
 import { NOTEBOOK_ADDITION, WorkingContext } from '../ChatEngine/workingContext.ts'
 import { type ChatPrompt, clearChatAutosave, writeChatAutosave, writeChatPrompt } from '../ChatStore/autosave.ts'
 import { loadResumeSession, type ResumeSession } from '../ChatStore/mod.ts'
@@ -128,6 +130,7 @@ export interface ChatMessageFiles {
  */
 export type ChatSessionEvent =
   | ChatEngineEvent
+  | { type: 'research-progress'; progress: ResearchProgress }
   | ContextProgressEvent
   | SaveProgress
   | { type: 'context-gathering' }
@@ -385,6 +388,7 @@ export default class ChatSession {
   snapshotHostState?: () => Record<string, unknown>
   /** A host may queue user instructions while a tool is running. */
   shouldYield?: () => boolean
+  research?: ResearchTracker
 
   private legalReview: ResumeState['legalReview']
   private writingDrafts: NonNullable<ResumeState['writingDrafts']> = []
@@ -633,11 +637,16 @@ export default class ChatSession {
   }
 
   /** Voice and text build from the same factory and record products on this session. */
-  async conversationTools(conversation: readonly ConversationMessage[] = this.turns, images: ChatImage[] = []) {
+  async conversationTools(
+    conversation: readonly ConversationMessage[] = this.turns,
+    images: ChatImage[] = [],
+    research?: ResearchTracker,
+  ) {
     const instructions = this.systemPrompt || (await this.opts.systemPrompt())
     let clips: AttachmentRead[] | undefined
     const built = await this.opts.tools({
       researchContext: {
+        shouldWrapUp: research ? () => research.wrapping : undefined,
         model: this.engine.resolvedModel,
         tokenRatio: this.tokenRatio,
         contextTokens: this.context.budget,
@@ -923,6 +932,7 @@ export default class ChatSession {
    */
   async send(userMessage: string, files?: ChatMessageFiles, abortSignal?: AbortSignal): Promise<TurnReport> {
     this.recoveredVoice = undefined
+    this.research = new ResearchTracker((progress) => this.emit({ type: 'research-progress', progress }))
     // A trace is one reply, never an interactive session's idle time between messages.
     const parent = currentTimingSpan()
     const span =
@@ -931,6 +941,7 @@ export default class ChatSession {
         : new TimingSpan({ kind: 'turn', name: 'ai:chat' }, undefined, true)
     try {
       const report = await span.run(() => this.sendTimed(userMessage, files, abortSignal))
+      this.research.finish(Boolean(report.text?.trim()) && !report.error && !report.stopped)
       // Result-ready is the boundary. Persist its measurements in the very first
       // snapshot, rather than trying to include the write of those measurements.
       span.finish(report.stopped ? 'aborted' : report.error ? 'error' : 'success')
@@ -939,6 +950,7 @@ export default class ChatSession {
       await this.snapshot()
       return { ...report, timing }
     } catch (error) {
+      this.research = undefined
       span.finish(thrownOutcome(error))
       const report = await this.recordTurnFailure(userMessage, error)
       const timing = timingDetail(span)
@@ -1096,6 +1108,7 @@ export default class ChatSession {
         : await this.conversationTools(
             this.turns.map((turn) => ({ ...turn })),
             replyImages,
+            this.research,
           )
       // Sent only when it changed, so an unchanged turn adds nothing and no turn rewrites what came before.
       if (!abortSignal?.aborted && (referenceData ?? '') !== (this.engine.referenceData ?? ''))
@@ -1108,6 +1121,7 @@ export default class ChatSession {
 
       const result = await this.engine.runTurn({
         abortSignal,
+        research: this.research,
         shouldYield: this.shouldYield,
         instructions: [this.systemPrompt, this.contextPrompt, ...(instructions ? [instructions] : [])],
         notebook: {

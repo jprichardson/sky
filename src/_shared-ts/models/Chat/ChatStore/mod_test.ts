@@ -350,13 +350,15 @@ test('loadResumeSession - tool limits follow the matching replies through filing
       { ...OPENING[1]!, cutShort: 'steps', stepLimit: 12 },
       { role: 'user', content: 'Check the delivery dates.' },
       { role: 'assistant', content: 'The reports omit delivery dates.', cutShort: 'repetition' },
+      { role: 'user', content: 'Check the archive too.' },
+      { role: 'assistant', content: 'The archive has the same reports.', cutShort: 'stalled' },
     ]
     const file = await transcript('09-30_Atlas.md', 'Atlas', turns)
     const session = { version: 1 as const, historyKey: conversationKey(turns), turnCuts: turnCuts(turns) }
     await writeChatLog(file, home, [], { session })
     const loaded = await loadResumeSession(file, home)
     assert({
-      given: 'a filed chat with two different limits',
+      given: 'a filed chat with different reasons for ending tool use',
       should: 'restore each reason and the original step limit separately from the answer text',
       actual: loaded.state.conversation,
       expected: turns,

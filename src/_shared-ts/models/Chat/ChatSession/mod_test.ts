@@ -810,10 +810,10 @@ test('ChatSession passes current research constraints without retrieved document
   assert({
     given: 'a second turn with a changed model and reading disabled',
     should: 'pass each turn’s resolved model, token ratio, budget, and standing rules',
-    actual: seen,
+    actual: seen.map(({ shouldWrapUp, ...context }) => ({ ...context, wrapping: shouldWrapUp?.() })),
     expected: [
-      { model: initial, tokenRatio: 1, contextTokens: 25_000, instructions },
-      { model: next, tokenRatio: 2, contextTokens: 0, instructions },
+      { model: initial, tokenRatio: 1, contextTokens: 25_000, instructions, wrapping: false },
+      { model: next, tokenRatio: 2, contextTokens: 0, instructions, wrapping: false },
     ],
   })
 })

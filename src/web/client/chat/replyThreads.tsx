@@ -8,6 +8,7 @@ import { useChatDraft } from './chatDraft.ts'
 import { Paperclip, useChatFiles } from './chatFiles.tsx'
 import { ChatTurnNavigation } from './chatNavigation.tsx'
 import { ChatPlanBar, ChatPlanPanel } from './chatPlan.tsx'
+import { ResearchBar } from './ResearchBar.tsx'
 
 export type { ReplyThreadSummary }
 
@@ -168,6 +169,7 @@ export function ReplyThreadPanel({
         />
       )}
       <div className="sky-reply-panel-content sky-chat-drop-target" {...files.drop}>
+        {state.research && <ResearchBar key={state.research.id} chat={chat} progress={state.research} />}
         {files.dragging && (
           <div className="sky-chat-drop" role="status">
             <Paperclip />

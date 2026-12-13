@@ -754,6 +754,10 @@ export function createChatRoutes(
             resolve({ approved: false, reason: 'The response was stopped.' })
             return
           }
+          if (thread.session.research?.wrapping) {
+            resolve({ approved: false, reason: 'The user asked Sky to wrap up without more tools.' })
+            return
+          }
           const refused =
             card.calendar &&
             calendarDraftRefusal(
@@ -1167,6 +1171,26 @@ export function createChatRoutes(
     } catch {
       return c.text('This file has moved or is no longer readable. Ask Sky to locate it in chat.', 404)
     }
+  })
+
+  app.post('/:id/wrap-up', async (c) => {
+    const id = c.req.param('id')
+    const body = await c.req.json<{ researchId?: string }>().catch(() => null)
+    const thread = threads.get(id)
+    const active = activeTurns.get(id)
+    if (
+      !thread?.busy ||
+      !active ||
+      active.signal.aborted ||
+      !body?.researchId ||
+      thread.session.research?.snapshot?.id !== body.researchId
+    )
+      return c.json({ message: 'That research is no longer running. Refresh the chat to see the latest reply.' }, 409)
+    if (thread.pending.size)
+      return c.json({ message: 'Review the pending request before wrapping up this research.' }, 409)
+    if (!thread.session.research.wrapUp(body.researchId))
+      return c.json({ message: 'Sky has finished this reply.' }, 409)
+    return c.json({ progress: thread.session.research.snapshot })
   })
 
   app.post('/:id/stop', async (c) => {
@@ -1608,6 +1632,7 @@ export function createChatRoutes(
       // What the conversation holds, in the model's tokens: the page shows it against the model's window.
       heldTokens: thread.session.heldTokens,
       busy: thread.busy || voicePositions.has(id),
+      research: thread.session.research?.snapshot,
       voice: voicePositions.has(id),
       plan: thread.plan.plan,
       queued: thread.plan.queue,

@@ -26,6 +26,7 @@ import {
 } from '#universal/ai/contextAdjustment.ts'
 import { effortLabel, type Effort, type EffortOverride } from '#universal/ai/effort.ts'
 import { imageMarkupInstructions, type ImageMarkup } from '#universal/ai/imageMarkup.ts'
+import type { ResearchProgress } from '#universal/ai/researchProgress.ts'
 import { sourceReference, splitSources } from '#universal/ai/sources.ts'
 import type { TokenUsage } from '#universal/ai/tokenUsage.ts'
 import { toolDisplayName } from '#universal/ai/toolDisplay.ts'
@@ -70,6 +71,7 @@ import {
   type OpenReplyThread,
   type ReplyThreadSummary,
 } from './replyThreads.tsx'
+import { ResearchBar } from './ResearchBar.tsx'
 import { slackToMarkdown } from './slackMarkdown.ts'
 import { compactLine } from './toolLines.ts'
 import { FieldsView, RunLines } from './toolLinesView.tsx'
@@ -207,6 +209,7 @@ export interface SavedBranch {
 
 export interface ThreadState {
   plan: ChatPlan | null
+  research: ResearchProgress | null
   queued: QueuedChatInstruction[]
   id: string
   /** The subject received on this thread's stream, ahead of the next list refresh. */
@@ -257,10 +260,12 @@ export interface ThreadState {
  */
 type Action =
   | { type: 'reset'; id: string }
+  | { type: 'research'; id: string; progress: ResearchProgress }
   | { type: 'plan'; id: string; plan: ChatPlan | null; queued: QueuedChatInstruction[] }
   | { type: 'title'; id: string; title: string }
   | {
       type: 'loaded'
+      research?: ResearchProgress
       plan?: ChatPlan | null
       queued?: QueuedChatInstruction[]
       id: string
@@ -282,6 +287,7 @@ type Action =
   /** The thread as the service holds it, read back while a turn runs without a stream on this page */
   | {
       type: 'refresh'
+      research?: ResearchProgress
       plan?: ChatPlan | null
       queued?: QueuedChatInstruction[]
       id: string
@@ -382,6 +388,7 @@ function initial(id: string): ThreadState {
     queries: [],
     interrupted: null,
     plan: null,
+    research: null,
     queued: [],
   }
 }
@@ -401,6 +408,8 @@ function reduce(state: ThreadState, action: Action): ThreadState {
   switch (action.type) {
     case 'reset':
       return initial(action.id)
+    case 'research':
+      return { ...state, research: action.progress }
     case 'plan':
       if (state.plan && action.plan && action.plan.revision < state.plan.revision) return state
       return { ...state, plan: action.plan, queued: action.queued }
@@ -437,6 +446,7 @@ function reduce(state: ThreadState, action: Action): ThreadState {
         queries: action.queries ?? [],
         interrupted: action.interrupted ?? null,
         plan: action.plan === undefined ? state.plan : action.plan,
+        research: busy ? (action.research ?? null) : null,
         queued: action.queued ?? state.queued,
         phase: busy ? 'busy' : state.phase,
         gather: busy ? (approvals.length > 0 ? WAITING : 'still working') : state.gather,
@@ -457,6 +467,7 @@ function reduce(state: ThreadState, action: Action): ThreadState {
         queries: action.queries ?? state.queries,
         interrupted: action.interrupted ?? null,
         plan: action.plan === undefined ? state.plan : action.plan,
+        research: action.busy || action.research?.id === state.research?.id ? (action.research ?? null) : null,
         queued: action.queued ?? state.queued,
         fixed: action.fixed ?? state.fixed,
         phase: action.busy ? 'busy' : 'idle',
@@ -489,6 +500,7 @@ function reduce(state: ThreadState, action: Action): ThreadState {
     case 'sent':
       return {
         ...state,
+        research: null,
         phase: 'busy',
         gather: action.files?.length
           ? 'reading your files'
@@ -629,6 +641,7 @@ function reduce(state: ThreadState, action: Action): ThreadState {
     case 'finished':
       return {
         ...state,
+        research: state.research?.phase === 'done' ? state.research : null,
         phase: 'idle',
         gather: null,
         compacted: null,
@@ -657,6 +670,7 @@ function reduce(state: ThreadState, action: Action): ThreadState {
     case 'failed':
       return {
         ...state,
+        research: null,
         phase: 'idle',
         gather: null,
         compacted: null,
@@ -731,6 +745,7 @@ export function threadTitle(turns: Turn[], inherited = 0): string | null {
 /** A thread as the service reads it back. */
 interface ThreadBody {
   plan?: ChatPlan | null
+  research?: ResearchProgress
   queued?: QueuedChatInstruction[]
   turns: ConversationMessage[]
   branchPoints?: Array<BranchPoint | null>
@@ -826,6 +841,7 @@ export function useChat(id: string) {
       interrupted: interruptedOf(body),
       plan: body.plan ?? null,
       queued: body.queued ?? [],
+      research: body.research,
       fixed: body.fixed,
     })
   }, [id])
@@ -885,6 +901,7 @@ export function useChat(id: string) {
           interrupted: interruptedOf(body),
           plan: body.plan ?? null,
           queued: body.queued ?? [],
+          research: body.research,
         })
       })
       .catch(() => {
@@ -924,6 +941,7 @@ export function useChat(id: string) {
             interrupted: interruptedOf(body),
             plan: body.plan ?? null,
             queued: body.queued ?? [],
+            research: body.research,
           })
         })
         .catch(() => {})
@@ -1174,6 +1192,9 @@ export function useChat(id: string) {
         for await (const frame of frames(response, SILENCE_MS)) {
           const d = frame.data
           switch (frame.event) {
+            case 'research-progress':
+              dispatch({ id, type: 'research', progress: d.progress as ResearchProgress })
+              break
             case 'plan':
               dispatch({
                 id,
@@ -1589,6 +1610,7 @@ async function reattach(id: string, replyIndex: number, dispatch: (action: Actio
     interrupted: interruptedOf(body),
     plan: body.plan ?? null,
     queued: body.queued ?? [],
+    research: body.research,
   })
 }
 
@@ -2899,6 +2921,9 @@ export function ChatMain({
       >
         <div className="sky-split-main sky-chat-drop-target" {...attachments.drop}>
           {!replyMode && !voiceMode && <LegalReviewSummary chatId={state.id} busy={busy} />}
+          {!voiceMode && state.research && (
+            <ResearchBar key={state.research.id} chat={chat} progress={state.research} />
+          )}
           {attachments.dragging && (
             <div className="sky-chat-drop" role="status">
               <Paperclip />

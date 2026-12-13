@@ -51,6 +51,7 @@ export interface ResearchRunOptions {
   tools: Omit<ResearchToolsOptions, 'trace' | 'contextTokens' | 'question' | 'roots'>
   /** The caller's Stop: it ends every agent and the merge. */
   signal?: AbortSignal
+  shouldWrapUp?: () => boolean
   /** Every agent's engine events, as they happen. */
   onEvent?: (event: ChatEngineEvent) => void
 }
@@ -120,6 +121,7 @@ export async function runResearch(opts: ResearchRunOptions): Promise<ResearchOut
           }),
           mission: sourceMission(source, question, purpose),
           maxSteps: AGENT_MAX_STEPS,
+          shouldWrapUp: opts.shouldWrapUp,
           signal,
           onEvent: opts.onEvent,
         }),

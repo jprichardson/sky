@@ -94,6 +94,7 @@ export function observeTools<T extends Record<string, Executable>>(
   emit: (event: ToolExecutionEvent) => void,
   abortSignal?: AbortSignal,
   executions?: Promise<unknown>[],
+  wrapping?: () => boolean,
 ): T {
   return Object.fromEntries(
     Object.entries(tools).map(([toolName, tool]) => {
@@ -103,6 +104,19 @@ export function observeTools<T extends Record<string, Executable>>(
         abortSignal?.throwIfAborted()
         const options = rest[0] as { toolCallId?: string } | undefined
         const toolCallId = options?.toolCallId ?? crypto.randomUUID()
+        // A wrap request can arrive while a provider is still streaming calls
+        // for this step. Let running tools finish, but never start a new one.
+        if (wrapping?.()) {
+          const error = 'Skipped because the user asked Sky to wrap up.'
+          emit({
+            type: 'tool-execution-end',
+            toolName,
+            toolCallId,
+            error,
+            finished: new ZonedDateTime().epochMilliseconds,
+          })
+          return { success: false, error }
+        }
         emit({
           type: 'tool-execution-start',
           phase: 'running',
