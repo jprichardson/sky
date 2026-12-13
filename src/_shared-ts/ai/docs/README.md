@@ -151,6 +151,13 @@ generation short before the transcript pipeline's 20-minute deadline.
 The shared fetch forwards caller cancellation and uses a 20-minute idle backstop.
 Anthropic disables Bun's timer and keeps its own SSE stall guard and retry policy because Claude sends heartbeat pings.
 
+Gemini sends nothing while it thinks, so a network that drops a quiet connection cuts its long requests at the same
+minute on every retry.
+`llm/geminiStreamFetch.ts` sends every Gemini request that thinks as a stream with thought summaries on; they arrive
+every few seconds.
+The caller still gets what it asked for: a plain request one whole reply, a streamed request its stream, and neither
+a summary it did not ask for ([2026-12-12](2026-12-12-neon-goes-quiet-while-it-thinks.md)).
+
 Chat request capacity uses the serialized provider input, including native
 images and files. OpenAI's registry provider (`llm/openaiProvider.ts`) supplies
 the scoped counting fetch; the contract and fallback behavior live in
@@ -243,6 +250,9 @@ Tokens only; the invoice prices them.
 
 ## Notes
 
+- [2026-12-12](2026-12-12-neon-goes-quiet-while-it-thinks.md) — Gemini is silent while it thinks, and a network that
+  resets a connection after a quiet minute cut every long Neon request. Requests that think now go out streamed with
+  thought summaries on, and callers get the reply they asked for.
 - [2026-11-28](2026-11-28-follow-up-messages-and-the-cache.md) — why follow-up messages missed the cache, and the
   fixes: Claude's and Gemini's caches kept warm between messages, and a restart that sends what the chat sent before.
 - [2026-11-09](2026-11-09-fable-5-2-refuses-a-reopened-chat.md) — Fable 5.2 refuses a reply's reasoning

@@ -4,6 +4,7 @@ import type { SecretsProvider } from '#lib/secrets/SecretsProvider.ts'
 import { withGeminiTokenCount } from '#shared/ai/inputTokenLimit.ts'
 import { loggedRefreshes, withGeminiKeepWarm } from '#shared/ai/keepWarm.ts'
 import { keychainAuthFetch, readKey } from '#shared/ai/keychainAuthFetch.ts'
+import { withGeminiStreaming } from './geminiStreamFetch.ts'
 import { createModelFetch } from './modelFetch.ts'
 
 /**
@@ -14,6 +15,9 @@ import { createModelFetch } from './modelFetch.ts'
  * OAuth (`google` keychain category and Connections › Google). The key comes
  * from the OS keychain entry `gemini/main`, else `GOOGLE_GEMINI_API_KEY` from
  * `src/.env`, and is sent in the `x-goog-api-key` header.
+ *
+ * Every request that thinks goes out as a stream (`geminiStreamFetch.ts`), so
+ * its connection is never quiet long enough for a network to drop it.
  */
 export const GEMINI_BASE_URL = 'https://generativelanguage.googleapis.com/v1beta'
 
@@ -40,7 +44,11 @@ export function createGeminiProvider(options: { secrets: SecretsProvider; fetch?
       GEMINI_SECRET,
       MISSING_GEMINI_KEY,
       // Inside the token count, so a refresh is never counted first; inside the key, so it is signed.
-      withGeminiTokenCount(withGeminiKeepWarm(createModelFetch({ fetch: options.fetch }), loggedRefreshes('gemini'))),
+      // Streaming is innermost: the count and the kept request see what the caller sent, and a refresh
+      // goes out the way the request it refreshes did.
+      withGeminiTokenCount(
+        withGeminiKeepWarm(withGeminiStreaming(createModelFetch({ fetch: options.fetch })), loggedRefreshes('gemini')),
+      ),
     ),
   })
 }
