@@ -16,6 +16,7 @@
  */
 
 import { requiresGeminiReasoning } from '#universal/ai/effort.ts'
+import { asJson, dataOf, EVENT_END, eventsOf } from './serverSentEvents.ts'
 
 type Part = Record<string, unknown>
 
@@ -38,7 +39,6 @@ interface GeminiRequest {
 }
 
 const CALL = /^(.*\/models\/([^/:]+)):(generateContent|streamGenerateContent)$/
-const EVENT_END = /\r?\n\r?\n/
 
 /** Whether a request thinks before it answers: it asks to, or its model always does. */
 export function thinksFirst(model: string, generationConfig: GeminiRequest['generationConfig']): boolean {
@@ -116,12 +116,6 @@ export function wholeReply(events: GeminiReply[]): GeminiReply {
   return reply
 }
 
-/** The data of one server-sent event, or null when the block carries none. */
-function dataOf(block: string): string | null {
-  const lines = block.split(/\r?\n/).filter((line) => line.startsWith('data:'))
-  return lines.length === 0 ? null : lines.map((line) => line.slice(5).replace(/^ /, '')).join('\n')
-}
-
 /** A streamed reply with the thought summaries taken out of each event. Whatever is not an event passes as it came. */
 function streamWithoutThoughts(body: ReadableStream<Uint8Array>): ReadableStream<Uint8Array> {
   const decoder = new TextDecoder()
@@ -166,11 +160,7 @@ function failure(status: number, error: unknown): Response {
 function wholeResponse(text: string, keepThoughts: boolean, streamed: Response): Response {
   let events: GeminiReply[]
   try {
-    events = text
-      .split(EVENT_END)
-      .map(dataOf)
-      .filter((data) => data !== null)
-      .map((data) => JSON.parse(data) as GeminiReply)
+    events = eventsOf<GeminiReply>(text)
   } catch {
     events = []
   }
@@ -182,11 +172,7 @@ function wholeResponse(text: string, keepThoughts: boolean, streamed: Response):
     const code = Number(failed.error?.code)
     return failure(code >= 400 && code <= 599 ? code : 502, failed.error)
   }
-  const headers = new Headers(streamed.headers)
-  for (const name of ['content-length', 'content-encoding', 'transfer-encoding']) headers.delete(name)
-  headers.set('content-type', 'application/json')
-  const reply = wholeReply(keepThoughts ? events : events.map(withoutThoughts))
-  return new Response(JSON.stringify(reply), { status: streamed.status, statusText: streamed.statusText, headers })
+  return asJson(wholeReply(keepThoughts ? events : events.map(withoutThoughts)), streamed)
 }
 
 /** Send every request that thinks as a stream with thought summaries on. Wraps the provider's fetch. */
