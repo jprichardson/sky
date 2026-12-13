@@ -40,9 +40,13 @@ jobs:
         run: bun run dev:typecheck
 
   cli:
-    name: cli tests
+    name: cli tests (${{ matrix.shard }}/${{ strategy.job-total }})
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@v5
       - uses: oven-sh/setup-bun@v2
@@ -51,9 +55,19 @@ jobs:
       - name: Install dependencies
         working-directory: src
         run: bun install --frozen-lockfile
+      # First --timings path is unique per shard+attempt and never cached (Bun reads both and
+      # writes this shard's timings to the first). Second path is the shared baseline snapshot.
       - name: Run cli tests (everything except service/ and e2e)
         working-directory: src
-        run: bun run dev:test:cli
+        run: bun run dev:test:cli --shard=${{ matrix.shard }}/${{ strategy.job-total }} --timings="$RUNNER_TEMP/timings-cli-shard-${{ matrix.shard }}-attempt-${{ github.run_attempt }}.json" --timings=../.github/test-timings/cli.json --update-timings
+      - name: Upload cli shard timings
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: timings-cli-shard-${{ matrix.shard }}-attempt-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/timings-cli-shard-${{ matrix.shard }}-attempt-${{ github.run_attempt }}.json
+          if-no-files-found: ignore
+          retention-days: 7
 
   web:
     name: web tests
@@ -120,9 +134,13 @@ jobs:
         run: bun run dev:test:browser:security
 
   web-browser:
-    name: web browser tests
+    name: web browser tests (${{ matrix.shard }}/${{ strategy.job-total }})
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6, 7, 8]
     defaults:
       run:
         working-directory: src
@@ -141,8 +159,18 @@ jobs:
           browser_path="$(bun -e 'import { chromium } from "playwright"; process.stdout.write(chromium.executablePath())')"
           printf 'abi <abi/4.0>,\ninclude <tunables/global>\nprofile sky-test-chromium "%s" flags=(unconfined) {\n  userns,\n}\n' "$browser_path" | sudo tee /etc/apparmor.d/sky-test-chromium > /dev/null
           sudo apparmor_parser -r /etc/apparmor.d/sky-test-chromium
+      # First --timings path is unique per shard+attempt and never cached (Bun reads both and
+      # writes this shard's timings to the first). Second path is the shared baseline snapshot.
       - name: Run the web app's browser tests (service/handler e2e)
-        run: bun run dev:test:web:browser
+        run: bun run dev:test:web:browser --shard=${{ matrix.shard }}/${{ strategy.job-total }} --timings="$RUNNER_TEMP/timings-web-browser-shard-${{ matrix.shard }}-attempt-${{ github.run_attempt }}.json" --timings=../.github/test-timings/web-browser.json --update-timings
+      - name: Upload web browser shard timings
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: timings-web-browser-shard-${{ matrix.shard }}-attempt-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/timings-web-browser-shard-${{ matrix.shard }}-attempt-${{ github.run_attempt }}.json
+          if-no-files-found: ignore
+          retention-days: 7
 
   vscode:
     name: vscode extension tests
@@ -214,3 +242,69 @@ jobs:
       scan-args: |-
         --recursive
         ./
+
+  # Aggregate update gates.
+  # WARNING: src/lib/upgrade/ci.ts matches GitHub's job.name literally — keep `name:` equal to
+  # the exact job ID (`autonomous-ready` and `personal-ready`) without friendly display labels.
+  # Both gates use `if: always()` and explicitly require every direct dependency's result to be
+  # `success`, so failed, skipped, or cancelled dependencies report `failure` rather than `skipped`
+  # (which branch protection would treat as passing).
+  autonomous-ready:
+    name: autonomous-ready
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    needs: [checks, cli, web, browser, security, osv-scanner]
+    if: always()
+    steps:
+      - name: Require all autonomous-ready dependencies to succeed
+        env:
+          RESULT_CHECKS: ${{ needs.checks.result }}
+          RESULT_CLI: ${{ needs.cli.result }}
+          RESULT_WEB: ${{ needs.web.result }}
+          RESULT_BROWSER: ${{ needs.browser.result }}
+          RESULT_SECURITY: ${{ needs.security.result }}
+          RESULT_OSV_SCANNER: ${{ needs.osv-scanner.result }}
+        run: |
+          failed=0
+          check() {
+            local name="$1"
+            local result="$2"
+            printf '%s: %s\n' "$name" "$result"
+            if [ "$result" != "success" ]; then
+              failed=1
+            fi
+          }
+          check checks "$RESULT_CHECKS"
+          check cli "$RESULT_CLI"
+          check web "$RESULT_WEB"
+          check browser "$RESULT_BROWSER"
+          check security "$RESULT_SECURITY"
+          check osv-scanner "$RESULT_OSV_SCANNER"
+          exit "$failed"
+
+  personal-ready:
+    name: personal-ready
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    needs: [autonomous-ready, web-browser, vscode]
+    if: always()
+    steps:
+      - name: Require all personal-ready dependencies to succeed
+        env:
+          RESULT_AUTONOMOUS_READY: ${{ needs.autonomous-ready.result }}
+          RESULT_WEB_BROWSER: ${{ needs.web-browser.result }}
+          RESULT_VSCODE: ${{ needs.vscode.result }}
+        run: |
+          failed=0
+          check() {
+            local name="$1"
+            local result="$2"
+            printf '%s: %s\n' "$name" "$result"
+            if [ "$result" != "success" ]; then
+              failed=1
+            fi
+          }
+          check autonomous-ready "$RESULT_AUTONOMOUS_READY"
+          check web-browser "$RESULT_WEB_BROWSER"
+          check vscode "$RESULT_VSCODE"
+          exit "$failed"
