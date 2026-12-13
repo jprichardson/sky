@@ -23,6 +23,7 @@ import { createEditingRoutes } from './editing.ts'
 import { ItemEditError } from './editingText.ts'
 import isDay from './isDay.ts'
 import { bodyOf, dayFileOf, type ItemRoutesOptions } from './itemContext.ts'
+import { offlineRequest } from './offline.ts'
 import { orderPlanList } from './order.ts'
 import { createDayOrganizer } from './organizing.ts'
 import { createPlanningRoutes } from './planning.ts'
@@ -70,13 +71,14 @@ export function createItemRoutes(options: ItemRoutesOptions): Hono {
       return c.json({ error: 'Open the day from the Sky app.' }, 403)
     if (!c.req.header('Content-Type')?.startsWith('application/json'))
       return c.json({ error: 'Expected a JSON request.' }, 400)
-    const ymd = c.req.param('ymd') ?? ''
+    const ymd = /\/(\d{4}-\d\d-\d\d)\/item(?:\/|$)/.exec(c.req.path)?.[1] ?? ''
     const stateDir = options.stateDir ?? path.join(tmpdir(), `sky-day-${hash(options.timeDir)}`)
     // Next lists are shared across days; keep these locks outside the synced notebook.
     await withLock(path.join(stateDir, 'planning.lock'), async () => {
+      const apply = () => offlineRequest(c, options, stateDir, ymd, next)
       if (options.workstreams && isDay(ymd))
-        return withLock(path.join(options.workstreams.stateDir, `day-${ymd}.lock`), next)
-      await next()
+        return withLock(path.join(options.workstreams.stateDir, `day-${ymd}.lock`), apply)
+      await apply()
     })
   }
   app.use('*', guard)

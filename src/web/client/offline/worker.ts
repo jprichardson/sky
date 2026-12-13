@@ -8,7 +8,10 @@
  * script with nothing exported, which is how browsers load a worker by default.
  */
 
+import { clientBuild, SYNC_TAG } from '../../protocol.ts'
+import { sendWaitingNow } from '../day/sendWaiting.ts'
 import { answerName, createSavedApp, standInFor, toDrop } from './savedApp.ts'
+import { startWaiting, waiting } from './waiting.ts'
 
 /** The few worker events used here; the page's type library does not describe a worker. */
 interface LastingEvent {
@@ -26,15 +29,15 @@ interface WorkerScope {
     claim(): Promise<void>
     get(id: string): Promise<{ postMessage(message: unknown): void } | undefined>
   }
-  skipWaiting(): Promise<void>
   addEventListener(type: 'install' | 'activate', listener: (event: LastingEvent) => void): void
   addEventListener(type: 'fetch', listener: (event: RequestEvent) => void): void
+  addEventListener(type: 'sync', listener: (event: LastingEvent & { tag: string }) => void): void
 }
 
 const worker = self as unknown as WorkerScope
 
 /** The app's own files stay in the browser's store for a site's pages and scripts. */
-const SAVED_APP = 'sky-saved-app'
+const SAVED_APP = 'sky-saved-app-' + clientBuild()
 
 /**
  * What comes from the notebook is kept as files in the browser's private file system for this site:
@@ -72,6 +75,7 @@ async function tidy(folder: FileSystemDirectoryHandle): Promise<void> {
 }
 
 const app = createSavedApp({
+  build: clientBuild(),
   fetch: (request, init) => fetch(request, init),
   app: {
     // The script and stylesheet are served by what the browser accepts; a copy answers any of them.
@@ -107,9 +111,28 @@ const app = createSavedApp({
       .catch(() => undefined),
 })
 
-// A new worker takes over at once: it holds no page state, and the Mac's answer wins either way.
-worker.addEventListener('install', (event) => event.waitUntil(app.saveAll().then(() => worker.skipWaiting())))
-worker.addEventListener('activate', (event) => event.waitUntil(worker.clients.claim()))
+// Let the browser wait until the last old page closes. No forced reload can interrupt a draft.
+worker.addEventListener('install', (event) => event.waitUntil(app.saveAll()))
+worker.addEventListener('activate', (event) => event.waitUntil(activate()))
+
+async function activate() {
+  await worker.clients.claim()
+  for (const key of await caches.keys()) {
+    if (key !== SAVED_APP && /^sky-saved-app(?:-[a-f0-9]{64})?$/.test(key)) await caches.delete(key)
+  }
+}
+
+worker.addEventListener('sync', (event) => {
+  if (event.tag !== SYNC_TAG) return
+  event.waitUntil(
+    (async () => {
+      startWaiting()
+      await sendWaitingNow()
+      if (waiting.snapshot().some((item) => !item.problem))
+        throw new Error('Still waiting for Sky to confirm these changes.')
+    })(),
+  )
+})
 
 worker.addEventListener('fetch', (event) => {
   const standIn = standInFor(event.request, worker.location.origin)

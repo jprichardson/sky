@@ -1,4 +1,5 @@
 import { assert, test } from '#test'
+import { ACK_HEADER } from '../../protocol.ts'
 import { createWaiting, type WaitingChange } from '../offline/waiting.ts'
 import type { DayData, DayItem } from './day.tsx'
 import { type Sending, sendWaiting } from './sendWaiting.ts'
@@ -60,9 +61,11 @@ async function mac(changes: WaitingChange[], answer: (path: string, body: any) =
   const to: Sending & { now: DayData | null } = {
     waiting,
     now: null,
-    post: async (path, body) => {
+    post: async (path, body, change) => {
       asked.push({ path, body })
-      return answer(path, body)
+      const response = await answer(path, body)
+      if (response.ok) response.headers.set(ACK_HEADER, change.id)
+      return response
     },
     read: async () => to.now,
     show: (view) => void shown.push(view),
@@ -211,7 +214,7 @@ test('a refused change is kept and says why, and the rest still go', async () =>
   })
 })
 
-test('a change the day already shows is taken as made', async () => {
+test('a similar looking row cannot confirm a refused change', async () => {
   const already = day([row('Review the Atlas outline', { raw: '~~Review the Atlas outline~~', done: true })])
   const { to, waiting } = await mac(
     [
@@ -225,9 +228,9 @@ test('a change the day already shows is taken as made', async () => {
 
   assert({
     given: 'a tick whose row is already ticked on the Mac, and a clear whose reminder is already gone',
-    should: 'drop both without a word: there is nothing left to do or to tell',
-    actual: waiting.snapshot(),
-    expected: [],
+    should: 'retain both refusals for review without a matching receipt',
+    actual: waiting.snapshot().map((item) => item.problem?.why),
+    expected: ['changed', 'changed'],
   })
 
   const unknown = await mac([tick('a', 'Review the Atlas outline')], () => json({ error: 'gone' }, 404))
@@ -237,6 +240,66 @@ test('a change the day already shows is taken as made', async () => {
     should: 'keep the change waiting rather than guess',
     actual: unknown.waiting.snapshot().map((change) => [change.id, change.problem ?? null]),
     expected: [['a', null]],
+  })
+})
+
+test('a queued write requires confirmation for its own ID and day', async () => {
+  const change = add('a', 'Review Atlas')
+  const view = day([row('Review Atlas')])
+  let headers: Record<string, string> = {}
+  let response = view
+  const { waiting, to, shown } = await mac([change], () => json(view))
+  to.post = async () => Response.json({ view: response }, { headers })
+  const lengths: number[] = []
+  for (const [id, ymd] of [
+    ['', DAY],
+    ['b', DAY],
+    ['a', '2030-04-09'],
+    ['a', DAY],
+  ]) {
+    headers = id ? { [ACK_HEADER]: id } : {}
+    response = { ...view, day: { ...view.day, ymd } }
+    await sendWaiting(to)
+    lengths.push(waiting.snapshot().length)
+  }
+  assert({
+    given: 'a missing acknowledgment, a different ID, a different day, then a matching receipt',
+    should: 'retire the edit and show the server answer only after the matching receipt',
+    actual: [lengths, shown.length],
+    expected: [[1, 1, 1, 0], 1],
+  })
+})
+
+test('a late reply cannot settle an edit made while the device waited for confirmation', async () => {
+  for (const code of [200, 409]) {
+    const first = add('a', 'Review Atlas')
+    const later = add('a', 'Review Atlas', true)
+    const { to, waiting } = await mac([first], () => json(day([])))
+    let calls = 0
+    to.post = async () => {
+      if (calls++) throw new Error('Disconnected')
+      await waiting.amend('a', () => later)
+      return Response.json({ view: day([]) }, { status: code, headers: { [ACK_HEADER]: 'a' } })
+    }
+    await sendWaiting(to)
+    assert({
+      given: `a delayed ${code} for the original addition after another tab marked it done`,
+      should: 'preserve the newer change without marking it as confirmed or refused',
+      actual: waiting.snapshot(),
+      expected: [later],
+    })
+  }
+})
+
+test('confirmation of an addition cannot authorize a tick on an ambiguous row', async () => {
+  const duplicate = day([row('Review Atlas'), row('Review Atlas', { occurrence: 1 })])
+  const { waiting, to, asked } = await mac([add('a', 'Review Atlas', true)], () => json({ view: duplicate }))
+  await sendWaiting(to)
+  assert({
+    given: 'two indistinguishable rows in the confirmed day after an offline addition',
+    should: 'leave the unresolved completion on the device without ticking either row',
+    actual: [asked.length, waiting.snapshot()[0]?.problem?.why],
+    expected: [1, 'refused'],
   })
 })
 

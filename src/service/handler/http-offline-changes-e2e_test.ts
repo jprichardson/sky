@@ -4,7 +4,7 @@ import { daySummaryPath } from '#shared/nbfs/daySummary.ts'
 import { dayFile } from '#shared/nbfs/mod.ts'
 import { assert, test } from '#test'
 import { PlainDate, ZonedDateTime } from '#universal/dates/nbdt/mod.ts'
-import { linkTo, startWorker } from './httpOfflineE2eTestHelpers.ts'
+import { linkTo, startWorker, waitForStorage } from './httpOfflineE2eTestHelpers.ts'
 import { runWysiwygE2e } from './httpWysiwygE2eTestHelpers.ts'
 
 const DAY = new PlainDate('2030-04-08')
@@ -208,17 +208,25 @@ test(
           ],
         })
 
-        const added = page.waitForResponse(
-          (response) => response.url() === `${link.origin}/day/${DAY.ymd}/item/add` && response.ok(),
-        )
         await notice.getByRole('button', { name: 'Add to today', exact: true }).click()
-        await added
         await notice.waitFor({ state: 'detached', timeout: 30000 })
+        // A service worker can win the send lock. Its request has no page
+        // response event, so check both ends of the actual delivery instead.
+        await waitForStorage(
+          page,
+          () =>
+            page.evaluate(async () => {
+              const dir = await (await navigator.storage.getDirectory()).getDirectoryHandle('changes')
+              const file = await (await dir.getFileHandle('waiting.json')).getFile()
+              return (await file.text()) === '[]'
+            }),
+          'The addition to today was never confirmed on this device.',
+        )
         assert({
           given: 'Add to today',
           should: 'put the to-do on the open day and leave nothing waiting',
-          actual: [(await readFile(file, 'utf8')).includes(`- ${HOTEL}`), await waitingRows(page).count()],
-          expected: [true, 0],
+          actual: [(await readFile(file, 'utf8')).split(`- ${HOTEL}`).length - 1, await waitingRows(page).count()],
+          expected: [1, 0],
         })
       } finally {
         await link.close()

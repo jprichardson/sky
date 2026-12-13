@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { lstat, readdir, realpath, stat } from 'node:fs/promises'
 import * as path from 'node:path'
@@ -6,6 +7,7 @@ import { brotliCompress, constants as zlib, gzip } from 'node:zlib'
 import type { BunPlugin } from 'bun'
 import { EXTENSIONS_DIR, listInstalled } from '#lib/extensions/installed.ts'
 import dirnameFilename from '#lib/util/dirnameFilename.ts'
+import { APP_MARKER } from './protocol.ts'
 
 const { __dirname } = dirnameFilename(import.meta.url)
 
@@ -28,6 +30,7 @@ const { __dirname } = dirnameFilename(import.meta.url)
  */
 
 export interface ThemeAsset {
+  build: string
   content: ArrayBuffer
   type: string
   /** The same bytes, compressed once when the bundle was built. */
@@ -206,11 +209,20 @@ async function buildAssets(): Promise<Map<string, ThemeAsset>> {
   }
 
   const assets = new Map<string, ThemeAsset>()
-  for (const output of result.outputs) {
-    const name = path.basename(output.path)
+  const outputs = await Promise.all(
+    result.outputs.map(async (output) => ({ name: path.basename(output.path), bytes: await output.arrayBuffer() })),
+  )
+  // A CSS-only or extension-only change must also change /sw.js so the browser installs the whole set.
+  const hash = createHash('sha256').update(renderAppHtml('sky · Today'))
+  for (const { name, bytes } of outputs.toSorted((a, b) => a.name.localeCompare(b.name)))
+    hash.update(name).update(new Uint8Array(bytes))
+  const buildId = hash.digest('hex')
+  for (const { name, bytes } of outputs) {
     const type = name.endsWith('.css') ? 'text/css; charset=utf-8' : 'text/javascript; charset=utf-8'
-    const content = await output.arrayBuffer()
-    assets.set(name, { content, type, compressed: await compress(content) })
+    const content = name.endsWith('.js')
+      ? await new Blob([`globalThis.__SKY_BUILD__="${buildId}";\n`, bytes]).arrayBuffer()
+      : bytes
+    assets.set(name, { build: buildId, content, type, compressed: await compress(content) })
   }
   return assets
 }
@@ -268,6 +280,7 @@ export function renderAppHtml(title: string): string {
 <html lang="en" data-mantine-color-scheme="light">
   <head>
     <meta charset="UTF-8" />
+    ${APP_MARKER}
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>${title}</title>
     <link rel="icon" type="image/png" href="/${TAB_ICON}" />

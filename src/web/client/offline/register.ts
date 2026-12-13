@@ -1,5 +1,7 @@
+import { sendWaitingNow } from '../day/sendWaiting.ts'
 import { followReach } from './reach.ts'
 import { standInFor } from './savedApp.ts'
+import { startWaiting } from './waiting.ts'
 
 /** Where the service serves the worker (web/bundle.ts, OFFLINE_WORKER). */
 export const WORKER_URL = '/sw.js'
@@ -33,6 +35,9 @@ export function readsSoFar(
 
 /** Starts the worker that keeps the app for when the Mac is out of reach (savedApp.ts), and listens to it. */
 export function keepAppInReach(): void {
+  startWaiting()
+  window.addEventListener('online', () => void sendWaitingNow())
+  window.addEventListener('pageshow', () => void sendWaitingNow())
   if (!('serviceWorker' in navigator)) return
   followReach()
   // A page open while its worker starts, or is replaced, read everything before that worker could keep it.
@@ -43,5 +48,14 @@ export function keepAppInReach(): void {
   })
   if (!openedFromAfar(location.hostname)) return
   // A worker that fails to start costs nothing: the page works as before and the next visit tries again.
-  navigator.serviceWorker.register(WORKER_URL).catch(() => {})
+  navigator.serviceWorker
+    .register(WORKER_URL, { updateViaCache: 'none' })
+    .then((registration) => {
+      const check = () => void registration.update().catch(() => {})
+      window.addEventListener('online', check)
+      document.addEventListener('visibilitychange', () => {
+        if (!document.hidden) check()
+      })
+    })
+    .catch(() => {})
 }

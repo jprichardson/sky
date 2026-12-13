@@ -55,12 +55,14 @@ test({ name: 'the app opens from its saved copy while the Mac is out of reach', 
       const asked = performance.now()
       await page.goto(`${link.origin}/`)
       const shown = await frameShown(page)
+      const shell = performance.now() - asked
+      await page.getByText(TODO, { exact: true }).waitFor()
       const waited = performance.now() - asked
       assert({
         given: 'a Mac that takes the connection and never answers',
-        should: 'give it the silence limit to answer, then open the saved copy',
-        actual: [shown, waited >= SILENT_MS - 100, waited < 20000],
-        expected: [true, true, true],
+        should: 'open the staged shell immediately and give the day read its silence limit before showing a saved copy',
+        actual: [shown, shell < SILENT_MS, waited >= SILENT_MS - 100, waited < 20000],
+        expected: [true, true, true, true],
       })
 
       link.set('up')

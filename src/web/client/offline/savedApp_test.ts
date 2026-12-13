@@ -41,7 +41,7 @@ const asked = (path: string, more: Partial<Asked> & { accept?: string; range?: s
 /** A Mac whose every answer the test scripts, what is kept so far, the waits under way, and what the pages were told. */
 function scripted(
   answers: (path: string) => Promise<Response>,
-  kept: { app?: Record<string, string>; reads?: Record<string, string> } = {},
+  kept: { app?: Record<string, string>; reads?: Record<string, string>; build?: string } = {},
 ) {
   const app = new Map(Object.entries(kept.app ?? {}).map(([path, body]) => [path, new Response(body)]))
   const reads = new Map(Object.entries(kept.reads ?? {}))
@@ -52,6 +52,7 @@ function scripted(
   const waits: Array<{ ms: number; done: () => void }> = []
   const clock = { now: 0 }
   const reach: Reach = {
+    build: kept.build,
     fetch(request) {
       const url = typeof request === 'string' ? new URL(ORIGIN + request) : new URL(request.url)
       requested.push(url.pathname + url.search)
@@ -105,6 +106,24 @@ function scripted(
     body: (response: Promise<Response>) => response.then((answer) => answer.text()),
   }
 }
+
+test('a worker stages one entire version and never mixes its files with an active page', async () => {
+  const mac = scripted(
+    async (path) => new Response('other', { headers: { 'x-sky-build': path === SCRIPT ? 'different' : 'staged' } }),
+    { build: 'staged', app: { [SCRIPT]: 'verified' } },
+  )
+  const rejected = await mac.saveAll().then(
+    () => false,
+    () => true,
+  )
+  const script = await mac.body(mac.ask(SCRIPT))
+  assert({
+    given: 'a different SPA arrives while the worker is downloading the stylesheet',
+    should: 'refuse installation, keep the verified script and leave the staged shell unpublished',
+    actual: [rejected, script, await mac.appCopy(SHELL)],
+    expected: [true, 'verified', undefined],
+  })
+})
 
 test('the worker stands in for pages, the app’s files, and what pages read', () => {
   const standIn = (path: string, more?: Parameters<typeof asked>[1]) => standInFor(asked(path, more), ORIGIN)

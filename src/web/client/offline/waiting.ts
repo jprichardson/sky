@@ -8,6 +8,7 @@
  */
 
 import type { DayPlanInput } from '../../../service/handler/day/planningTypes.ts'
+import { API_VERSION, QUEUE_VERSION, SUPPORTED_QUEUES, SYNC_TAG, clientBuild } from '../../protocol.ts'
 
 /** A row as the Mac addresses it, with its words for a message about it. */
 export interface WaitingRow {
@@ -26,6 +27,9 @@ export interface WaitingProblem {
 }
 
 interface Kept {
+  version?: number
+  api?: number
+  build?: string
   id: string
   /** The day the change was made on; it is sent to that day */
   ymd: string
@@ -53,6 +57,8 @@ export interface Waiting {
   snapshot(): readonly WaitingChange[]
   /** Read the saved list afresh: at start, and when another tab says it changed */
   load(): Promise<void>
+  issue(): string | null
+  saved(): Promise<string | null>
   /** Add a change at the end of the list */
   put(change: WaitingChange): Promise<void>
   /** Change one that is still waiting, where it stands. One already sent or taken back stays gone. */
@@ -63,59 +69,140 @@ export interface Waiting {
    * follows from it. The page sees this at once, in the same moment as the Mac's answer, and the
    * device's copy follows. Everything else is written first, so what the page shows as kept is kept.
    */
-  settle(id: string, next?: WaitingChange): Promise<void>
+  settle(id: string, next?: WaitingChange, sent?: WaitingChange): Promise<void>
 }
 
-function parse(text: string | null): WaitingChange[] {
-  if (!text) return []
-  try {
-    const list = JSON.parse(text) as unknown
-    return Array.isArray(list) ? (list as WaitingChange[]) : []
-  } catch {
-    // A file cut short by a crash holds nothing that can be sent.
-    return []
+const damaged =
+  'This device’s saved changes could not be read. Keep a copy for review before making more offline edits.'
+const incompatible =
+  'Some saved changes need another version of Sky. They are still on this device and have not been sent.'
+
+/** The original unversioned queue is v1. Keep unsupported entries intact and out of all write paths. */
+export function supported(item: unknown): item is WaitingChange {
+  if (!item || typeof item !== 'object') return false
+  const change = item as WaitingChange
+  if (
+    !SUPPORTED_QUEUES.includes(change.version === undefined ? 1 : change.version) ||
+    (change.api !== undefined && change.api !== API_VERSION) ||
+    (change.build !== undefined && typeof change.build !== 'string') ||
+    (change.problem !== undefined &&
+      (!change.problem ||
+        !['changed', 'summarized', 'refused'].includes(change.problem.why) ||
+        (change.problem.message !== undefined && typeof change.problem.message !== 'string'))) ||
+    typeof change.id !== 'string' ||
+    !change.id ||
+    typeof change.ymd !== 'string' ||
+    !/^\d{4}-\d\d-\d\d$/.test(change.ymd)
+  )
+    return false
+  if (change.op === 'add') {
+    const input = change.input
+    return (
+      !!input &&
+      ['todos', 'commitments', 'reminders', 'complete'].includes(input.kind) &&
+      typeof input.text === 'string' &&
+      typeof input.category === 'string' &&
+      (input.time === undefined || typeof input.time === 'string') &&
+      (input.length === undefined || typeof input.length === 'string') &&
+      (change.done === undefined || typeof change.done === 'boolean')
+    )
   }
+  return (
+    (change.op === 'clear' || (change.op === 'tick' && typeof change.done === 'boolean')) &&
+    !!change.row &&
+    (change.row.occurrence === undefined ||
+      (Number.isSafeInteger(change.row.occurrence) && change.row.occurrence >= 0)) &&
+    (change.row.revision === undefined || typeof change.row.revision === 'string') &&
+    typeof change.row.text === 'string' &&
+    typeof change.row.list === 'string' &&
+    typeof change.row.raw === 'string'
+  )
+}
+
+function parse(text: string | null): unknown[] {
+  if (text === null) return []
+  const values: unknown = JSON.parse(text)
+  if (!Array.isArray(values)) throw new Error(damaged)
+  return values
 }
 
 export function createWaiting(
   file: WaitingFile,
   options: {
-    /** One writer at a time, across this site's tabs */
     lock?: <T>(work: () => Promise<T>) => Promise<T>
-    /** Tell this site's other tabs the list changed */
     announce?: () => void
+    stamp?: boolean
   } = {},
 ): Waiting {
   let list: readonly WaitingChange[] = []
+  let issue: string | null = null
   const listeners = new Set<() => void>()
   const lock = options.lock ?? (<T>(work: () => Promise<T>) => work())
-  const show = (next: readonly WaitingChange[]): void => {
+  const show = (next: readonly WaitingChange[], problem = issue): void => {
+    if (issue === problem && JSON.stringify(list) === JSON.stringify(next)) return
+    issue = problem
     list = next
     for (const listener of listeners) listener()
   }
-  /** Read under the lock, change, write: another tab may have written since this one last looked. */
-  const change = (edit: (all: WaitingChange[]) => WaitingChange[]): Promise<void> =>
+  const display = (all: unknown[]) => {
+    const valid = all.filter(supported)
+    show(valid, valid.length === all.length ? null : incompatible)
+  }
+  const read = async () => {
+    try {
+      return parse(await file.read())
+    } catch {
+      show([], damaged)
+      throw new Error(damaged)
+    }
+  }
+  const load = () =>
     lock(async () => {
-      const next = edit(parse(await file.read()))
-      await file.write(JSON.stringify(next))
-      show(next)
+      const all = await read().catch(() => null)
+      if (all) display(all)
+    })
+  const change = (edit: (all: unknown[]) => unknown[]) =>
+    lock(async () => {
+      const all = await read()
+      const next = edit(all)
+      try {
+        await file.write(JSON.stringify(next))
+      } catch (error) {
+        display(all)
+        throw error
+      }
+      display(next)
       options.announce?.()
     })
+  const stamp = (item: WaitingChange) =>
+    options.stamp && item.version === undefined
+      ? { ...item, version: QUEUE_VERSION, api: API_VERSION, build: clientBuild() }
+      : item
   return {
     subscribe(listener) {
       listeners.add(listener)
       return () => listeners.delete(listener)
     },
     snapshot: () => list,
-    load: () => lock(async () => show(parse(await file.read()))),
-    put: (kept) => change((all) => [...all.filter((other) => other.id !== kept.id), kept]),
-    amend: (id, edit) => change((all) => all.map((other) => (other.id === id ? edit(other) : other))),
-    drop: (id) => change((all) => all.filter((other) => other.id !== id)),
-    settle: (id, next) => {
-      const edit = (all: readonly WaitingChange[]) =>
-        all.flatMap((other) => (other.id !== id ? [other] : next ? [next] : []))
-      show(edit(list))
-      return change(edit)
+    issue: () => issue,
+    saved: () => file.read(),
+    load,
+    put: (kept) => change((all) => [...all.filter((other) => !supported(other) || other.id !== kept.id), stamp(kept)]),
+    amend: (id, edit) =>
+      change((all) =>
+        all.map((other) => {
+          if (!supported(other) || other.id !== id) return other
+          const next = edit(other)
+          return next.id === id ? next : stamp(next)
+        }),
+      ),
+    drop: (id) => change((all) => all.filter((other) => !supported(other) || other.id !== id)),
+    settle: (id, next, sent) => {
+      const matches = (other: unknown) =>
+        supported(other) && other.id === id && (!sent || JSON.stringify(other) === JSON.stringify(sent))
+      const replacement = next ? [stamp(next)] : []
+      show(list.flatMap((other) => (matches(other) ? replacement : [other])))
+      return change((all) => all.flatMap((other) => (matches(other) ? replacement : [other])))
     },
   }
 }
@@ -150,9 +237,9 @@ export const waiting = createWaiting(
     read: async () => {
       try {
         return await (await (await handle(false)).getFile()).text()
-      } catch {
-        // No change was ever kept on this device.
-        return null
+      } catch (error) {
+        if (error instanceof DOMException && error.name === 'NotFoundError') return null
+        throw error
       }
     },
     write: async (text) => {
@@ -164,7 +251,23 @@ export const waiting = createWaiting(
   {
     lock: (work) =>
       typeof navigator !== 'undefined' && navigator.locks ? navigator.locks.request(NAME, work) : work(),
-    announce: () => channel?.postMessage('changed'),
+    stamp: true,
+    announce: () => {
+      channel?.postMessage('changed')
+      if (
+        typeof window !== 'undefined' &&
+        navigator.serviceWorker &&
+        waiting.snapshot().some((item) => !item.problem)
+      ) {
+        void navigator.serviceWorker
+          .getRegistration()
+          .then((registration) => {
+            const sync = (registration as { sync?: { register(tag: string): Promise<void> } } | undefined)?.sync
+            return sync?.register(SYNC_TAG)
+          })
+          .catch(() => {})
+      }
+    },
   },
 )
 

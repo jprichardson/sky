@@ -6,9 +6,9 @@
  * shell, script and stylesheet the Mac served, and the Mac's last answer to each thing a page read,
  * and hands them back when the Mac does not answer.
  *
- * The Mac's own answer wins whenever it comes. The script has one fixed address and is rebuilt when
- * the client's source changes, so a copy handed out first would be an older app; a day handed out
- * first would be an older day. Most answers come within a moment, and then no copy is even looked
+ * Keep the shell, script and stylesheet together for the lifetime of this worker. A new worker
+ * stages its own set and waits until this one has no more pages. For the notebook's data, the Mac's
+ * own answer wins whenever it comes. Most answers come within a moment, and then no copy is even looked
  * at. A slow answer is still an answer: the copy stands in only when a request fails, or when the
  * Mac stays silent to a small request sent beside it. A plain time limit on the request itself
  * could not tell a sleeping Mac from one that is rebuilding the script or writing a long document.
@@ -17,6 +17,8 @@
  * back, so every screen can say what it is showing. Changes a page makes still go to the Mac
  * untouched; the day keeps its own for later (waiting.ts).
  */
+
+import { APP_MARKER, BUILD_HEADER } from '../../protocol.ts'
 
 /** The page every screen shares. */
 export const SHELL = '/'
@@ -31,7 +33,14 @@ export const OPEN_DAY = '/day'
  * Reads that are only true the moment they are made: the clock, the service's own state, the day
  * review's prompt, and what is running now. A copy of one would be wrong, so none is kept.
  */
-const LIVE = [/^\/clock\//, /^\/service\//, /^\/day-review\/_api\/status$/, /^\/chat$/, /^\/import$/]
+const LIVE = [
+  /^\/clock\//,
+  /^\/service\//,
+  /^\/settings\/_api\/updates/,
+  /^\/day-review\/_api\/status$/,
+  /^\/chat$/,
+  /^\/import$/,
+]
 
 /** Reads that may say something about how an account signs in. Nothing of theirs is written to the device. */
 const GUARDED = /connection|credential|secret|token|password|oauth|sign-?in|session/i
@@ -64,6 +73,8 @@ export const MOST_ANSWERS = 1500
 
 /** The worker's reach: the Mac, its saved copies, the pages, and a clock. Tests script all of it. */
 export interface Reach {
+  /** A production worker only uses the complete app staged for its own version. */
+  build?: string
   fetch(request: Request | string, init?: RequestInit): Promise<Response>
   /** The app's own files, each kept whole as the Mac served it */
   app: {
@@ -232,7 +243,49 @@ export function createSavedApp(reach: Reach) {
     lasting: (work: Promise<unknown>) => void,
     page = '',
   ): Promise<Response> {
-    const fresh = reach.fetch(request)
+    if (reach.build && !standIn.read && standIn.own) {
+      // Never replace a script or stylesheet independently underneath a running page.
+      return reach.app.saved(standIn.path).then(
+        (saved) =>
+          saved ??
+          reach.fetch(request).then((response) => {
+            if (response.headers.get(BUILD_HEADER) !== reach.build)
+              throw new Error('The saved Sky build is incomplete.')
+            return response
+          }),
+      )
+    }
+    const fresh = reach.fetch(request).then(async (response) => {
+      if (!reach.build) return response
+      if (response.status === 503 && response.headers.has('retry-after')) {
+        // During the brief write pause, read saved data and let queued writes retry after startup.
+        if (await copyOf(standIn)) throw new Error('Sky is upgrading.')
+      }
+      if (!standIn.own && response.ok && response.headers.get('content-type')?.startsWith('text/html')) {
+        // Keep a route's address, but pair its shell with the script and CSS already in use.
+        // Inspect only a short prefix. Documents and sign-in responses are separate pages.
+        const reader = response.clone().body?.getReader()
+        if (reader) {
+          let prefix = ''
+          const decoder = new TextDecoder()
+          try {
+            while (prefix.length < 512 && !prefix.includes(APP_MARKER)) {
+              const { done, value } = await reader.read()
+              if (done) break
+              prefix += decoder.decode(value.subarray(0, 512), { stream: true })
+            }
+          } finally {
+            void reader.cancel().catch(() => {})
+          }
+          if (prefix.includes(APP_MARKER)) {
+            const shell = await reach.app.saved(SHELL)
+            if (!shell) throw new Error('The saved Sky shell is incomplete.')
+            return shell
+          }
+        }
+      }
+      return response
+    })
     lasting(
       fresh
         .then((response) => {
@@ -300,14 +353,20 @@ export function createSavedApp(reach: Reach) {
    * not hold the worker back.
    */
   async function saveAll(): Promise<void> {
-    await Promise.all(
+    const files = await Promise.all(
       SAVED.map(async (path) => {
         // Past the browser's own cache: the copy must be what the Mac serves now.
-        const response = await reach.fetch(path, { cache: 'reload' })
+        const response = await reach.fetch(path, {
+          cache: 'reload',
+          ...(reach.build ? { headers: { 'x-sky-stage': reach.build } } : {}),
+        })
         if (!response.ok) throw new Error(`Could not save ${path} (${response.status}).`)
-        await reach.app.save(path, response)
+        if (reach.build && response.headers.get(BUILD_HEADER) !== reach.build)
+          throw new Error('Sky changed during download. Retry the whole app.')
+        return { path, response }
       }),
     )
+    await Promise.all(files.map(({ path, response }) => reach.app.save(path, response)))
     await reach
       .fetch(OPEN_DAY, { cache: 'no-store' })
       .then((response) => keep({ path: OPEN_DAY, own: true, read: true }, response))

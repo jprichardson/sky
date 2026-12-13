@@ -57,6 +57,7 @@ import { OutOfReachLine } from './OutOfReachLine.tsx'
 import { organizeGroup, priorityItems } from './priorityItems.ts'
 import { PriorityStatus } from './PriorityStatus.tsx'
 import { ReminderExpiryNotice } from './ReminderExpiryNotice.tsx'
+import { SavedChangesProblem } from './SavedChangesProblem.tsx'
 import { revealOpacity, useSwipeToDelete } from './swipe.ts'
 import { useDayPriority } from './useDayPriority.ts'
 import { type ReminderExpiryActions, useReminderExpiryActions } from './useReminderExpiryActions.ts'
@@ -1820,8 +1821,13 @@ export function DayView({
   const refused = changes.filter((change) => change.problem)
   const addToToday = async (change: WaitingChange) => {
     if (change.op !== 'add' || !view) return
-    await waiting.put({ id: crypto.randomUUID(), ymd: view.today.ymd, op: 'add', input: change.input })
-    await waiting.drop(change.id)
+    // Replace the refused operation under the shared device lock. A second tab
+    // that also offers today cannot enqueue the same addition a second time.
+    await waiting.amend(change.id, (kept) =>
+      kept.op === 'add' && kept.problem
+        ? { id: crypto.randomUUID(), ymd: view.today.ymd, op: 'add', input: kept.input, done: kept.done }
+        : kept,
+    )
   }
   const [refreshingSummary, setRefreshingSummary] = useState(false)
   const [refreshSummaryError, setRefreshSummaryError] = useState<string | null>(null)
@@ -2109,6 +2115,7 @@ export function DayView({
           {!showingSummary && <DayOrganizingHint />}
 
           <div className="sky-scroll">
+            <SavedChangesProblem />
             {view && refused.length > 0 && (
               <div className="sky-col sky-waiting-problems-col">
                 <WaitingProblems

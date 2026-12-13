@@ -29,6 +29,7 @@ import {
   OFFLINE_WORKER,
   renderAppHtml,
 } from '../../web/bundle.ts'
+import { API_HEADER, API_VERSION, BUILD_HEADER, SUPPORTED_QUEUES } from '../../web/protocol.ts'
 import { parseDocumentPageRequests, readDocumentPages } from '../context/document.ts'
 import { resolveContext } from '../context/mod.ts'
 import * as jsend from '../jsend.ts'
@@ -225,6 +226,21 @@ export function createHttpApp(options: HttpHandlerOptions): Hono {
 
   // Sky's own pages and programs on this Mac; see localRequest.ts
   app.use('*', localRequestsOnly())
+  app.use('*', async (c, next) => {
+    const api = c.req.header(API_HEADER)
+    if (api !== undefined && api !== String(API_VERSION)) {
+      return c.json(
+        { error: 'This version of Sky cannot read the request. Keep it on this device for review.', review: true },
+        409,
+      )
+    }
+    c.header(API_HEADER, String(API_VERSION))
+    await next()
+  })
+  app.get('/service/compatibility', (c) => {
+    c.header('Cache-Control', 'no-store')
+    return c.json({ api: API_VERSION, queue: SUPPORTED_QUEUES })
+  })
 
   app.route(
     '/recurring/_api',
@@ -839,7 +855,11 @@ export function createHttpApp(options: HttpHandlerOptions): Hono {
   })
 
   // The app shell (Mantine on the sky theme; client bundled by Bun at first request).
-  app.get('/', (c) => {
+  app.get('/', async (c) => {
+    if (c.req.header('x-sky-stage')) {
+      const asset = await getThemeAsset(OFFLINE_WORKER.asset)
+      if (asset) c.header(BUILD_HEADER, asset.build)
+    }
     return c.html(renderAppHtml('sky · Today'))
   })
 
@@ -1066,6 +1086,7 @@ export function createHttpApp(options: HttpHandlerOptions): Hono {
       return new Response(body, {
         headers: {
           'Content-Type': asset.type,
+          [BUILD_HEADER]: asset.build,
           'Cache-Control': 'no-cache',
           Vary: 'Accept-Encoding',
           ...(encoding ? { 'Content-Encoding': encoding } : {}),
