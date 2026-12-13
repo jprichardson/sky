@@ -68,6 +68,7 @@ import {
 import { createAboutMeRoutes, type AboutMeHost } from './aboutMe.ts'
 import type { BrowserAutomationHost } from './browserAutomation/host.ts'
 import { createBrowserAutomationRoutes } from './browserAutomation/routes.ts'
+import type { BuildCheck } from './build.ts'
 import { type ConnectionsHost, createConnectionsRoutes } from './connections.ts'
 import { createPromptRoutes } from './prompts.ts'
 import { createWritingVoiceRoutes } from './writingVoice.ts'
@@ -398,6 +399,7 @@ export interface SettingsHost {
   memoryNotes: () => Promise<number>
   /** The build the service runs; nulls when unknowable */
   about: () => Promise<SettingsData['about']>
+  checkBuild?: () => Promise<BuildCheck>
   /** A role assignment can also update the selected preset's effort in the same config write. */
   write: (key: SettableKey, value: string, rolePreset?: ProfileInput) => Promise<void>
   /** Writes google.accountCategories.<email> into the file */
@@ -713,6 +715,11 @@ export function createSettingsRoutes(options: SettingsRoutesOptions): Hono {
     } catch (err) {
       return c.json({ message: err instanceof Error ? err.message : String(err) }, 500)
     }
+  })
+
+  app.post('/build', async (c) => {
+    if (!options.checkBuild) return c.json({ message: 'Build checks are unavailable on this service.' }, 503)
+    return c.json(await options.checkBuild())
   })
 
   app.put('/tasks/:id', async (c) => {

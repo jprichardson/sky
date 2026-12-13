@@ -540,6 +540,31 @@ function post(app: App, url: string, body: unknown): Promise<Response> {
   )
 }
 
+test('settings route - only an explicit build check asks about origin', async () => {
+  const { host } = hostWith()
+  let checks = 0
+  const build = {
+    head: { version: 'abc1234', date: '2030-01-02' },
+    origin: { version: 'def5678', date: '2030-01-03' },
+    cached: false,
+    counts: { ahead: 0, behind: 1 },
+  }
+  host.checkBuild = async () => {
+    checks++
+    return build
+  }
+  const app = await appWith(host)
+  await app.request('/settings/_api/settings')
+  const initial = checks
+  const check = await post(app, '/settings/_api/build', {})
+  assert({
+    given: 'an ordinary settings read and a visit to About',
+    should: 'only check origin on the latter and share the result',
+    actual: [initial, checks, check.status, await check.json()],
+    expected: [0, 1, 200, build],
+  })
+})
+
 test({ name: 'settings route - one payload carries every pane' }, async () => {
   const { host } = hostWith()
   const app = await appWith(host)

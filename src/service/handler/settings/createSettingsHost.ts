@@ -23,6 +23,7 @@ import { loadSkyConfig, readSkyConfigFile, remindersConfig, SKY_CONFIG_PATH } fr
 import { removeConfigValue, setConfigValue, setConfigValues } from '#shared/config/write.ts'
 import { createPromptCatalog } from '#shared/prompts/load.ts'
 import { PlainDate } from '#universal/dates/nbdt/mod.ts'
+import { createBuildReader } from './build.ts'
 import { createAboutMeHost } from './createAboutMeHost.ts'
 import { createBrowserAutomationHost } from './createBrowserAutomationHost.ts'
 import { createConnectionsHost } from './createConnectionsHost.ts'
@@ -42,18 +43,6 @@ const run = promisify(execFile)
 
 /** Editors worth looking for; the configured one joins the list either way. */
 const EDITOR_CANDIDATES = ['code', 'cursor', 'zed', 'subl', 'typora', 'marktext', 'obsidian']
-
-/** The build the service runs, asked of git once per process. */
-let build: Promise<{ version: string | null; date: string | null }> | null = null
-function aboutBuild(): Promise<{ version: string | null; date: string | null }> {
-  build ??= run('git', ['-C', DIR_CODE, 'log', '-1', '--format=%h\t%cs'])
-    .then(({ stdout }) => {
-      const [version, date] = stdout.trim().split('\t')
-      return { version: version || null, date: date || null }
-    })
-    .catch(() => ({ version: null, date: null }))
-  return build
-}
 
 /** The settings page over the real machine: the file, the preferences, the keychain, git, Finder. */
 export function createSettingsHost(): SettingsRoutesOptions {
@@ -142,7 +131,7 @@ export function createSettingsHost(): SettingsRoutesOptions {
         return 0
       }
     },
-    about: aboutBuild,
+    ...createBuildReader(DIR_CODE),
     write: async (key, value, rolePreset) => {
       setConfigValues([
         {
