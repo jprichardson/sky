@@ -3,6 +3,7 @@ import { mkdir, rm, writeFile } from 'node:fs/promises'
 import * as os from 'node:os'
 import * as path from 'node:path'
 import { assert, test } from '#test'
+import { holding } from './activity.ts'
 import {
   EXPECTED_ORGS,
   EXPECTED_PEOPLE,
@@ -97,6 +98,58 @@ test('createServer - returns server with expected interface', async () => {
   })
 
   await cleanupTestDir()
+})
+
+test('An upgrade lets an admitted write finish and sends new clients a retry response', async () => {
+  const paths = await setupTestDir()
+  const entered = Promise.withResolvers<void>()
+  const resume = Promise.withResolvers<void>()
+  let paused = false
+  let writes = 0
+  const save = async () => {
+    writes++
+    entered.resolve()
+    await resume.promise
+    return new Response('Saved')
+  }
+  const server = createServer({
+    port: 0,
+    markdownDirs: [paths.people, paths.orgs],
+    paths,
+    enableFileWatcher: false,
+    markdownStoreConfig: { peopleDirs: [paths.people], orgDirs: [paths.orgs] },
+    upgrading: () => paused,
+    customRoutes: new Map([['/save', save]]),
+  })
+  try {
+    await server.start()
+    const post = () => fetch(`http://127.0.0.1:${server.port}/save`, { method: 'POST' })
+    const inFlight = post()
+    await entered.promise
+    paused = true
+    const waiting = await post()
+    assert({
+      given: 'an in-flight write when maintenance starts and a second request from the phone',
+      should: 'hold the first open and decline the second before invoking its handler',
+      actual: [holding().includes('web request'), writes, waiting.status, waiting.headers.get('retry-after')],
+      expected: [true, 1, 503, '15'],
+    })
+    await waiting.text()
+    resume.resolve()
+    const saved = await (await inFlight).text()
+    paused = false
+    const retried = await (await post()).text()
+    assert({
+      given: 'the original response and a retry after reopening',
+      should: 'complete both requests once and release both holds',
+      actual: [saved, retried, writes, holding().includes('web request')],
+      expected: ['Saved', 'Saved', 2, false],
+    })
+  } finally {
+    resume.resolve()
+    server.stop()
+    await cleanupTestDir()
+  }
 })
 
 test('createServer - uses provided store instance', async () => {

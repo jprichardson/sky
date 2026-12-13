@@ -14,6 +14,8 @@ import transformTypedParamsArgs from '#commands/lib/transformTypedParamsArgs/mod
 import { Command, CommandResult, isError, isFail } from '#commands/mod.ts'
 import * as config from '#config'
 import { parsedArgs as args } from '#lib/sys/mod.ts'
+import { currentInstallation } from '#lib/upgrade/current.ts'
+import { participate } from '#lib/upgrade/gate.ts'
 import { routeAISDKWarningsToLog } from '#shared/ai/errorLog.ts'
 import { runWithUsageSource } from '#shared/ai/usageLog.ts'
 import { exists } from '#shared/fs/mod.ts'
@@ -295,7 +297,11 @@ async function run() {
   // module (and the notebook reads behind it) only load when a nudge is even
   // possible; streaks/day commands are excluded — they already show status.
   try {
-    const isQuietCommand = commandName.startsWith('streaks:') || commandName.startsWith('day:')
+    const isQuietCommand =
+      commandName.startsWith('streaks:') ||
+      commandName.startsWith('day:') ||
+      commandName === 'upgrade' ||
+      commandName.startsWith('upgrade:')
     if (process.stdout.isTTY && !isQuietCommand && new Date().getHours() >= 15) {
       const { maybeNudgeStreaks } = await import('#lib/streaks/nudge.ts')
       await maybeNudgeStreaks()
@@ -370,6 +376,11 @@ function outputError(error: unknown) {
 }
 
 try {
+  if (attempted !== 'upgrade' && !attempted.startsWith('upgrade:')) {
+    const { root } = currentInstallation()
+    process.env.SKY_UPGRADE_ROOT = root
+    await participate(root, 'command')
+  }
   await executionTiming.run(run)
 } catch (err) {
   // A CommandRunnerError means the arguments never typechecked, so the command

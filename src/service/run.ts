@@ -16,6 +16,10 @@ import { KeychainSecretsProvider } from '#lib/secrets/KeychainSecretsProvider.ts
 import { createSocialHost } from '#lib/social/mod.ts'
 import { getDarwinIdleMs, openFdCount, readSystemTimezone } from '#lib/sys/mod.ts'
 import { tailnetIdentity } from '#lib/tailscale/identity.ts'
+import { currentInstallation } from '#lib/upgrade/current.ts'
+import { startScheduler } from '#lib/upgrade/launch.ts'
+import { interaction } from '#lib/upgrade/schedule.ts'
+import { notice } from '#lib/upgrade/status.ts'
 import { routeAISDKWarningsToLog } from '#shared/ai/errorLog.ts'
 import * as config from '#shared/config.ts'
 import { dayReviewConfig, loadSkyConfig, remindersConfig } from '#shared/config/loader.ts'
@@ -51,6 +55,7 @@ import { createJsonResponse } from './response.ts'
 import { processFileUpdate } from './scanner/walkDirs.ts'
 import { createServer } from './server.ts'
 import store from './store.ts'
+import { confirmService, upgrading } from './upgrade.ts'
 
 // First thing, before anything can log: route this process's records to the
 // service stream. Under launchd stdout is not a TTY, so records go to the
@@ -137,6 +142,11 @@ setInterval(async () => {
 
 // Production-specific routes
 const customRoutes = new Map<string, (req: Request) => Promise<Response>>()
+customRoutes.set('/service/interaction', async (req) => {
+  if (req.method !== 'POST') return new Response('Method not allowed', { status: 405 })
+  await interaction(currentInstallation())
+  return new Response(null, { status: 204 })
+})
 customRoutes.set('/site-html', async (req: Request) => {
   if (req.method === 'POST') {
     try {
@@ -160,9 +170,11 @@ customRoutes.set('/service/status', async (req: Request) => {
   if (req.method !== 'GET') return new Response('Method not allowed', { status: 405 })
   const issues = await slackConnection.issues().catch(() => [])
   const issue = issues.find((issue) => issue.reason !== 'network') ?? issues[0]
+  const update = await notice(currentInstallation()).catch(() => null)
   return createJsonResponse(
     jsend.success({
       ...reload.status(),
+      ...(update ? { update: { phase: update.phase, message: update.message } } : {}),
       ...(issue
         ? {
             slack: {
@@ -196,6 +208,7 @@ const needsResponse = createServiceNeedsResponseHost({
   ownerAddresses,
 })
 const server = createServer({
+  upgrading,
   port: config.PORT_SERVER as number,
   markdownDirs: config.DIRS_MARKDOWN,
   paths: {
@@ -310,6 +323,10 @@ export default async function run() {
 
     const startStarted = performance.now()
     await server.start()
+    await confirmService()
+    startScheduler(currentInstallation(), (error) =>
+      logServer.warn('Automatic update deferred. {message}', { message: String(error) }),
+    )
     dayReview.monitor()
     const reminderSettings = remindersConfig(loadSkyConfig())
     if (reminderSettings.autoRollover && reminderSettings.expireDays > 0) {
@@ -331,7 +348,7 @@ export default async function run() {
     // chokidar's initial directory scan competes for I/O with buildMarkdownStore(),
     // and a failed boot must not leave background ticks running.
     setInterval(async () => {
-      if (heartbeatRunning) return
+      if (heartbeatRunning || upgrading()) return
       heartbeatRunning = true
       const release = hold('background activity check')
       // One wide event per tick, at debug so steady-state stays quiet; anything

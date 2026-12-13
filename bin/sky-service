@@ -1,11 +1,27 @@
 #!/usr/bin/env bash
 
+export SKY_SUPERVISED=1
+
+# A switch can temporarily leave the checkout without working dependencies.
+# Wait outside it, using the previous build's independent recovery program.
+wait_for_sky_upgrade() {
+    local state
+    compgen -G "$HOME/.sky/upgrades/*/maintenance.json" > /dev/null || return 0
+    state=$("$1" --no-env-file -e '
+      const code = require("node:fs").realpathSync(process.env.SKY_CODE_DIR || "..")
+      console.log(require("node:crypto").createHash("sha256").update(code).digest("hex"))
+    ') || return 1
+    state="$HOME/.sky/upgrades/$state"
+    [[ ! -f "$state/maintenance.json" ]] || "$1" --no-env-file "$state/recover.mjs" --service
+}
+
 # A Linux user unit supervises this launcher. Keep the launcher alive on
 # code refreshes so systemd leaves ongoing worker processes alone.
 if [[ "$OSTYPE" == linux* ]]; then
     export PATH="$HOME/.bun/bin:$HOME/.bin:$PATH"
     cd "$(dirname "$(readlink -f "$0")")/../src" || exit 1
     while true; do
+        wait_for_sky_upgrade "${SKY_BUN:-bun}" || exit 1
         "${SKY_BUN:-bun}" --env-file=.env run commands/all/service/start.ts
         status=$?
         if [[ $status != 3 ]]; then exit "$status"; fi
@@ -45,7 +61,7 @@ SKY_ROOT="$SCRIPT_DIR/.."
 LOG_DIR="/tmp/sky-service"
 mkdir -p "$LOG_DIR"
 
-cd "$SKY_ROOT/src"
+cd "$SKY_ROOT/src" || exit 1
 
 # The service watches its own source and leaves with this code when it wants
 # to start again — a change it waited to land until nothing was running, its
@@ -60,6 +76,7 @@ while :; do
   STDERR_LOG="$LOG_DIR/$TIMESTAMP.stderr.log"
   echo "Sky service logs: $STDOUT_LOG"
 
+  wait_for_sky_upgrade bun >> "$STDOUT_LOG" 2>> "$STDERR_LOG" || exit 1
   bun --env-file=.env run commands/all/service/start.ts >> "$STDOUT_LOG" 2>> "$STDERR_LOG"
   code=$?
   if [ "$code" -ne "$RELOAD" ]; then

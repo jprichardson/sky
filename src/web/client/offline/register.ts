@@ -38,6 +38,27 @@ export function keepAppInReach(): void {
   startWaiting()
   window.addEventListener('online', () => void sendWaitingNow())
   window.addEventListener('pageshow', () => void sendWaitingNow())
+  // Only physical interaction counts. Polls, focus changes and background sync never report activity.
+  let last = -Infinity
+  let pending: ReturnType<typeof setTimeout> | undefined
+  const report = () => {
+    clearTimeout(pending)
+    pending = undefined
+    last = performance.now()
+    void fetch('/service/interaction', { method: 'POST', keepalive: true }).catch(() => {})
+  }
+  const interaction = (event: Event) => {
+    if (!event.isTrusted) return
+    const wait = 15_000 - (performance.now() - last)
+    if (wait <= 0) report()
+    else pending ??= setTimeout(report, wait)
+  }
+  window.addEventListener('pagehide', () => {
+    if (pending) report()
+  })
+  for (const name of ['keydown', 'pointerdown', 'wheel', 'touchstart', 'input']) {
+    window.addEventListener(name, interaction, { passive: true, capture: true })
+  }
   if (!('serviceWorker' in navigator)) return
   followReach()
   // A page open while its worker starts, or is replaced, read everything before that worker could keep it.

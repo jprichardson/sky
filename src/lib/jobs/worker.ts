@@ -1,5 +1,6 @@
 import * as path from 'node:path'
 import process from 'node:process'
+import { participate } from '#lib/upgrade/gate.ts'
 import { readJson, withProcessLock, writeJson } from './files.ts'
 import { errorMessage, jobFile, jobLock, type JobRecord } from './mod.ts'
 
@@ -17,6 +18,7 @@ async function run(): Promise<void> {
   if (!record) return
 
   try {
+    if (process.env.SKY_UPGRADE_ROOT) await participate(process.env.SKY_UPGRADE_ROOT, 'worker')
     const implementation = await import(module)
     if (typeof implementation.default !== 'function')
       throw new Error('Background job module must export a default function.')

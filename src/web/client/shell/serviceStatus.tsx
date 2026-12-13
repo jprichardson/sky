@@ -10,6 +10,7 @@ import { Button } from '@mantine/core'
 import { useEffect, useState } from 'react'
 
 interface Status {
+  update?: { phase: string; message: string }
   pending: { since: number; reasons: string[]; files: string[] } | null
   holding: string[]
   slack?: { message: string; count: number; workspace?: string; reason?: string }
@@ -74,10 +75,23 @@ export function RestartPending() {
     }
   }
 
-  if (!status?.pending && !status?.slack && !status?.beeper) return null
+  if (!status?.pending && !status?.slack && !status?.beeper && !status?.update) return null
   const waitingOn = [...new Set(status?.holding ?? [])].map((label) => ACTIVITY_LABELS[label] ?? label).join(', ')
   return (
     <>
+      {status?.update && (
+        <div className="sky-restart" role="status">
+          <div className="sky-restart-label">
+            {status.update.phase === 'updated'
+              ? 'Sky updated'
+              : status.update.phase === 'restored'
+                ? 'Sky restored'
+                : 'Update needs attention'}
+          </div>
+          <div className="sky-restart-waiting">{status.update.message}</div>
+          <a href="/settings/about">View update</a>
+        </div>
+      )}
       {status?.slack && (
         <div className="sky-restart" role="status">
           <div className="sky-restart-label">

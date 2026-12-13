@@ -38,6 +38,7 @@ import { beginEvent, logger } from '#shared/log.ts'
 import { executeQuery } from '#shared/models/DomainCollection/query/execute.ts'
 import MarkdownStore from '#shared/models/Markdown/Store/mod.ts'
 import { PlainDate } from '#universal/dates/nbdt/mod.ts'
+import { hold } from './activity.ts'
 import { createYogaInstance } from './graphql/schema.ts'
 import type { AutomationsRoutesOptions } from './handler/automations/mod.ts'
 import type { ChatRoutesOptions } from './handler/chat/mod.ts'
@@ -79,6 +80,8 @@ export type { PathConfig } from './scanner/entities.ts'
  * Options for creating a server instance.
  */
 export interface ServerOptions {
+  /** The live service closes admission before draining requests for an upgrade. */
+  upgrading?: () => boolean
   /** Port to listen on */
   port: number
   /** Directories containing markdown files to scan */
@@ -355,8 +358,22 @@ export function createServer(options: ServerOptions): Server {
         // remote access (phone, tailnet) goes through `tailscale serve`, which
         // proxies from tailscaled on this host to 127.0.0.1. What it brings from
         // the owner's devices is answered under the Mac's tailnet name.
-        const fetch = async (request: Request, env: unknown) =>
-          app.fetch(await throughTailnet(request, options.tailnet), env as object)
+        const fetch = async (request: Request, env: unknown) => {
+          if (options.upgrading?.()) {
+            return new Response('Sky is upgrading. Please retry shortly.', {
+              status: 503,
+              headers: { 'Retry-After': '15', 'Cache-Control': 'no-store' },
+            })
+          }
+          // The status read reports the other active work and cannot itself start a write.
+          const statusRead = request.method === 'GET' && new URL(request.url).pathname === '/service/status'
+          const release = options.upgrading && !statusRead ? hold('web request') : undefined
+          try {
+            return await app.fetch(await throughTailnet(request, options.tailnet), env as object)
+          } finally {
+            release?.()
+          }
+        }
         httpServer = serve({ fetch, port, hostname: '127.0.0.1' }, () => {
           const addr = httpServer?.address()
           if (addr && typeof addr === 'object') {
@@ -365,7 +382,14 @@ export function createServer(options: ServerOptions): Server {
           logServer.info('Server running at http://127.0.0.1:{port}/', { port: actualPort })
           resolve()
         })
-        httpServer.on('upgrade', wsHandler!.handleUpgrade)
+        const handleUpgrade = wsHandler!.handleUpgrade
+        httpServer.on('upgrade', (request, socket, head) => {
+          if (options.upgrading?.()) {
+            socket.end('HTTP/1.1 503 Service Unavailable\r\nRetry-After: 15\r\nConnection: close\r\n\r\n')
+            return
+          }
+          handleUpgrade(request, socket, head)
+        })
       })
     },
 
