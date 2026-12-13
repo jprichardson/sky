@@ -63,10 +63,22 @@ body {
 }
 
 .sky-brand {
+  color: inherit;
+  text-decoration: none;
   font-weight: 750;
   font-size: 40px;
   line-height: 1.05;
   letter-spacing: -0.05em;
+}
+
+.sky-brand:hover {
+  color: var(--sky-accent);
+}
+
+.sky-brand:focus-visible {
+  outline: 2px solid var(--sky-action-focus);
+  outline-offset: 4px;
+  border-radius: var(--mantine-radius-sm);
 }
 
 /* Keep the restart's current wait visible under the clock. */

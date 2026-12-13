@@ -18,6 +18,7 @@ import type { PodcastSettings } from '#universal/ai/podcastVoices.ts'
 import type { TaskAssignments } from '#universal/ai/tasks.ts'
 import { ExtensionsPane } from '../extensions/extensions.tsx'
 import { WritingVoicePane } from '../writing/writingVoice.tsx'
+import { AboutPane } from './AboutPane.tsx'
 import { ModelsPane } from './models/ModelsPane.tsx'
 import { ProofreadSettings } from './ProofreadSettings.tsx'
 import { RemindersSettings } from './RemindersSettings.tsx'
@@ -501,22 +502,6 @@ function AdvancedPane({ data }: { data: SettingsData }) {
   )
 }
 
-function AboutPane({ data }: { data: SettingsData }) {
-  const { about } = data
-  return (
-    <Block>
-      <Row label="Sky" sub={about.version ? `Build ${about.version} · ${about.date ?? ''}` : 'Build unknown'}>
-        <Button size="sm" component="a" href="https://github.com/skywrite/sky/blob/main/docs/upgrade.md">
-          How to update
-        </Button>
-      </Row>
-      <Row label="Service" sub="Runs on this Mac and keeps the notebook in sync." last>
-        <span className="sky-set-status">Running</span>
-      </Row>
-    </Block>
-  )
-}
-
 // ── The page ────────────────────────────────────────────────────────
 
 export function SettingsMain({
@@ -606,6 +591,8 @@ export function SettingsMain({
             <ModelsPane data={data} path={path} navigate={navigate} reload={reload} loadError={Boolean(note)} />
           ) : section === 'about-me' ? (
             <AboutMePane memoryNotes={data?.memoryNotes ?? 0} />
+          ) : section === 'about' ? (
+            <AboutPane about={data?.about} />
           ) : (
             data &&
             (section === 'experimental' ? (
@@ -642,10 +629,8 @@ export function SettingsMain({
                 change={change}
                 navigate={navigate}
               />
-            ) : section === 'advanced' ? (
-              <AdvancedPane data={data} />
             ) : (
-              <AboutPane data={data} />
+              <AdvancedPane data={data} />
             ))
           )}
         </div>

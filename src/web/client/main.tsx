@@ -74,6 +74,7 @@ import {
 import { type BarTab, BottomBar } from './shell/BottomBar.tsx'
 import { DayNav } from './shell/DayNav.tsx'
 import { DaysSheet } from './shell/DaysSheet.tsx'
+import { inPlace } from './shell/inPlace.ts'
 import { moreDestinations } from './shell/moreDestinations.ts'
 import { MorePanel } from './shell/MorePanel.tsx'
 import { OutOfReachStrip } from './shell/OutOfReachStrip.tsx'
@@ -602,18 +603,27 @@ function Canvas() {
     navigate(url.pathname + url.search + url.hash)
   }
 
+  const brand = (
+    <>
+      <a
+        className="sky-brand"
+        href={SETTINGS_PAGES.about.href}
+        aria-label={SETTINGS_PAGES.about.label}
+        title={SETTINGS_PAGES.about.label}
+        onClick={(event) => inPlace(event, () => navigate(SETTINGS_PAGES.about.href))}
+      >
+        sky
+      </a>
+      <ClockAmbient snap={clock} active={isClock} onOpen={() => navigate('/clock')} />
+    </>
+  )
   const morePanel = more && (
     <MorePanel
       groups={moreGroups}
       shortcuts={shortcuts}
       active={moreActive}
       phone={narrow}
-      brand={
-        <>
-          <span className="sky-brand">sky</span>
-          <ClockAmbient snap={clock} active={isClock} onOpen={() => navigate('/clock')} />
-        </>
-      }
+      brand={brand}
       notices={
         <>
           <RestartPending />
@@ -630,10 +640,7 @@ function Canvas() {
     <div className="sky-app" onClick={onLinkClick} {...drop.handlers}>
       <nav className="sky-side">
         <div className="sky-side-scroll">
-          <div className="sky-side-top">
-            <span className="sky-brand">sky</span>
-            <ClockAmbient snap={clock} active={isClock} onOpen={() => navigate('/clock')} />
-          </div>
+          <div className="sky-side-top">{brand}</div>
           <RestartPending />
           <ImportsWaiting jobs={waitingImports} onOpen={openImport} />
           {explorerFile !== null ? (

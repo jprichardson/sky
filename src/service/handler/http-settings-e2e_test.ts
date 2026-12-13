@@ -12,6 +12,7 @@ import { PODCAST_VOICE_GROUPS } from '#universal/ai/podcastVoices.ts'
 import { PODCAST_MODEL } from '#universal/ai/speech.ts'
 import { createTestHttpApp } from './httpTestHelpers.ts'
 import { createAboutMeRoutes } from './settings/aboutMe.ts'
+import type { BuildCheck } from './settings/build.ts'
 import { createAboutMeHost } from './settings/createAboutMeHost.ts'
 import type { SettingsData } from './settings/mod.ts'
 
@@ -103,6 +104,17 @@ test(
       return c.body(new Uint8Array(sampleWav), 200, { 'content-type': 'audio/wav' })
     })
     app.route('/settings/_api/about-me', createAboutMeRoutes(host))
+    const build: BuildCheck = {
+      head: { version: 'abcd123', date: '2030-01-15' },
+      origin: { version: 'abcd456', date: '2030-01-18' },
+      counts: { ahead: 1, behind: 3 },
+      cached: false,
+    }
+    let buildChecks = 0
+    app.post('/settings/_api/build', (c) => {
+      buildChecks++
+      return c.json(build)
+    })
     app.get('/settings/_api/settings', (c) => {
       settingsReads++
       return c.json(settings)
@@ -216,6 +228,45 @@ test(
       }
       await page.goto(`${base}/settings`)
       await page.getByRole('heading', { name: 'Appearance', exact: true }).waitFor()
+      assert({
+        given: 'normal startup and opening Settings',
+        should: 'leave the remote alone',
+        actual: buildChecks,
+        expected: 0,
+      })
+      await sidebar.getByRole('link', { name: 'About Sky' }).click()
+      await page.getByText('3 commits behind origin/main · 1 commit ahead', { exact: true }).waitFor()
+      assert({
+        given: 'the sky wordmark and a checkout with changes on both sides',
+        should: 'open About Sky with the current commit date and hash',
+        actual: [
+          page.url(),
+          await page.title(),
+          await page.getByText('2030-01-15 · abcd123', { exact: true }).isVisible(),
+        ],
+        expected: [`${base}/settings/about`, 'sky · About Sky', true],
+      })
+      await capture('about-sky-desktop')
+      const checkAgain = page.getByRole('button', { name: 'Check again' })
+      build.cached = true
+      await checkAgain.click()
+      await page.getByText('3 commits behind the last fetched origin/main · 1 commit ahead').waitFor()
+      await page.route('**/settings/_api/build', (route) => route.fulfill({ status: 503 }), { times: 1 })
+      await checkAgain.click()
+      await page.getByText('Check unavailable', { exact: true }).waitFor()
+      build.cached = false
+      build.counts = { ahead: 1, behind: 0 }
+      await checkAgain.click()
+      await page.getByText('1 commit ahead of origin/main', { exact: true }).waitFor()
+      build.head = build.origin
+      build.counts = { ahead: 0, behind: 0 }
+      await page.goBack()
+      await page.waitForFunction(() => document.title === 'sky · Appearance')
+      await page.goForward()
+      await page.getByText('Up to date with origin/main').waitFor()
+      await page.waitForFunction(() => document.title === 'sky · About Sky')
+      await page.goBack()
+      await page.waitForFunction(() => document.title === 'sky · Appearance')
       await page.route(
         '**/settings/_api/set',
         (route) => route.fulfill({ status: 503, json: { message: 'Save failed' } }),
@@ -488,6 +539,10 @@ test(
         ['/settings/about', 'About Sky'],
       ]) {
         await page.goto(`${base}${route}`)
+        if (route === '/settings/about') {
+          await page.getByText('Up to date with origin/main').waitFor()
+          await page.waitForFunction(() => document.title === 'sky · About Sky')
+        }
         if (title === 'Background decisions') {
           await page.getByRole('dialog', { name: title }).waitFor()
           await page.waitForFunction(() => document.title === 'sky · Background decisions')
@@ -805,6 +860,20 @@ test(
       const phoneOutbox = more.getByRole('link', { name: 'Outbox', exact: true })
       const settingsList = page.locator('[data-settings-section="home"]')
       const backToSettings = page.getByRole('button', { name: '‹ Settings', exact: true })
+      await bar.getByRole('button', { name: 'More', exact: true }).click()
+      await more.getByRole('link', { name: 'About Sky' }).click()
+      await page.getByText('Up to date with origin/main').waitFor()
+      assert({
+        given: 'tapping sky inside More on a phone',
+        should: 'close More and show the same comparison without horizontal scrolling',
+        actual: [
+          await more.count(),
+          await page.title(),
+          await page.evaluate(() => document.body.scrollWidth <= innerWidth),
+        ],
+        expected: [0, 'sky · About Sky', true],
+      })
+      await capture('about-sky-mobile-dark')
       await backToSettings.click()
       await settingsList
         .getByRole('region', { name: 'Notebook' })

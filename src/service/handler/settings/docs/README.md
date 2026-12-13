@@ -1,6 +1,6 @@
 ---
 created: 2026-08-30
-updated: 2026-12-08
+updated: 2026-12-12
 ---
 
 # Settings — the web's settings section
@@ -215,7 +215,9 @@ Pages:
   `sky browser:task` lets Jev pick each move from a table of the page,
   with the reasoning model reading when Jev is stuck, typing, checking
   the files and writing the report; since 2026-09-25.
-- **About** — the build (git, cached per process) and the service.
+- **About** — the Sky wordmark opens this page on desktop and in the phone’s More menu.
+  Ordinary settings reads use the cached local commit.
+  Only About refreshes `origin/main` and compares it with the current HEAD, labeling a cached comparison if offline.
 
 Connections was deferred by ruling on 2026-08-31 and built on
 2026-09-03 — see `2026-09-03-connections.md`.
