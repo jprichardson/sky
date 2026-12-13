@@ -151,12 +151,16 @@ generation short before the transcript pipeline's 20-minute deadline.
 The shared fetch forwards caller cancellation and uses a 20-minute idle backstop.
 Anthropic disables Bun's timer and keeps its own SSE stall guard and retry policy because Claude sends heartbeat pings.
 
-Gemini sends nothing while it thinks, so a network that drops a quiet connection cuts its long requests at the same
-minute on every retry.
-`llm/geminiStreamFetch.ts` sends every Gemini request that thinks as a stream with thought summaries on; they arrive
-every few seconds.
-The caller still gets what it asked for: a plain request one whole reply, a streamed request its stream, and neither
-a summary it did not ask for ([2026-12-12](2026-12-12-neon-goes-quiet-while-it-thinks.md)).
+A network that drops a quiet connection cuts a long request at the same minute on every retry, so no request to
+Claude, OpenAI or Gemini waits in silence.
+A plain request goes out streamed, and its provider's fetch puts the stream back together into the one reply a plain
+request returns (`llm/anthropicStreamFetch.ts`, `llm/openaiStreamFetch.ts`, `llm/geminiStreamFetch.ts`).
+Claude and OpenAI keep a stream busy themselves: Claude pings every 30 seconds, OpenAI sends a keep-alive every few.
+Gemini sends nothing while it thinks, so its requests also turn thought summaries on, and a caller that did not ask
+for them never sees them.
+The two notes of 2026-12-12 have the measurements:
+[Neon goes quiet while it thinks](2026-12-12-neon-goes-quiet-while-it-thinks.md) and
+[plain Claude and OpenAI requests go out streamed](2026-12-12-plain-claude-and-openai-requests-go-out-streamed.md).
 
 Chat request capacity uses the serialized provider input, including native
 images and files. OpenAI's registry provider (`llm/openaiProvider.ts`) supplies
@@ -250,6 +254,9 @@ Tokens only; the invoice prices them.
 
 ## Notes
 
+- [2026-12-12](2026-12-12-plain-claude-and-openai-requests-go-out-streamed.md) — a plain Claude or OpenAI request is
+  silent until its reply is whole, and the same network cut it. Plain requests to both now go out streamed and come
+  back as the reply a plain request returns.
 - [2026-12-12](2026-12-12-neon-goes-quiet-while-it-thinks.md) — Gemini is silent while it thinks, and a network that
   resets a connection after a quiet minute cut every long Neon request. Requests that think now go out streamed with
   thought summaries on, and callers get the reply they asked for.
