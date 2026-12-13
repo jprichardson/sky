@@ -23,8 +23,12 @@ journal. Selecting no types keeps one complete `Misc` entry.
 `recordedSections.ts` asks for section boundaries as exact opening phrases and
 slices the corrected text in code. A boundary that cannot be located fails
 before filing. The video split's grouping functions allocate every section
-exactly once and reunite returns to a topic. Each entry gets its own short body
-summary, plus a specific title from the naming helper shared with
+exactly once and reunite returns to a topic. After types are chosen,
+`polishSections.ts` lightly copy-edits each section in parallel on the balanced
+model into natural first-person prose while preserving facts and voice, falling
+back to the original cleaned text for any section that fails or fails length
+guards (the original recording remains attached). Each entry gets its own short
+body summary, plus a specific title from the naming helper shared with
 `journal:rename`. Naming failure retains a descriptive fallback. Imported
 journal filenames use `Type_Summary.md` with case-preserved slugs: the day
 directory supplies the date. Names are allocated once with atomic collision

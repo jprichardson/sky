@@ -18,8 +18,15 @@ import TagSet from '#shared/models/TagSet/mod.ts'
 import dayDir from '#shared/nbfs/dayDir.ts'
 import { Instant, instantNow, PlainDateTime } from '#universal/dates/nbdt/mod.ts'
 import { groupByType, groupIntoBuckets, journalTypeMenu } from './groupSections.ts'
+import { polishSections } from './polishSections.ts'
 import { organizeRecording, type RecordingSections } from './recordedSections.ts'
-import { buildEntryMarkdown, type EntryGroup, mergeGroupsByType, validateGroups } from './splitSections.ts'
+import {
+  type BodySection,
+  buildEntryMarkdown,
+  type EntryGroup,
+  mergeGroupsByType,
+  validateGroups,
+} from './splitSections.ts'
 import { summarizeJournals } from './summaries.ts'
 
 const ENRICH = { mediums: ['journal'], kind: 'journal entry', maxTags: 5 }
@@ -40,6 +47,7 @@ export interface RecordedJournalState {
   selected?: string[]
   assignments?: Record<string, string | null>
   groups?: EntryGroup[]
+  polished?: BodySection[]
   named?: boolean
   attachment?: string
   entries?: { file: string; content: string; written: boolean }[]
@@ -70,6 +78,7 @@ const defaults = {
   menu: journalTypeMenu,
   suggest: groupByType,
   group: groupIntoBuckets,
+  polish: polishSections,
   name: summarizeJournals,
   tags: autoTagMessage,
   rel: autoRelMessage,
@@ -158,6 +167,7 @@ export function recordedJournalPlan(kind: RecordedJournalKind, split?: string) {
     { id: 'names', label: 'Checking names' },
     { id: 'sections', label: 'Organizing the journal' },
     ...(split ? [{ id: 'journal-types', label: 'Choosing journal types' }] : []),
+    { id: 'polish', label: 'Polishing the writing' },
     { id: 'journal-summary', label: 'Naming the journal entries' },
     { id: 'file', label: `Saving journals and ${retained(kind)}` },
   ]
@@ -367,11 +377,25 @@ export async function fileRecordedJournal(
           await persist()
         }
         signal?.throwIfAborted()
+        output.stage('polish', 'Polishing the writing')
+        if (!capture.polished) {
+          const polished = await dependencies.polish(sections, signal)
+          signal?.throwIfAborted()
+          if (polished.fallbackCount > 0) {
+            output.log(
+              `Kept the original transcript text for ${polished.fallbackCount} of ${sections.length} section${sections.length === 1 ? '' : 's'}.`,
+            )
+          }
+          capture.polished = polished.sections
+          await persist()
+        }
+        const bodySections = capture.polished
+        signal?.throwIfAborted()
         output.stage('journal-summary', 'Naming the journal entries')
         if (!capture.named) {
           const entries = capture.groups.map((group, index) => ({
             fileName: String(index),
-            content: group.sections.map((i) => sections[i].body).join('\n\n'),
+            content: group.sections.map((i) => bodySections[i].body).join('\n\n'),
           }))
           try {
             const summaries = await dependencies.name(entries, signal)
@@ -385,7 +409,7 @@ export async function fileRecordedJournal(
           }
           for (const group of capture.groups) {
             if (!group.title || group.title === group.journalType)
-              group.title = sections[group.sections[0]].heading || 'Recorded Journal'
+              group.title = bodySections[group.sections[0]].heading || 'Recorded Journal'
           }
           capture.named = true
           await persist()
@@ -417,8 +441,11 @@ export async function fileRecordedJournal(
           if (!entry) {
             const type = group.journalType ?? 'Misc'
             const h1 = `# **${type}: ${when.date} - ${when.plainDate.dayShort} - ${when.time}**`
-            const markdown = buildEntryMarkdown(h1, group, sections)
-            const enrichment = { summary: group.title, body: group.sections.map((i) => sections[i].body).join('\n\n') }
+            const markdown = buildEntryMarkdown(h1, group, bodySections)
+            const enrichment = {
+              summary: group.title,
+              body: group.sections.map((i) => bodySections[i].body).join('\n\n'),
+            }
             const [tags, rel, scoped] = await Promise.all([
               options.noAutoTag ? undefined : dependencies.tags(enrichment, ENRICH),
               options.noAutoRel ? undefined : dependencies.rel(enrichment, ENRICH),
@@ -426,7 +453,9 @@ export async function fileRecordedJournal(
                 ? undefined
                 : dependencies.scope(options.rel, enrichment, {
                     kind: ENRICH.kind,
-                    elsewhere: sections.filter((_, i) => !group.sections.includes(i)).map((section) => section.heading),
+                    elsewhere: bodySections
+                      .filter((_, i) => !group.sections.includes(i))
+                      .map((section) => section.heading),
                   }),
             ])
             signal?.throwIfAborted()

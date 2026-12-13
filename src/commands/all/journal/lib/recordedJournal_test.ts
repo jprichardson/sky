@@ -99,6 +99,10 @@ async function fixture(answer: string[] | null = ['Health', 'Gratitude'], kind: 
         ],
       }
     },
+    polish: async (sections) => {
+      calls.push('polish')
+      return { sections, fallbackCount: 0 }
+    },
     name: async (entries) => {
       calls.push('name')
       assert({
@@ -171,7 +175,7 @@ test('audio and video journals review suggested types, reunite returning topics,
         actual: [result.ok, f.calls, f.review()?.initial, docs.map((doc) => doc.yaml['summary'])],
         expected: [
           true,
-          ['organize', 'suggest', 'review', 'name'],
+          ['organize', 'suggest', 'review', 'polish', 'name'],
           ['Health', 'Gratitude'],
           ['Feeling Rested After Sleep And Walking', 'Grateful For Help With Atlas Today'],
         ],
@@ -253,7 +257,7 @@ test('edited journal types reach saved files and tags and survive a partially fi
           true,
           ['Atlas-Notes_Feeling-Rested-After-Sleep-And-Walking.md', 'Gratitude_Grateful-For-Help-With-Atlas-Today.md'],
           [`Journal/${kind}; Journal/Atlas-Notes`, `Journal/${kind}; Journal/Gratitude`],
-          ['organize', 'suggest', 'review', 'group:Atlas Notes,Gratitude', 'name'],
+          ['organize', 'suggest', 'review', 'group:Atlas Notes,Gratitude', 'polish', 'name'],
           true,
         ],
       })
@@ -322,7 +326,7 @@ test('explicit topic assignments merge all sections into one typed journal or ro
       ],
       expected: [
         true,
-        ['organize', 'suggest', 'review', 'name'],
+        ['organize', 'suggest', 'review', 'polish', 'name'],
         ['Health_Rested-After-Sleep-Walking-And-Support.md'],
         ['Journal/Audio; Journal/Health'],
         true,
@@ -346,7 +350,7 @@ test('explicit topic assignments merge all sections into one typed journal or ro
       ],
       expected: [
         true,
-        ['organize', 'suggest', 'review', 'name'],
+        ['organize', 'suggest', 'review', 'polish', 'name'],
         ['Health_Feeling-Rested-After-Sleep-And-Walking.md', 'Misc_Grateful-For-Help-With-Atlas-Today.md'],
         ['Journal/Audio; Journal/Health', 'Journal/Audio; Journal/Misc'],
       ],
@@ -394,7 +398,7 @@ test('adding an extra journal type re-buckets while folding unplaced sections in
       ],
       expected: [
         true,
-        ['organize', 'suggest', 'review', 'group:Atlas Notes,Leadership', 'name'],
+        ['organize', 'suggest', 'review', 'group:Atlas Notes,Leadership', 'polish', 'name'],
         ['Atlas-Notes_Rested-Notes-For-Atlas.md', 'Leadership_Leading-With-Support.md'],
         ['Journal/Audio; Journal/Atlas-Notes', 'Journal/Audio; Journal/Leadership'],
         true,
@@ -430,7 +434,7 @@ test('a partial journal filing resumes without repeating preparation, copying au
         (await readFile(saved, 'utf8')) === edited,
         f.calls,
       ],
-      expected: [false, true, 2, true, true, ['organize', 'suggest', 'review', 'name']],
+      expected: [false, true, 2, true, true, ['organize', 'suggest', 'review', 'polish', 'name']],
     })
     const journals = await readdir(path.dirname(saved))
     assert({
@@ -597,6 +601,47 @@ test('journal naming failure has a descriptive fallback and never overwrites an 
   }
 })
 
+test('polished prose reaches naming and saved journals and logs partial fallbacks', async () => {
+  const f = await fixture(['Health'])
+  try {
+    f.reply.assignments = { Health: 'Health', Gratitude: 'Health' }
+    f.models.polish = async (sections) => {
+      f.calls.push('polish')
+      return {
+        sections: sections.map((section, index) =>
+          index === 0 ? { ...section, body: 'I got a full night of sleep.', words: 7 } : section,
+        ),
+        fallbackCount: 1,
+      }
+    }
+    f.models.name = async (entries) => {
+      f.calls.push('name')
+      assert({
+        given: 'polished sections',
+        should: 'pass the polished prose to naming',
+        actual: entries[0].content.startsWith('I got a full night of sleep.'),
+        expected: true,
+      })
+      return [{ fileName: '0', summary: 'Rested Night And Helpful Walk' }]
+    }
+    const result = await fileRecordedJournal(f.options, f.models)
+    const saved = await readFile(result.data!.files[0], 'utf8')
+    assert({
+      given: 'a recording whose sections are lightly copy-edited',
+      should: 'write the polished prose to disk and report any fallback sections',
+      actual: [
+        result.ok,
+        saved.includes('I got a full night of sleep.'),
+        saved.includes(SECTIONS[0].body),
+        (f.options.context.output as BufferedOutput).hasLog('Kept the original transcript text for 1 of 3 sections.'),
+      ],
+      expected: [true, true, false, true],
+    })
+  } finally {
+    await rm(f.base, { recursive: true, force: true })
+  }
+})
+
 test('a transcript journal has nothing to extract or transcribe, and keeps the transcript', () => {
   assert({
     given: 'a recorded journal that arrives as its transcript',
@@ -606,6 +651,7 @@ test('a transcript journal has nothing to extract or transcribe, and keeps the t
       'Checking names',
       'Organizing the journal',
       'Choosing journal types',
+      'Polishing the writing',
       'Naming the journal entries',
       'Saving journals and transcript',
     ],
