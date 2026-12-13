@@ -20,6 +20,7 @@ import {
   type TranscriptionSettings,
 } from '#commands/all/audio/transcript/lib/models.ts'
 import type { PodcastSampleRequest } from '#lib/podcast/speak.ts'
+import type { Installation } from '#lib/upgrade/state.ts'
 import type { WritingDraftStore } from '#lib/writingVoice/drafts.ts'
 import { DEFAULT_WRITING_VOICE_PROFILE } from '#lib/writingVoice/model.ts'
 import {
@@ -71,6 +72,7 @@ import { createBrowserAutomationRoutes } from './browserAutomation/routes.ts'
 import type { BuildCheck } from './build.ts'
 import { type ConnectionsHost, createConnectionsRoutes } from './connections.ts'
 import { createPromptRoutes } from './prompts.ts'
+import { createUpdateRoutes } from './updates.ts'
 import { createWritingVoiceRoutes } from './writingVoice.ts'
 
 // ── The configuration view (the Advanced pane) ──────────────────────
@@ -400,6 +402,7 @@ export interface SettingsHost {
   /** The build the service runs; nulls when unknowable */
   about: () => Promise<SettingsData['about']>
   checkBuild?: () => Promise<BuildCheck>
+  updates?: { install: Installation; headless: boolean }
   /** A role assignment can also update the selected preset's effort in the same config write. */
   write: (key: SettableKey, value: string, rolePreset?: ProfileInput) => Promise<void>
   /** Writes google.accountCategories.<email> into the file */
@@ -717,6 +720,7 @@ export function createSettingsRoutes(options: SettingsRoutesOptions): Hono {
     }
   })
 
+  if (options.updates) app.route('/updates', createUpdateRoutes(options.updates.install, options.updates.headless))
   app.post('/build', async (c) => {
     if (!options.checkBuild) return c.json({ message: 'Build checks are unavailable on this service.' }, 503)
     return c.json(await options.checkBuild())

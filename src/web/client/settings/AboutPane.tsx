@@ -1,6 +1,7 @@
 import { Button } from '@mantine/core'
 import { useEffect, useState } from 'react'
 import type { BuildCheck } from '../../../service/handler/settings/build.ts'
+import { AutomaticUpdates } from './AutomaticUpdates.tsx'
 import type { SettingsData } from './settings.tsx'
 import { Block, mono, plural, Row } from './settingsBlocks.tsx'
 
@@ -66,23 +67,26 @@ export function AboutPane({ about }: { about?: SettingsData['about'] }) {
   const head = typeof result === 'object' ? result.head : about
   const { label, sub } = comparison(checking ? undefined : result)
   return (
-    <Block>
-      <Row
-        label={result === 'offline' ? 'Last known HEAD' : 'Current HEAD'}
-        sub={head?.version ? commit(head) : checking ? 'Reading commit…' : 'Commit unavailable'}
-      >
-        <Button size="sm" component="a" href="https://github.com/skywrite/sky/blob/main/docs/upgrade.md">
-          How to update
-        </Button>
-      </Row>
-      <Row label={<span role="status">{label}</span>} sub={sub}>
-        <Button size="sm" loading={checking} onClick={() => setChecking(true)}>
-          Check again
-        </Button>
-      </Row>
-      <Row label="Service" sub="Keeps your notebook in sync." last>
-        {result === 'offline' ? 'Out of reach' : result && <span className="sky-set-status">Running</span>}
-      </Row>
-    </Block>
+    <>
+      <Block>
+        <Row
+          label={result === 'offline' ? 'Last known HEAD' : 'Current HEAD'}
+          sub={head?.version ? commit(head) : checking ? 'Reading commit…' : 'Commit unavailable'}
+        >
+          <Button size="sm" component="a" href="https://github.com/skywrite/sky/blob/main/docs/upgrade.md">
+            How to update
+          </Button>
+        </Row>
+        <Row label={<span role="status">{label}</span>} sub={sub}>
+          <Button size="sm" loading={checking} onClick={() => setChecking(true)}>
+            Check again
+          </Button>
+        </Row>
+        <Row label="Service" sub="Keeps your notebook in sync." last>
+          {result === 'offline' ? 'Out of reach' : result && <span className="sky-set-status">Running</span>}
+        </Row>
+      </Block>
+      <AutomaticUpdates />
+    </>
   )
 }

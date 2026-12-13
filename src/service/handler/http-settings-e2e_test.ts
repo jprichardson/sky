@@ -5,7 +5,10 @@ import { serve } from '@hono/node-server'
 import { Hono } from 'hono'
 import { chromium } from 'playwright'
 import { TRANSCRIPTION_MODELS, type MacWhisperModels } from '#commands/all/audio/transcript/lib/models.ts'
+import { writeJson } from '#lib/jobs/files.ts'
 import { writeWav } from '#lib/podcast/wav.ts'
+import { digest, installation } from '#lib/upgrade/state.ts'
+import { report } from '#lib/upgrade/status.ts'
 import { env } from '#shared/sys/mod.ts'
 import { assert, test } from '#test'
 import { PODCAST_VOICE_GROUPS } from '#universal/ai/podcastVoices.ts'
@@ -15,6 +18,7 @@ import { createAboutMeRoutes } from './settings/aboutMe.ts'
 import type { BuildCheck } from './settings/build.ts'
 import { createAboutMeHost } from './settings/createAboutMeHost.ts'
 import type { SettingsData } from './settings/mod.ts'
+import { createUpdateRoutes } from './settings/updates.ts'
 
 test(
   {
@@ -104,6 +108,10 @@ test(
       return c.body(new Uint8Array(sampleWav), 200, { 'content-type': 'audio/wav' })
     })
     app.route('/settings/_api/about-me', createAboutMeRoutes(host))
+    const testCode = await mkdtemp(path.join(tmpdir(), 'sky-settings-code-'))
+    const testHome = await mkdtemp(path.join(tmpdir(), 'sky-settings-home-'))
+    const install = installation(testCode, root, testHome)
+    app.route('/settings/_api/updates', createUpdateRoutes(install, false))
     const build: BuildCheck = {
       head: { version: 'abcd123', date: '2030-01-15' },
       origin: { version: 'abcd456', date: '2030-01-18' },
@@ -245,6 +253,22 @@ test(
           await page.getByText('2030-01-15 · abcd123', { exact: true }).isVisible(),
         ],
         expected: [`${base}/settings/about`, 'sky · About Sky', true],
+      })
+      const enableUpdateOption = async (label: string) => {
+        const saved = page.waitForResponse(
+          (response) => response.url().endsWith('/settings/_api/updates') && response.request().method() === 'PUT',
+        )
+        await page.locator(`[aria-label="${label}"]`).getByText('On', { exact: true }).click()
+        return (await (await saved).json()).policy
+      }
+      assert({
+        given: 'the owner first enables overnight upgrades, then permits file changes',
+        should: 'save the two permissions separately and keep the personal schedule',
+        actual: [await enableUpdateOption('Update overnight'), await enableUpdateOption('Allow notebook changes')],
+        expected: [
+          { mode: 'personal', migrate: false },
+          { mode: 'personal', migrate: true },
+        ],
       })
       await capture('about-sky-desktop')
       const checkAgain = page.getByRole('button', { name: 'Check again' })
@@ -874,6 +898,39 @@ test(
         expected: [0, 'sky · About Sky', true],
       })
       await capture('about-sky-mobile-dark')
+      const proposal = {
+        range: { target: 'b'.repeat(40) },
+        assessment: {
+          summary: 'The new reader looks for habits.',
+          changes: [{ kind: 'move', within: '', from: 'streaks', to: 'habits', evidence: 'src/records.ts' }],
+        },
+        edits: [],
+      }
+      const id = digest(JSON.stringify(proposal))
+      await writeJson(path.join(install.state, 'plans', id + '.json'), { id, ...proposal })
+      await report(
+        install,
+        'blocked',
+        'A record already exists at the destination. Review the plan.',
+        proposal.range.target,
+        id,
+      )
+      await page.getByText('Update notice', { exact: true }).waitFor()
+      await page.getByRole('button', { name: 'Show history' }).click()
+      await page.getByRole('button', { name: 'Hide' }).waitFor()
+      await capture('about-sky-mobile-notice')
+      await page.getByRole('button', { name: 'Review plan' }).click()
+      await page.getByText(proposal.assessment.summary).waitFor()
+      await page.getByText(`sky upgrade:plan --id ${id}`, { exact: true }).waitFor()
+      assert({
+        given: 'a pending upgrade and a long plan ID on a phone',
+        should: 'show its history without changing the title or widening the page',
+        actual: [await page.title(), await page.evaluate(() => document.body.scrollWidth <= innerWidth)],
+        expected: ['sky · About Sky', true],
+      })
+      await capture('about-sky-mobile-plan')
+      await page.getByRole('button', { name: 'Dismiss', exact: true }).click()
+      await page.getByText('Update notice', { exact: true }).waitFor({ state: 'detached' })
       await backToSettings.click()
       await settingsList
         .getByRole('region', { name: 'Notebook' })
@@ -976,6 +1033,8 @@ test(
       await browser?.close()
       await new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve())))
       await rm(root, { recursive: true, force: true })
+      await rm(testCode, { recursive: true, force: true })
+      await rm(testHome, { recursive: true, force: true })
     }
   },
 )

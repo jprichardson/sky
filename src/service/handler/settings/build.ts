@@ -1,6 +1,4 @@
-import { runCommand } from '#lib/sys/mod.ts'
-
-const MAIN = 'refs/remotes/origin/main'
+import { compareMain, revision, type Revision } from '#lib/upgrade/git.ts'
 
 interface Commit {
   version: string
@@ -15,50 +13,21 @@ export interface BuildCheck {
 }
 
 export function createBuildReader(dir: string) {
-  const git = (...args: string[]) =>
-    runCommand('git', ['-C', dir, ...args], {
-      timeout: 8000,
-      env: { GIT_TERMINAL_PROMPT: '0', GIT_SSH_COMMAND: 'ssh -o BatchMode=yes -o ConnectTimeout=5' },
-    })
-
-  async function commit(ref: string): Promise<Commit | null> {
-    const result = await git('log', '-1', '--format=%h%x09%cs', ref, '--')
-    const [version, date] = result.stdout.trim().split('\t')
-    return result.success && version && date ? { version, date } : null
-  }
+  const summary = (value: Revision | null) => (value ? { version: value.version, date: value.date } : null)
 
   // Settings loads at app startup. Only opening About or checking again should contact origin.
   let local: Promise<Commit | null> | undefined
   let checking: Promise<BuildCheck> | undefined
 
   async function check(): Promise<BuildCheck> {
-    // Refresh just the tracking ref. Leave HEAD, the working tree and the user's FETCH_HEAD alone.
-    const fetched = await git(
-      'fetch',
-      '--no-tags',
-      '--no-prune',
-      '--no-recurse-submodules',
-      '--no-write-fetch-head',
-      '--no-auto-maintenance',
-      'origin',
-      `+refs/heads/main:${MAIN}`,
-    )
-    local = commit('HEAD')
-    const [head, origin] = await Promise.all([local, commit(MAIN)])
-    const result: BuildCheck = { head, origin, cached: !fetched.success, counts: null }
-    if (!head || !origin) return result
-    if (head.version === origin.version) return { ...result, counts: { ahead: 0, behind: 0 } }
-
-    // Separate both sides of a divergence. A shallow clone may be missing the common ancestor.
-    if (!(await git('merge-base', head.version, origin.version)).success) return result
-    const counts = await git('rev-list', '--left-right', '--count', `${head.version}...${origin.version}`, '--')
-    const match = /^(\d+)\s+(\d+)$/.exec(counts.stdout.trim())
-    if (counts.success && match) result.counts = { ahead: Number(match[1]), behind: Number(match[2]) }
-    return result
+    const comparison = await compareMain(dir)
+    const head = summary(comparison.head)
+    local = Promise.resolve(head)
+    return { head, origin: summary(comparison.origin), cached: comparison.cached, counts: comparison.counts }
   }
 
   return {
-    about: async () => (await (local ??= commit('HEAD'))) ?? { version: null, date: null },
+    about: async () => (await (local ??= revision(dir, 'HEAD').then(summary))) ?? { version: null, date: null },
     checkBuild: () => (checking ??= check().finally(() => (checking = undefined))),
   }
 }

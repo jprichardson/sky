@@ -12,6 +12,7 @@ import { ensureReminderExpungeAutomation } from '#lib/nbfs/reminderExpungeSetup.
 import { podcastSampleWav } from '#lib/podcast/sample.ts'
 import { speakSample } from '#lib/podcast/speak.ts'
 import { isCommandAvailable } from '#lib/sys/mod.ts'
+import { currentInstallation } from '#lib/upgrade/current.ts'
 import { createWritingLessons } from '#lib/writingVoice/runtime.ts'
 import { logAIError } from '#shared/ai/errorLog.ts'
 import { hasKey } from '#shared/ai/keychainAuthFetch.ts'
@@ -132,6 +133,7 @@ export function createSettingsHost(): SettingsRoutesOptions {
       }
     },
     ...createBuildReader(DIR_CODE),
+    updates: { install: currentInstallation(), headless: notebookConfig.HEADLESS },
     write: async (key, value, rolePreset) => {
       setConfigValues([
         {
