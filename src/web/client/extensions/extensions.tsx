@@ -167,6 +167,20 @@ export function extensionPageOf(path: string): string | null {
 
 export const extensionSettingsHref = (id: string): string => `${EXTENSIONS_HREF}/${id}`
 
+export function extensionSettingsTitle(path: string): string | undefined {
+  const id = extensionPageOf(path)
+  if (!id) return undefined
+  return (
+    extensionModules.find((extension) => extension.id === id)?.name ??
+    id
+      .split('/')[1]
+      .replace(
+        /(^|-)([a-z])/g,
+        (_, separator: string, letter: string) => `${separator ? ' ' : ''}${letter.toUpperCase()}`,
+      )
+  )
+}
+
 function useInstalled(): [ExtensionRow[] | null, () => void] {
   const [rows, setRows] = useState<ExtensionRow[] | null>(null)
   const [tick, setTick] = useState(0)
@@ -212,12 +226,6 @@ export function ExtensionsPane({ path, navigate }: { path: string; navigate: (to
     const Settings = extension?.ui.Settings
     return (
       <>
-        <div className="sky-set-back">
-          <Button size="compact-sm" variant="subtle" onClick={() => navigate(EXTENSIONS_HREF)}>
-            ‹ Extensions
-          </Button>
-        </div>
-        <h2>{extension?.name ?? row?.name ?? pageId}</h2>
         {row && <p className="sky-set-note">{row.description}</p>}
         {Settings ? (
           <Guard name={extension?.name ?? pageId}>

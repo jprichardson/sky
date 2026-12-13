@@ -16,7 +16,7 @@ import { Fragment, useCallback, useEffect, useEffectEvent, useRef, useState } fr
 import type { TranscriptionSettings } from '#commands/all/audio/transcript/lib/models.ts'
 import type { PodcastSettings } from '#universal/ai/podcastVoices.ts'
 import type { TaskAssignments } from '#universal/ai/tasks.ts'
-import { ExtensionsPane } from '../extensions/extensions.tsx'
+import { ExtensionsPane, extensionSettingsTitle } from '../extensions/extensions.tsx'
 import { WritingVoicePane } from '../writing/writingVoice.tsx'
 import { AboutPane } from './AboutPane.tsx'
 import { ModelsPane } from './models/ModelsPane.tsx'
@@ -524,10 +524,13 @@ export function SettingsMain({
   }, [section, reload])
   const page = SETTINGS_PAGES[section]
   const speech = section === 'speech' ? speechPageOf(path) : undefined
+  const extension = section === 'extensions' ? extensionSettingsTitle(path) : undefined
   const heading = speech ?? page
-  const parent = speech
-    ? { label: SETTINGS_PAGES.speech.label, onClick: () => navigate(SETTINGS_PAGES.speech.href) }
-    : back
+  const parent = extension
+    ? { label: SETTINGS_PAGES.extensions.label, onClick: () => navigate(SETTINGS_PAGES.extensions.href) }
+    : speech
+      ? { label: SETTINGS_PAGES.speech.label, onClick: () => navigate(SETTINGS_PAGES.speech.href) }
+      : back
   if (section === 'browser-automation') return <BrowserAutomationMain navigate={navigate} back={back} />
   if (section === 'prompts') return <PromptsMain path={path} navigate={navigate} back={back} />
   if (section === 'connections' && connectionPageOf(path) === 'beeper') return <BeeperMain navigate={navigate} />
@@ -565,8 +568,8 @@ export function SettingsMain({
       <div className="sky-scroll">
         <div className="sky-col sky-set" data-section={section}>
           <div className="sky-set-heading">
-            <h1>{heading.label}</h1>
-            {heading.description && <p>{heading.description}</p>}
+            <h1>{extension ?? heading.label}</h1>
+            {!extension && heading.description && <p>{heading.description}</p>}
           </div>
           {note && <div className="sky-condensed">— {note} —</div>}
           {section === 'speech' ? (

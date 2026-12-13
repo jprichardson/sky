@@ -28,7 +28,7 @@ import { DayReviewDialog, useReviewPrompt } from './day/review/dayReview.tsx'
 import { useDay } from './day/useDay.ts'
 import { DocView, explorerFileOf, fileHref, Tree } from './explorer/explorer.tsx'
 import { RemovedToast } from './explorer/explorerDelete.tsx'
-import { ExtensionPageMain, extensionRouteOf } from './extensions/extensions.tsx'
+import { ExtensionPageMain, extensionRouteOf, extensionSettingsTitle } from './extensions/extensions.tsx'
 import { FutureMain } from './future/FutureMain.tsx'
 import { futureRouteOf } from './future/routes.ts'
 import { useDocumentNotices } from './import/documentImport.tsx'
@@ -367,6 +367,7 @@ function Canvas() {
     : automationName
       ? automationTitle(automationName)
       : currentDestination?.label
+  const extensionSettings = settingsSection === 'extensions' ? extensionSettingsTitle(path) : undefined
   useEffect(() => {
     // These screens set their own titles from the content they display.
     if (
@@ -403,7 +404,7 @@ function Canvas() {
           : settingsSection === 'connections'
             ? `sky · ${connectionPage ? CONNECTION_PAGE_LABEL[connectionPage] : 'Connections'}`
             : settingsSection
-              ? `sky · ${speechTitle ?? SETTINGS_PAGES[settingsSection].label}`
+              ? `sky · ${extensionSettings ?? speechTitle ?? SETTINGS_PAGES[settingsSection].label}`
               : isClock
                 ? 'sky · Clock'
                 : destinationTitle
@@ -411,6 +412,7 @@ function Canvas() {
                   : 'sky'
   }, [
     destinationTitle,
+    extensionSettings,
     settingsHome,
     threadId,
     chatTitle,
