@@ -2609,7 +2609,15 @@ export function Composer({
             {chat.stopError}
           </p>
         )}
-        <div className="sky-composer-shell">
+        <div
+          className="sky-composer-shell"
+          onClick={(event) => {
+            // The whole box is the place to write: a tap beside the line of text still puts the caret in it.
+            if (inputBusy || draft.loading) return
+            if ((event.target as Element).closest('button, a, input, [role="textbox"], .sky-chat-attachments')) return
+            inputRef.current?.focusEnd()
+          }}
+        >
           <FileClips
             files={attach?.files ?? []}
             onRemove={attach?.onRemove}
