@@ -15,10 +15,12 @@ body {
   overflow: hidden;
 }
 
+/* The frame is as tall as what shows: a phone browser's own bars take part of the screen. */
 #root,
 .sky-app {
   display: flex;
   height: 100vh;
+  height: 100dvh;
 }
 
 /* the app claims the whole root; a sparse thread must not shrink the column */
