@@ -46,6 +46,9 @@ test(
           await composer.fill(message)
           await page.getByRole('button', { name: 'Send', exact: true }).click()
           await page.getByText(answer, { exact: true }).last().waitFor()
+          // Wait for the SSE `turn` frame to settle the UI (replacing "Stop response" with "Send"),
+          // not just the streamed `text-delta` chunk while the server is still snapshotting.
+          await page.getByRole('button', { name: 'Send', exact: true }).waitFor()
         }
         await ask('Plan the Atlas launch.', 'Answer 1.')
         await ask('Draft the Atlas announcement.', 'Answer 2.')
@@ -123,9 +126,14 @@ test(
 
         // A branch made from the second reply is open: the turns it was made from cannot go.
         const points = ((await (await page.request.get(`${origin}/chat/atlas`)).json()) as any).branchPoints
-        const branch = (
-          (await (await page.request.post(`${origin}/chat/atlas/branch`, { data: points[3] })).json()) as { id: string }
-        ).id
+        const branchResponse = await page.request.post(`${origin}/chat/atlas/branch`, { data: points[3] })
+        assert({
+          given: 'branching from the second completed reply',
+          should: 'create the branch',
+          actual: branchResponse.status(),
+          expected: 201,
+        })
+        const branch = ((await branchResponse.json()) as { id: string }).id
         await page.reload()
         await page.getByText('a branch left here', { exact: false }).waitFor()
         await menus.nth(1).click()

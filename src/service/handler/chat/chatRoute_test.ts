@@ -3202,3 +3202,52 @@ test('chat route - each tool run is reported for Sky Made with its thread and th
     await rm(host.tmp, { recursive: true, force: true })
   }
 })
+
+test('chat route - thread is no longer busy when the final turn frame arrives', async () => {
+  const host = await testHost({ invokeModel: streamingModel(['Atlas launch plan ready.']) })
+  try {
+    const app = appWith(host)
+    const url = 'http://localhost/chat/idle-on-turn'
+    const response = await send(app, `${url}/messages`, { message: 'Plan the Atlas launch.' })
+    const reader = response.body!.getReader()
+    const decoder = new TextDecoder()
+    let buffer = ''
+    let point: BranchPoint | undefined
+    try {
+      while (true) {
+        const { value, done } = await reader.read()
+        if (done) break
+        buffer += decoder.decode(value, { stream: true })
+        const turnFrame = parseSSE(buffer).find((frame) => frame.event === 'turn')
+        if (turnFrame) {
+          point = turnFrame.data?.branchPoint as BranchPoint | undefined
+          break
+        }
+      }
+      const branched = await post(app, `${url}/branch`, point)
+      const thread = await getJson(app, url)
+      const followUp = await send(app, `${url}/messages`, { message: 'Draft the Atlas announcement.' })
+      await followUp.text()
+      assert({
+        given: 'a client acting as soon as the SSE turn frame arrives before the stream closes',
+        should: 'see the thread idle and accept an immediate branch and next message without 409',
+        actual: {
+          hasPoint: Boolean(point),
+          branchStatus: branched.status,
+          busyOnTurn: thread.busy,
+          followUpStatus: followUp.status,
+        },
+        expected: {
+          hasPoint: true,
+          branchStatus: 201,
+          busyOnTurn: false,
+          followUpStatus: 200,
+        },
+      })
+    } finally {
+      await reader.cancel().catch(() => {})
+    }
+  } finally {
+    await rm(host.tmp, { recursive: true, force: true })
+  }
+})

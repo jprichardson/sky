@@ -1406,7 +1406,8 @@ export function createChatRoutes(
           const body = JSON.stringify(data)
           chain = chain.then(() => stream.writeSSE({ event, data: body }))
         }
-        thread.sink = (event) => frame(event.type, wireEvent(event, baseDir, options.attachmentsRoot))
+        const sink: Thread['sink'] = (event) => frame(event.type, wireEvent(event, baseDir, options.attachmentsRoot))
+        thread.sink = sink
         // The model can think for a minute before its first token. A frame on
         // a timer keeps the page told the connection lives; silence past it
         // is a lost connection, however the socket looks from the browser.
@@ -1414,75 +1415,89 @@ export function createChatRoutes(
         // This turn's runs start here; earlier ones still open (research a voice call left running) are not its to end.
         const turnRuns = thread.runs.length
         let receivedTurn = false
+        let turnReleased = false
+        const releaseTurn = () => {
+          if (turnReleased) return
+          turnReleased = true
+          timing.finish('incomplete')
+          clearInterval(beat)
+          if (thread.sink === sink) thread.sink = null
+          thread.busy = false
+          if (activeTurns.get(id) === active) activeTurns.delete(id)
+        }
         try {
-          frame('turn-started', {})
-          if (thread.plan.plan) frame('plan', { plan: thread.plan.plan, queued: thread.plan.queue })
-          if (files) frame('user-message', { content: message })
-          name(id, thread, message)
-          const turn = await timing.run(async () => {
-            if (!thread.started && !active.signal.aborted) {
-              await thread.session.start()
-              thread.started = true
-              frame('session-started', {
-                documents: thread.session.paths.length,
-                closed: thread.session.contextTokens === 0,
+          let turnPayload: Record<string, unknown>
+          try {
+            frame('turn-started', {})
+            if (thread.plan.plan) frame('plan', { plan: thread.plan.plan, queued: thread.plan.queue })
+            if (files) frame('user-message', { content: message })
+            name(id, thread, message)
+            const turn = await timing.run(async () => {
+              if (!thread.started && !active.signal.aborted) {
+                await thread.session.start()
+                thread.started = true
+                frame('session-started', {
+                  documents: thread.session.paths.length,
+                  closed: thread.session.contextTokens === 0,
+                })
+              }
+              // The first reply includes the initial context gathering in its timing.
+              if (body.queuedId !== undefined) {
+                if (!thread.plan.take(body.queuedId as string))
+                  throw new Error('The queued instruction is no longer waiting.')
+                frame('plan', { plan: thread.plan.plan, queued: thread.plan.queue })
+              }
+              return runWithUsageSource('ai:chat', () => thread.session.send(message, files, active.signal))
+            })
+            receivedTurn = true
+            if (turn.usage)
+              thread.usage.set(thread.session.turns.length - 1, {
+                ...turn.usage,
+                model: thread.profile,
+                modelLabel: prettyModel(thread.session.modelProfile.model),
+                effort: thread.session.modelProfile.effort,
               })
+            if (turn.timing && !turn.error) thread.timings.set(thread.session.turns.length - 1, timingLine(turn.timing))
+            clearInterval(beat)
+            // A run of this turn still open when the turn ends never reported its end — the turn did.
+            for (const run of thread.runs.slice(turnRuns)) {
+              if (run.status !== null) continue
+              run.status = turn.error || turn.stopped ? 'error' : 'success'
+              run.finished = new ZonedDateTime().epochMilliseconds
             }
-            // The first reply includes the initial context gathering in its timing.
-            if (body.queuedId !== undefined) {
-              if (!thread.plan.take(body.queuedId as string))
-                throw new Error('The queued instruction is no longer waiting.')
-              frame('plan', { plan: thread.plan.plan, queued: thread.plan.queue })
-            }
-            return runWithUsageSource('ai:chat', () => thread.session.send(message, files, active.signal))
-          })
-          receivedTurn = true
-          if (turn.usage)
-            thread.usage.set(thread.session.turns.length - 1, {
-              ...turn.usage,
+            thread.state = turn.error ? 'failed' : 'done'
+            if (turn.error) thread.partial = turn.error
+            thread.updatedAt = ++tick
+            if (turn.error || turn.stopped) await thread.plan.holdInstructions()
+            if (!thread.plan.nextInstruction || turn.error || turn.stopped) await thread.plan.settle()
+            turnPayload = {
+              ...(wireTurn(turn) as object),
               model: thread.profile,
               modelLabel: prettyModel(thread.session.modelProfile.model),
               effort: thread.session.modelProfile.effort,
-            })
-          if (turn.timing && !turn.error) thread.timings.set(thread.session.turns.length - 1, timingLine(turn.timing))
-          clearInterval(beat)
-          // A run of this turn still open when the turn ends never reported its end — the turn did.
-          for (const run of thread.runs.slice(turnRuns)) {
-            if (run.status !== null) continue
-            run.status = turn.error || turn.stopped ? 'error' : 'success'
-            run.finished = new ZonedDateTime().epochMilliseconds
+              heldTokens: thread.session.heldTokens,
+              branchPoint: turn.error ? undefined : branchPoints(thread.session.turns).at(-1),
+            }
+            if (!turn.error) name(id, thread)
+            // Release turn ownership before emitting the final `turn` frame so an immediate
+            // follow-up (branch, unwind, next message) never races `thread.busy` while SSE flushes.
+            releaseTurn()
+          } catch (error) {
+            timing.finish(thrownOutcome(error))
+            if (!receivedTurn) {
+              const failed = await thread.session.recordTurnFailure(message, error, thread.partial)
+              thread.state = 'failed'
+              thread.partial = failed.error ?? ''
+            }
+            await thread.plan.holdInstructions()
+            await thread.plan.pause('The response failed. Resume to check the last action before continuing.')
+            throw error
+          } finally {
+            releaseTurn()
           }
-          thread.state = turn.error ? 'failed' : 'done'
-          if (turn.error) thread.partial = turn.error
-          thread.updatedAt = ++tick
-          if (turn.error || turn.stopped) await thread.plan.holdInstructions()
-          if (!thread.plan.nextInstruction || turn.error || turn.stopped) await thread.plan.settle()
-          frame('turn', {
-            ...(wireTurn(turn) as object),
-            model: thread.profile,
-            modelLabel: prettyModel(thread.session.modelProfile.model),
-            effort: thread.session.modelProfile.effort,
-            heldTokens: thread.session.heldTokens,
-            branchPoint: turn.error ? undefined : branchPoints(thread.session.turns).at(-1),
-          })
+          frame('turn', turnPayload)
           await chain
-          if (!turn.error) name(id, thread)
-        } catch (error) {
-          timing.finish(thrownOutcome(error))
-          if (!receivedTurn) {
-            const failed = await thread.session.recordTurnFailure(message, error, thread.partial)
-            thread.state = 'failed'
-            thread.partial = failed.error ?? ''
-          }
-          await thread.plan.holdInstructions()
-          await thread.plan.pause('The response failed. Resume to check the last action before continuing.')
-          throw error
         } finally {
-          timing.finish('incomplete')
-          clearInterval(beat)
-          thread.sink = null
-          thread.busy = false
-          activeTurns.delete(id)
           release()
           drain(id)
         }
