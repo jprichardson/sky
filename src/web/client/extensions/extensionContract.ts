@@ -46,6 +46,8 @@ export interface ExtensionModule {
   appliesTo?: (file: string) => boolean
   /** Its page under Settings › Extensions. */
   Settings?: ComponentType<{ run: Run; ui: SettingsKit }>
+  /** Show a link to the extension's settings under Settings › Connections. */
+  connection?: { summary: string }
   /** A page of its own, reached from the sidebar entry `nav` names. */
   Page?: ComponentType<{ run: Run; navigate: (to: string) => void }>
   nav?: { label: string }

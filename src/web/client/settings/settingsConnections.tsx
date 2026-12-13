@@ -12,6 +12,7 @@
 
 import { Button, PasswordInput, TextInput } from '@mantine/core'
 import { Fragment, useCallback, useEffect, useRef, useState } from 'react'
+import { ExtensionConnectionRows } from '../extensions/ExtensionConnectionRows.tsx'
 import { Block, mono, refusalOf, Row, UNREACHABLE } from './settingsBlocks.tsx'
 import { ConnectionPage } from './settingsConnectionPage.tsx'
 import { MacMessagesRow } from './settingsMacMessages.tsx'
@@ -560,6 +561,7 @@ function AccountsBlock({ data, navigate }: { data: ConnectionsData; navigate: (t
       <BeeperRow navigate={navigate} />
       <MacMessagesRow />
       <NotionRow navigate={navigate} />
+      <ExtensionConnectionRows navigate={navigate} />
       {google.accounts.length === 0 && (
         <Row label="Google" sub="Mail, Calendar, Drive and Docs. Sign in, tick the boxes — Sky sets up the rest." last>
           <span className="sky-set-off">Not connected</span>

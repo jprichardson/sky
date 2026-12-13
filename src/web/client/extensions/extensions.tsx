@@ -165,6 +165,8 @@ export function extensionPageOf(path: string): string | null {
   return match ? `${match[1]}/${match[2]}` : null
 }
 
+export const extensionSettingsHref = (id: string): string => `${EXTENSIONS_HREF}/${id}`
+
 function useInstalled(): [ExtensionRow[] | null, () => void] {
   const [rows, setRows] = useState<ExtensionRow[] | null>(null)
   const [tick, setTick] = useState(0)
@@ -221,6 +223,16 @@ export function ExtensionsPane({ path, navigate }: { path: string; navigate: (to
           <Guard name={extension?.name ?? pageId}>
             <Settings run={runExtensionCommand} ui={kit} />
           </Guard>
+        ) : !installed ? (
+          <p className="sky-set-note" role="status">
+            Loading extension settings…
+          </p>
+        ) : row?.problem ? (
+          <p className="sky-set-warn" role="alert">
+            {row.problem}
+          </p>
+        ) : row && !row.enabled ? (
+          <p className="sky-set-note">Enable {row.name} in Extensions to open its settings.</p>
         ) : (
           <p className="sky-set-note">This extension has no settings.</p>
         )}
@@ -274,7 +286,7 @@ export function ExtensionsPane({ path, navigate }: { path: string; navigate: (to
             last={index === installed.length - 1}
           >
             {hasPage && row.enabled && (
-              <Button size="compact-sm" onClick={() => navigate(`${EXTENSIONS_HREF}/${row.id}`)}>
+              <Button size="compact-sm" onClick={() => navigate(extensionSettingsHref(row.id))}>
                 Settings ›
               </Button>
             )}

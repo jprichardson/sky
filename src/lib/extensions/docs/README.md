@@ -1,6 +1,6 @@
 ---
 created: 2026-09-26
-updated: 2026-09-28
+updated: 2026-12-09
 ---
 
 # Extensions
@@ -66,7 +66,8 @@ reach extension commands through that one manifest.
 - `FileCard`, with the same `appliesTo` — a card in a file's column, which
   a meeting's page shows;
 - `Settings` — its page under Settings › Extensions, built from the same
-  blocks as the other settings pages;
+  blocks as the other settings pages. Export `connection: { summary }` too when
+  that page connects an account, so Sky can link to it from Settings › Connections;
 - `Page`, with `nav: { label }` — a page of its own at
   `/extensions/<author>/<slug>`, behind an entry in the sidebar beside
   People & Orgs and Places.
