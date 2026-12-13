@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import * as path from 'node:path'
 import { isProcessAlive, readJson, withProcessLock, writeJson } from '#lib/jobs/files.ts'
+import { CIError, validRunUrl, type CIGate } from './ci.ts'
 import { readPause } from './gate.ts'
 import { revision } from './git.ts'
 import { rescueFile } from './safety.ts'
@@ -24,6 +25,11 @@ export type Phase =
   | 'blocked'
   | 'failed'
 
+export interface UpdateEventMeta {
+  gate?: CIGate
+  runUrl?: string
+}
+
 export interface UpdateEvent {
   id: string
   at: number
@@ -31,9 +37,17 @@ export interface UpdateEvent {
   message: string
   target?: string
   plan?: string
+  gate?: CIGate
+  runUrl?: string
 }
 
-export type Report = (phase: Phase, message: string, target?: string, plan?: string) => Promise<void>
+export type Report = (
+  phase: Phase,
+  message: string,
+  target?: string,
+  plan?: string,
+  meta?: UpdateEventMeta,
+) => Promise<void>
 const current = (install: Installation) => path.join(install.state, 'status.json')
 const historyFile = (install: Installation) => path.join(install.state, 'history.json')
 const noticeFile = (install: Installation) => path.join(install.state, 'notice.json')
@@ -63,8 +77,26 @@ export async function dismiss(install: Installation, id: string) {
   })
 }
 
-export async function report(install: Installation, phase: Phase, message: string, target?: string, plan?: string) {
-  const event: UpdateEvent = { id: randomUUID(), at: nowMs(), phase, message, target, plan }
+export async function report(
+  install: Installation,
+  phase: Phase,
+  message: string,
+  target?: string,
+  plan?: string,
+  meta?: UpdateEventMeta,
+) {
+  const gate = meta?.gate
+  const runUrl = validRunUrl(meta?.runUrl)
+  const event: UpdateEvent = {
+    id: randomUUID(),
+    at: nowMs(),
+    phase,
+    message,
+    target,
+    plan,
+    ...(gate ? { gate } : {}),
+    ...(runUrl ? { runUrl } : {}),
+  }
   await writeJson(current(install), event)
   if (!['current', 'updated', 'prepared', 'restored', 'deferred', 'blocked', 'failed'].includes(phase)) return
   const entries = await history(install)
@@ -74,7 +106,9 @@ export async function report(install: Installation, phase: Phase, message: strin
     recent.phase === phase &&
     recent.message === message &&
     recent.target === target &&
-    recent.plan === plan
+    recent.plan === plan &&
+    recent.gate === gate &&
+    recent.runUrl === runUrl
   )
     return
   await writeJson(historyFile(install), [event, ...entries].slice(0, 100))
@@ -88,19 +122,30 @@ export async function exclusive<T>(install: Installation, run: (tell: Report) =>
   return withProcessLock(path.join(install.root, 'upgrade-lock'), async () => {
     let build: string | undefined
     let reviewed: string | undefined
-    const tell: Report = (phase, message, target, plan) => {
+    let activeGate: CIGate | undefined
+    let activeRunUrl: string | undefined
+    const tell: Report = (phase, message, target, plan, meta) => {
       if (phase !== 'failed' && phase !== 'deferred') {
         build = target
         reviewed = plan
+        activeGate = meta?.gate
+        activeRunUrl = validRunUrl(meta?.runUrl)
       }
-      return report(install, phase, message, target ?? build, plan ?? reviewed)
+      return report(install, phase, message, target ?? build, plan ?? reviewed, meta)
     }
     try {
       if (!(await readPause(install.root))) await reclaim(install)
       return await run(tell)
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Upgrade failed. Run sky upgrade:status for details.'
-      await tell('failed', message)
+      const meta =
+        error instanceof CIError
+          ? { gate: error.gate, runUrl: error.runUrl }
+          : activeGate || activeRunUrl
+            ? { gate: activeGate, runUrl: activeRunUrl }
+            : undefined
+      const errorTarget = error instanceof CIError ? error.target : undefined
+      await tell('failed', message, errorTarget, undefined, meta)
       throw error
     }
   })

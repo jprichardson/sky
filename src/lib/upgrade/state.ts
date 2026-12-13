@@ -14,6 +14,7 @@ export interface Installation {
   code: string
   notebook: string
   home: string
+  headless: boolean
   /** Shared by all commands and services using this checkout. */
   root: string
   /** Private to the current notebook on this machine. */
@@ -31,11 +32,11 @@ function resolvedPath(file: string): string {
   }
 }
 
-export function installation(code: string, notebook: string, home = homedir()): Installation {
+export function installation(code: string, notebook: string, home = homedir(), headless = false): Installation {
   code = resolvedPath(path.resolve(code))
   notebook = resolvedPath(path.resolve(notebook))
   const root = path.join(home, '.sky', 'upgrades', digest(code))
-  return { code, notebook, home, root, state: path.join(root, digest(notebook)) }
+  return { code, notebook, home, headless, root, state: path.join(root, digest(notebook)) }
 }
 
 export async function ensurePrivateState(install: Installation) {

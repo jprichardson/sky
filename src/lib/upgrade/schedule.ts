@@ -4,6 +4,7 @@ import { getDarwinIdleMs } from '#lib/sys/idle.ts'
 import fetchNow from '#shared/nbfs/fetchNow.ts'
 import readDay from '#shared/nbfs/readDay.ts'
 import { PlainDate, ZonedDateTime } from '#universal/dates/nbdt/mod.ts'
+import { CIError, selectGate, type CIGate } from './ci.ts'
 import { discover, pinned, recheck, type Range } from './discovery.ts'
 import { Deferred, execute, green, production, WaitingForCI, type EngineTools } from './engine.ts'
 import { Busy, participants, paused } from './gate.ts'
@@ -75,6 +76,7 @@ interface Pending {
   retryAt?: number
   waitingForCI?: number
   migrate: boolean
+  gate?: CIGate
 }
 
 function sameRange(saved: Range | undefined, range: Range) {
@@ -127,6 +129,7 @@ export const schedulerTools: SchedulerTools = { ...production, time: clock, remo
 async function pendingAttempt(
   install: Installation,
   settings: UpdatePolicy,
+  gate: CIGate,
   tools: SchedulerTools,
   remote: string | null,
   authorize: () => Promise<void>,
@@ -136,8 +139,17 @@ async function pendingAttempt(
   const file = pendingPath(install)
   const saved = await readJson<Pending>(file)
   let pending = saved && saved.target === remote ? saved : null
-  if (pending && pending.migrate !== settings.migrate)
-    pending = { ...pending, migrate: settings.migrate, retryAt: undefined }
+  if (pending && (pending.migrate !== settings.migrate || pending.gate !== gate)) {
+    const gateChanged = pending.gate !== gate
+    pending = {
+      ...pending,
+      migrate: settings.migrate,
+      gate,
+      retryAt: undefined,
+      waitingForCI: gateChanged ? undefined : pending.waitingForCI,
+      rehearsed: gateChanged ? undefined : pending.rehearsed,
+    }
+  }
   const now = tools.time.now().epochMilliseconds
   // Discovery stays on its minute cadence. Do not repeatedly pay for an unavailable model,
   // rescan an ambiguous notebook, or exhaust the CI quota on a failing build.
@@ -180,6 +192,7 @@ async function pendingAttempt(
       target: range.target,
       range,
       migrate: settings.migrate,
+      gate,
       plan: sameRange(saved?.range, range) ? saved?.plan : undefined,
     }
     if (range.buildHead === range.target && !checked.needsReview) {
@@ -208,9 +221,15 @@ async function pendingAttempt(
       if (!plan) {
         await authorize()
         // Never send an unverified branch to the configured model automatically.
-        await tell('checking', 'Checking the candidate build in GitHub Actions.', target)
-        await green(install, target, tools, signal)
-        await tell('planning', 'Inspecting changes since the last verified notebook build.', target)
+        await tell('checking', `Checking CI gate ${gate} in GitHub Actions.`, target, undefined, {
+          gate,
+          runUrl: undefined,
+        })
+        const ci = await green(install, target, tools, gate, signal)
+        await tell('planning', 'Inspecting changes since the last verified notebook build.', target, undefined, {
+          gate,
+          runUrl: ci.runUrl,
+        })
         plan = await createPlan(install, range, tools.model, signal)
         pending.plan = plan.id
         await writeJson(file, pending)
@@ -228,24 +247,29 @@ async function pendingAttempt(
         )
         return
       }
-      await execute(install, plan, { automatic: true, authorize, signal }, tell, tools)
-      await writeJson(file, { target, current: true, migrate: settings.migrate })
+      await execute(install, plan, { automatic: true, gate, authorize, signal }, tell, tools)
+      await writeJson(file, { target, current: true, migrate: settings.migrate, gate })
       return
     } catch (error) {
       if (error instanceof NotebookChanged) {
         plan = null
-        pending = { target, range, migrate: settings.migrate }
+        pending = { target, range, migrate: settings.migrate, gate }
         await writeJson(file, pending)
         if (!attempt) continue
-        throw new Deferred('The notebook is still changing. Sky will review it again at the next check.')
+        throw new Deferred('The notebook is still changing. Sky will review it again at the next check.', { gate })
       }
       if (error instanceof Busy) await writeJson(file, { ...pending, rehearsed: true })
       else if (error instanceof WaitingForCI) {
         const waitingForCI = (pending.waitingForCI ?? 0) + 1
         const minutes = waitingForCI < 5 ? 1 : 5
         await writeJson(file, { ...pending, waitingForCI, retryAt: now + minutes * intervalMs })
-      } else if (!signal.aborted && !(error instanceof Deferred))
-        await writeJson(file, { ...pending, retryAt: now + 15 * intervalMs })
+      } else if (!signal.aborted && !(error instanceof Deferred)) {
+        const backoff =
+          error instanceof CIError && error.retryAfterMs !== undefined
+            ? Math.min(Math.max(error.retryAfterMs, intervalMs), 60 * intervalMs)
+            : 15 * intervalMs
+        await writeJson(file, { ...pending, retryAt: now + backoff })
+      }
       throw error
     }
   }
@@ -258,15 +282,20 @@ export async function tick(install: Installation, tools = schedulerTools) {
   if (settings.mode === 'off' || paused(install.root)) return
   const slot = await claim(install, settings, tools.time)
   if (!slot) return
+  const gate = selectGate({ automatic: true, mode: settings.mode, headless: install.headless })
   const controller = new AbortController()
   const { signal } = controller
   const authorize = async () => {
     signal.throwIfAborted()
     const current = await policy(install)
-    if (current.mode !== settings.mode || current.migrate !== settings.migrate)
-      throw new Deferred('Automatic update settings changed.')
+    if (
+      current.mode !== settings.mode ||
+      current.migrate !== settings.migrate ||
+      selectGate({ automatic: true, mode: current.mode, headless: install.headless }) !== gate
+    )
+      throw new Deferred('Automatic update settings changed.', { gate })
     if (settings.mode === 'personal' && (await eligibleNight(install, tools.time)) !== slot.night) {
-      throw new Deferred('Overnight update deferred until the next quiet night.')
+      throw new Deferred('Overnight update deferred until the next quiet night.', { gate })
     }
   }
   const monitor = setInterval(() => void authorize().catch((error) => controller.abort(error)), 5000)
@@ -275,11 +304,19 @@ export async function tick(install: Installation, tools = schedulerTools) {
       try {
         await authorize()
         const remote = settings.mode === 'autonomous' ? await tools.remote(install.code, signal) : null
-        await pendingAttempt(install, settings, tools, remote, authorize, signal, tell)
+        await pendingAttempt(install, settings, gate, tools, remote, authorize, signal, tell)
       } catch (error) {
         const reason = signal.aborted ? signal.reason : error
-        if (reason instanceof Deferred || reason instanceof Busy) await tell('deferred', reason.message)
-        else throw error
+        if (reason instanceof Deferred || reason instanceof Busy) {
+          const target = reason instanceof WaitingForCI ? reason.result.target : undefined
+          const meta =
+            reason instanceof WaitingForCI
+              ? { gate: reason.result.gate, runUrl: reason.result.runUrl }
+              : reason instanceof Deferred
+                ? { gate: reason.gate ?? gate, runUrl: reason.runUrl }
+                : { gate }
+          await tell('deferred', reason.message, target, undefined, meta)
+        } else throw error
       }
     })
   } finally {

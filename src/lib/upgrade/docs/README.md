@@ -32,7 +32,14 @@ A manually supplied first-install `--from` can add older source evidence without
 
 About Sky and the updater share the Git comparison.
 Only a successful fetch and complete ancestry can pin a plan.
-GitHub Actions must have a passing push run for that exact SHA on the official main branch.
+GitHub Actions must have a latest main push run of `tests.yml` for that exact SHA where the selected gate job completed
+with `success`.
+Automatic updates on headless installations in autonomous mode select `autonomous-ready`; personal installations,
+non-headless hosts, and all manual upgrades (including applying a cached plan) require `personal-ready`.
+Cancelled runs never authorize installation, pending or not-yet-materialized gate jobs defer quietly, and failed,
+missing, or ambiguous gates or API errors leave Sky in place with the gate name, commit, and run link.
+Conditional `ETag` responses cached under `ci-cache/` and optional `GITHUB_TOKEN`/`GH_TOKEN` keep polling within GitHub
+API limits.
 A push during a review is work for a later check.
 A changed checkout, notebook checkpoint, policy or file fingerprint invalidates the applicable authorization.
 

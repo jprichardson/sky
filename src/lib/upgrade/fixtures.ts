@@ -52,11 +52,20 @@ export interface Fixture {
   install: Installation
 }
 
-export async function fixture(run: (input: Fixture) => Promise<void>, files = source('streaks')) {
+export async function fixture(
+  run: (input: Fixture) => Promise<void>,
+  files = source('streaks'),
+  options?: { headless?: boolean },
+) {
   const root = await realpath(await mkdtemp(path.join(tmpdir(), 'sky-upgrade-test-')))
   try {
     const origin = path.join(root, 'origin')
-    const install = installation(path.join(root, 'app'), path.join(root, 'book'), path.join(root, 'home'))
+    const install = installation(
+      path.join(root, 'app'),
+      path.join(root, 'book'),
+      path.join(root, 'home'),
+      options?.headless ?? false,
+    )
     await mkdir(install.notebook)
     await mkdir(install.home)
     await gitText(root, 'init', '--bare', '-b', 'main', origin)

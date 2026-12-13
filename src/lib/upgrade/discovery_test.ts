@@ -3,39 +3,59 @@ import * as path from 'node:path'
 import { writeJson } from '#lib/jobs/files.ts'
 import { exists } from '#shared/fs/mod.ts'
 import { assert, test } from '#test'
-import { resultFor } from './ci.ts'
+import { resultForGate, selectRun, type WorkflowJob, type WorkflowRun } from './ci.ts'
 import { discover, pinned, recheck } from './discovery.ts'
 import { advance, fixture, problem, source } from './fixtures.ts'
 import { gitText, remoteHead } from './git.ts'
 import { checkpoint, ensurePrivateState, installation, recordCheckpoint } from './state.ts'
 import { reclaim, temporary } from './workspace.ts'
 
-test('CI approval requires the latest completed main push for exactly the pinned build', () => {
+test('CI approval requires the latest main push run and matching gate job for the pinned build', () => {
   const target = 'a'.repeat(40)
-  const run = {
+  const run: WorkflowRun = {
+    id: 101,
+    run_number: 1,
+    run_attempt: 1,
     head_branch: 'main',
     head_sha: target,
     event: 'push',
     status: 'completed',
     conclusion: 'success',
-    run_number: 1,
+    html_url: 'https://github.com/skywrite/sky/actions/runs/101',
   }
-  const newer = { ...run, run_number: 2 }
+  const newer: WorkflowRun = {
+    ...run,
+    id: 102,
+    run_number: 2,
+    html_url: 'https://github.com/skywrite/sky/actions/runs/102',
+  }
+  const gateJob = (runId: number, status = 'completed', conclusion: string | null = 'success'): WorkflowJob => ({
+    run_id: runId,
+    head_sha: target,
+    name: 'personal-ready',
+    status,
+    conclusion,
+  })
+  const ignored = selectRun(
+    [
+      { ...run, head_sha: 'b'.repeat(40) },
+      { ...run, head_branch: 'feature' },
+      { ...run, event: 'pull_request' },
+      { ...run, event: 'workflow_dispatch' },
+    ],
+    target,
+  )
+  const queued = selectRun([run, { ...newer, status: 'queued', conclusion: null }], target)
+  const cancelled = selectRun([{ ...newer, conclusion: 'cancelled' }, run], target)
+  const passing = selectRun([run], target)
   assert({
-    given: 'other builds, pull requests, a queued run, a cancelled run and a completed main push',
-    should: 'use only the most recent matching result',
+    given: 'other builds, pull requests, workflow_dispatch, a queued run, a cancelled run and a completed main push',
+    should: 'use only the most recent matching main push run and evaluate the requested gate',
     actual: [
-      resultFor(
-        [
-          { ...run, head_sha: 'b'.repeat(40) },
-          { ...run, head_branch: 'feature' },
-          { ...run, event: 'pull_request' },
-        ],
-        target,
-      ),
-      resultFor([run, { ...newer, status: 'queued', conclusion: null }], target),
-      resultFor([{ ...newer, conclusion: 'cancelled' }, run], target),
-      resultFor([run], target),
+      resultForGate(ignored, [], target).status,
+      resultForGate(queued, null, target).status,
+      resultForGate(cancelled, [gateJob(newer.id)], target).status,
+      resultForGate(passing, [gateJob(run.id)], target).status,
     ],
     expected: ['pending', 'pending', 'failed', 'passed'],
   })

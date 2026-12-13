@@ -6,9 +6,10 @@ import {
   type CommandDescription,
   type InferParams,
 } from '#commands/mod.ts'
-import { verifyCI, type CI } from '#lib/upgrade/ci.ts'
+import { CIError, DEFAULT_CI_GATE, formatCIError, selectGate, verifyCI, type CI, type CIGate } from '#lib/upgrade/ci.ts'
 import { currentInstallation } from '#lib/upgrade/current.ts'
 import { discover } from '#lib/upgrade/discovery.ts'
+import { ciCacheDir } from '#lib/upgrade/engine.ts'
 import { participants, paused } from '#lib/upgrade/gate.ts'
 import { policy } from '#lib/upgrade/state.ts'
 import { present } from './_run.ts'
@@ -30,28 +31,49 @@ export default class CheckTask extends Command {
       const check = await discover(install)
       const settings = await policy(install)
       const active = await participants(install.root)
+      const gate = DEFAULT_CI_GATE
+      const automaticGate =
+        settings.mode === 'off'
+          ? null
+          : selectGate({ automatic: true, mode: settings.mode, headless: install.headless })
       let ci: CI | null = null
+      let ciGate: CIGate | null = null
+      let ciRunUrl: string | null = null
+      let ciReason: string | null = null
       if (paused(install.root)) check.blocked.push('An upgrade is in progress. Check sky upgrade:status.')
       if (active.some((item) => item.kind === 'service' && !item.supervised))
         check.blocked.push('Stop the manually started Sky service before upgrading.')
       if (active.some((item) => item.kind !== 'service')) check.blocked.push('Waiting for active Sky work to finish.')
       if (!check.blocked.length && check.target && (check.needsReview || check.buildHead !== check.target)) {
+        ciGate = gate
         try {
-          ci = await verifyCI(install.code, check.target)
-          if (ci !== 'passed')
-            check.blocked.push(ci === 'pending' ? 'Waiting for this commit to pass CI.' : 'CI failed for this commit.')
+          const verified = await verifyCI(install.code, check.target, { gate, cacheDir: ciCacheDir(install) })
+          ci = verified.status
+          ciGate = verified.gate
+          ciRunUrl = verified.runUrl ?? null
+          ciReason = verified.reason
+          if (verified.status !== 'passed') check.blocked.push(formatCIError(verified))
         } catch (error) {
+          if (error instanceof CIError) {
+            ciGate = error.gate
+            ciRunUrl = error.runUrl ?? null
+            ciReason = error.message
+          }
           check.blocked.push(error instanceof Error ? error.message : 'Could not verify CI for this build.')
         }
       }
-      const result = { ...check, ci, policy: settings }
+      const result = { ...check, ci, ciGate, ciRunUrl, ciReason, policy: settings }
       const info = [
         `Installed build  ${result.buildHead ?? 'unavailable'}`,
         `Notebook         ${result.lastMigratedHead ?? 'no verified baseline'}`,
         `Target           ${result.target ?? 'unavailable'}`,
         `Behind ${result.behind ?? '?'}   Ahead ${result.ahead ?? '?'}`,
-        `Automatic updates  ${settings.mode}   Notebook changes  ${settings.migrate ? 'allowed' : 'ask first'}`,
-        ...(ci ? [`CI  ${ci}`] : []),
+        `Automatic updates  ${settings.mode}${automaticGate ? ` (${automaticGate})` : ''}   Notebook changes  ${settings.migrate ? 'allowed' : 'ask first'}`,
+        ...(ci
+          ? [`CI  ${ci} (${ciGate ?? gate})${ciRunUrl ? `  ${ciRunUrl}` : ''}`]
+          : ciRunUrl
+            ? [`CI run  ${ciRunUrl}`]
+            : []),
         ...result.blocked,
       ]
       if (!result.blocked.length)

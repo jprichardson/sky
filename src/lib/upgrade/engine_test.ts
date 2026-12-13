@@ -3,13 +3,14 @@ import { once } from 'node:events'
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import * as path from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
-import { writeJson } from '#lib/jobs/files.ts'
+import { readJson, writeJson } from '#lib/jobs/files.ts'
 import { runCommand } from '#lib/sys/mod.ts'
 import Document from '#shared/models/Markdown/Document/mod.ts'
 import { dayFile } from '#shared/nbfs/mod.ts'
 import { assert, test } from '#test'
 import { PlainDate, ZonedDateTime } from '#universal/dates/nbdt/mod.ts'
-import { manual, manualRollback, type EngineTools } from './engine.ts'
+import { DEFAULT_CI_GATE, type CI, type CIGate, type CIResult } from './ci.ts'
+import { ciCacheDir, manual, manualRollback, type EngineTools } from './engine.ts'
 import { advance, fixture, note, problem, source, type Fixture } from './fixtures.ts'
 import { closeGate, participate, participants, paused, pausePath } from './gate.ts'
 import { gitText } from './git.ts'
@@ -19,15 +20,35 @@ import { parsedRecord } from './probe.ts'
 import { prepareRescue, rescueFile } from './safety.ts'
 import { clock, nextPoll, tick, schedulerTools, interaction, type SchedulerTools } from './schedule.ts'
 import { snapshot, snapshotDir } from './snapshot.ts'
-import { checkpoint, recordCheckpoint } from './state.ts'
-import { setPolicy } from './state.ts'
-import { status } from './status.ts'
+import { checkpoint, recordCheckpoint, setPolicy } from './state.ts'
+import { history, report, status } from './status.ts'
 import { applySnapshot, journal, reconcile } from './transaction.ts'
 
 const body = '# A record\nKeep these words.\n'
 const oldName = 'streaks/Atlas.md'
 const newName = 'habits/Atlas.md'
 const contents = (book: string, name: string) => readFile(path.join(book, name), 'utf8')
+const RUN_URL = 'https://github.com/skywrite/sky/actions/runs/4200'
+
+const ciResult = (
+  resultStatus: CI,
+  target: string,
+  gate: CIGate = DEFAULT_CI_GATE,
+  runUrl: string | undefined = RUN_URL,
+): CIResult => ({
+  status: resultStatus,
+  gate,
+  target,
+  reason:
+    resultStatus === 'passed'
+      ? `The ${gate} job passed.`
+      : resultStatus === 'pending'
+        ? `The ${gate} job is in_progress.`
+        : `The ${gate} job concluded failure.`,
+  runId: 4200,
+  attempt: 1,
+  runUrl,
+})
 
 const at = (time: string, date = '2030-01-02') => new ZonedDateTime({ time, date, timezone: 'UTC' })
 
@@ -179,7 +200,7 @@ test(
           reviews++
           return tools.model!(...args)
         },
-        ci: async () => (minute === 0 ? 'pending' : 'passed'),
+        ci: async (_code, sha, options) => ciResult(minute === 0 ? 'pending' : 'passed', sha, options?.gate),
       }
       const release = await participate(install.root, 'worker')
       try {
@@ -216,7 +237,7 @@ async function setup({ origin, base, install }: Fixture) {
   await note(install.notebook, 'other.md', 'More')
   await recordCheckpoint(install, base)
   const tools: EngineTools = {
-    ci: async () => 'passed',
+    ci: async (_code, sha, options) => ciResult('passed', sha, options?.gate),
     model: async (stage) =>
       stage === 'inspect'
         ? { complete: true, readers: ['src/records.ts'], summary: 'Changed folder', concerns: [] }
@@ -392,7 +413,9 @@ test('Explicit execution binds the reviewed plan, build and notebook together', 
     const { install, base } = input
     const { plan, tools, target } = await setup(input)
     const action = { action: 'apply' as const, id: plan.id }
-    const denied = await problem(manual(install, action, { ...tools, ci: async () => 'failed' }))
+    const denied = await problem(
+      manual(install, action, { ...tools, ci: async (_code, sha, options) => ciResult('failed', sha, options?.gate) }),
+    )
     await manual(install, action, tools)
     assert({
       given: 'an approved plan and successful rehearsal',
@@ -617,5 +640,272 @@ test('The supervisor boots the previous service after an unsuccessful startup', 
       child?.kill()
       await running
     }
+  })
+})
+
+test(
+  'Gate selection enforces personal-ready unless automatic, autonomous, and headless',
+  { timeout: 30000 },
+  async () => {
+    // 1. Non-headless host with mode: 'autonomous' still enforces personal-ready.
+    await fixture(async (input) => {
+      const { install } = input
+      const { tools } = await setup(input)
+      await setPolicy(install, { mode: 'autonomous', migrate: true })
+      const seenGates: Array<CIGate | undefined> = []
+      const seenCaches: Array<string | undefined> = []
+      await tick(install, {
+        ...schedulerTools,
+        ...tools,
+        time: { now: () => at('13:00'), idle: async () => null, started: async () => null },
+        ci: async (_code, sha, options) => {
+          seenGates.push(options?.gate)
+          seenCaches.push(options?.cacheDir)
+          return ciResult('passed', sha, options?.gate)
+        },
+      })
+      const finalStatus = await status(install)
+      assert({
+        given: 'a non-headless installation configured with mode autonomous',
+        should: 'check personal-ready with ci-cache and record gate and runUrl on updated',
+        actual: [
+          seenGates.length > 0 && seenGates.every((g) => g === 'personal-ready'),
+          seenCaches.every((dir) => dir === ciCacheDir(install)),
+          finalStatus.event?.phase,
+          finalStatus.event?.gate,
+          finalStatus.event?.runUrl,
+        ],
+        expected: [true, true, 'updated', 'personal-ready', RUN_URL],
+      })
+    })
+
+    // 2. Headless host with mode: 'personal' still enforces personal-ready.
+    await fixture(
+      async (input) => {
+        const { install } = input
+        const { tools } = await setup(input)
+        await setPolicy(install, { mode: 'personal', migrate: true })
+        const seenGates: Array<CIGate | undefined> = []
+        await tick(install, {
+          ...schedulerTools,
+          ...tools,
+          time: {
+            now: () => at('01:30'),
+            idle: async () => 4 * 3_600_000,
+            started: async () => new PlainDate('2030-01-01'),
+          },
+          ci: async (_code, sha, options) => {
+            seenGates.push(options?.gate)
+            return ciResult('passed', sha, options?.gate)
+          },
+        })
+        assert({
+          given: 'a headless installation configured with mode personal',
+          should: 'enforce personal-ready rather than autonomous-ready',
+          actual: [
+            seenGates.length > 0 && seenGates.every((g) => g === 'personal-ready'),
+            (await status(install)).event?.gate,
+          ],
+          expected: [true, 'personal-ready'],
+        })
+      },
+      undefined,
+      { headless: true },
+    )
+  },
+)
+
+test(
+  'Headless autonomous mode uses autonomous-ready, records gate/runUrl, and manual apply escalates to personal-ready',
+  { timeout: 30000 },
+  async () => {
+    await fixture(
+      async (input) => {
+        const { install, base } = input
+        const { tools, target } = await setup(input)
+        // Allow autonomous-ready to pass while personal-ready is still pending/failed.
+        let personalStatus: CI = 'failed'
+        let autoStatus: CI = 'pending'
+        const gates: Array<CIGate | undefined> = []
+        const makeScheduler = (minute: number): SchedulerTools => ({
+          ...schedulerTools,
+          ...tools,
+          time: { now: () => at(`13:0${minute}`), idle: async () => null, started: async () => null },
+          ci: async (_code, sha, options) => {
+            gates.push(options?.gate)
+            const gate = options?.gate ?? DEFAULT_CI_GATE
+            return ciResult(gate === 'autonomous-ready' ? autoStatus : personalStatus, sha, gate)
+          },
+        })
+
+        // Autonomous headless host: pending autonomous-ready defers with gate + runUrl.
+        await setPolicy(install, { mode: 'autonomous', migrate: false })
+        await tick(install, makeScheduler(0))
+        const deferred = await status(install)
+
+        // Failed autonomous-ready records failed event with gate + runUrl.
+        autoStatus = 'failed'
+        const failedError = await problem(tick(install, makeScheduler(1)))
+        const failed = await status(install)
+
+        // Write pending.json with an older gate, future retryAt, and waitingForCI=5 -> gate change must reset both!
+        autoStatus = 'pending'
+        await writeJson(path.join(install.state, 'pending.json'), {
+          target,
+          migrate: false,
+          gate: 'personal-ready',
+          retryAt: at('15:00').epochMilliseconds,
+          waitingForCI: 5,
+        })
+        await tick(install, makeScheduler(2))
+        const afterGateReset = await readJson<{ gate?: CIGate; waitingForCI?: number; retryAt?: number }>(
+          path.join(install.state, 'pending.json'),
+        )
+
+        // Now let autonomous-ready pass to cache a plan while blocked on migrate=false.
+        autoStatus = 'passed'
+        await tick(install, makeScheduler(3))
+        const blocked = await status(install)
+        const cachedPlanId = blocked.event?.plan
+
+        // Manual execution (both rehearse and apply) MUST escalate to personal-ready (which fails here!).
+        const manualTools: EngineTools = {
+          ...tools,
+          ci: async (_code, sha, options) => {
+            const gate = options?.gate ?? DEFAULT_CI_GATE
+            return ciResult(gate === 'autonomous-ready' ? 'passed' : personalStatus, sha, gate)
+          },
+        }
+        const manualDenied = cachedPlanId
+          ? await problem(manual(install, { action: 'apply', id: cachedPlanId }, manualTools))
+          : ''
+        const rehearseDenied = await problem(manual(install, { action: 'rehearse' }, manualTools))
+
+        // Enabling migrate lets headless autonomous tick finish on autonomous-ready even while personal-ready is failed.
+        await setPolicy(install, { mode: 'autonomous', migrate: true })
+        await tick(install, makeScheduler(4))
+        const updated = await status(install)
+
+        assert({
+          given: 'a headless autonomous host with autonomous-ready passing and personal-ready failing',
+          should:
+            'defer/fail with gate+runUrl, reset pending backoff and waitingForCI on gate change, escalate manual apply/rehearse to personal-ready, and allow automatic headless install on autonomous-ready',
+          actual: [
+            deferred.event?.phase,
+            deferred.event?.gate,
+            deferred.event?.runUrl,
+            failedError.includes('autonomous-ready'),
+            failed.event?.phase,
+            failed.event?.gate,
+            failed.event?.runUrl,
+            afterGateReset?.gate,
+            afterGateReset?.waitingForCI,
+            blocked.event?.phase,
+            !!cachedPlanId,
+            manualDenied.includes('personal-ready'),
+            rehearseDenied.includes('personal-ready'),
+            gates.every((g) => g === 'autonomous-ready'),
+            updated.event?.phase,
+            updated.event?.gate,
+            updated.event?.runUrl,
+            await checkpoint(install),
+            base !== target,
+          ],
+          expected: [
+            'deferred',
+            'autonomous-ready',
+            RUN_URL,
+            true,
+            'failed',
+            'autonomous-ready',
+            RUN_URL,
+            'autonomous-ready',
+            1,
+            'blocked',
+            true,
+            true,
+            true,
+            true,
+            'updated',
+            'autonomous-ready',
+            RUN_URL,
+            target,
+            true,
+          ],
+        })
+      },
+      undefined,
+      { headless: true },
+    )
+  },
+)
+
+test('Mid-attempt policy drift aborts an autonomous-ready attempt before closeGate', { timeout: 30000 }, async () => {
+  await fixture(
+    async (input) => {
+      const { install, base } = input
+      const { tools } = await setup(input)
+      await setPolicy(install, { mode: 'autonomous', migrate: true })
+      const prepare = tools.builds.prepare
+      tools.builds.prepare = async (candidate) => {
+        await prepare(candidate)
+        // Owner switches from autonomous to personal mid-rehearsal.
+        await setPolicy(install, { mode: 'personal', migrate: true })
+      }
+      await tick(install, {
+        ...schedulerTools,
+        ...tools,
+        time: { now: () => at('13:00'), idle: async () => null, started: async () => null },
+      })
+      assert({
+        given: 'policy switches from autonomous to personal during headless rehearsal',
+        should: 'defer before closing the gate and leave the live checkout untouched',
+        actual: [
+          (await status(install)).event?.phase,
+          (await status(install)).event?.gate,
+          await checkpoint(install),
+          await gitText(install.code, 'rev-parse', 'HEAD'),
+          paused(install.root),
+        ],
+        expected: ['deferred', 'autonomous-ready', base, base, false],
+      })
+    },
+    undefined,
+    { headless: true },
+  )
+})
+
+test('status.report validates runUrl and includes gate and runUrl in history deduplication', async () => {
+  await fixture(async ({ install, base }) => {
+    await report(install, 'deferred', 'Waiting for CI.', base, undefined, {
+      gate: 'autonomous-ready',
+      runUrl: 'https://evil.example/skywrite/sky/actions/runs/1',
+    })
+    await report(install, 'deferred', 'Waiting for CI.', base, undefined, {
+      gate: 'autonomous-ready',
+      runUrl: 'https://github.com/skywrite/sky/actions/runs/1',
+    })
+    await report(install, 'deferred', 'Waiting for CI.', base, undefined, {
+      gate: 'autonomous-ready',
+      runUrl: 'https://github.com/skywrite/sky/actions/runs/1',
+    })
+    await report(install, 'deferred', 'Waiting for CI.', base, undefined, {
+      gate: 'personal-ready',
+      runUrl: 'https://github.com/skywrite/sky/actions/runs/1',
+    })
+    const entries = await history(install)
+    assert({
+      given: 'an invalid runUrl, two identical valid reports, and a gate change',
+      should: 'strip untrusted runUrl, deduplicate identical events, and keep distinct gate/runUrl events',
+      actual: [entries.length, entries.map((entry) => [entry.gate, entry.runUrl])],
+      expected: [
+        3,
+        [
+          ['personal-ready', 'https://github.com/skywrite/sky/actions/runs/1'],
+          ['autonomous-ready', 'https://github.com/skywrite/sky/actions/runs/1'],
+          ['autonomous-ready', undefined],
+        ],
+      ],
+    })
   })
 })

@@ -3,7 +3,16 @@ import * as path from 'node:path'
 import type { CommandsManifest } from '#commands/all/cli/_commandsManifest.ts'
 import { readJson, writeJson } from '#lib/jobs/files.ts'
 import { build, verifyRecords } from './build.ts'
-import { verifyCI } from './ci.ts'
+import {
+  CIError,
+  DEFAULT_CI_GATE,
+  formatCIError,
+  selectGate,
+  validRunUrl,
+  verifyCI,
+  type CIGate,
+  type CIResult,
+} from './ci.ts'
 import { discover, pinned, recheck } from './discovery.ts'
 import { Busy, closeGate, drain, participants, readPause } from './gate.ts'
 import { fingerprint, scan } from './notebook.ts'
@@ -16,25 +25,68 @@ import { exclusive, type Report } from './status.ts'
 import { applySnapshot, reconcile, rollback } from './transaction.ts'
 
 export interface EngineTools {
-  ci: typeof verifyCI
+  ci: (
+    code: string,
+    target: string,
+    options?: { gate?: CIGate; signal?: AbortSignal; cacheDir?: string },
+  ) => Promise<CIResult>
   builds: typeof buildTools
   model?: Reviewer
 }
 
 export const production: EngineTools = { ci: verifyCI, builds: buildTools }
 
-export class Deferred extends Error {}
-export class WaitingForCI extends Deferred {}
+export class Deferred extends Error {
+  readonly gate?: CIGate
+  readonly runUrl?: string
 
-export async function green(install: Installation, target: string, tools: EngineTools, signal?: AbortSignal) {
-  const result = await tools.ci(install.code, target, signal)
-  if (result === 'pending') throw new WaitingForCI(`Waiting for ${target.slice(0, 8)} to pass CI.`)
-  if (result !== 'passed')
-    throw new Error(`CI failed for ${target.slice(0, 8)}. The installed version was left in place.`)
+  constructor(message: string, meta?: { gate?: CIGate; runUrl?: string }, options?: ErrorOptions) {
+    super(message, options)
+    this.gate = meta?.gate
+    this.runUrl = validRunUrl(meta?.runUrl)
+  }
+}
+
+export class WaitingForCI extends Deferred {
+  readonly result: CIResult
+
+  constructor(result: CIResult) {
+    super(formatCIError(result), { gate: result.gate, runUrl: result.runUrl })
+    this.result = result
+  }
+}
+
+export const ciCacheDir = (install: Installation) => path.join(install.root, 'ci-cache')
+
+export async function green(
+  install: Installation,
+  target: string,
+  tools: EngineTools,
+  gate: CIGate = DEFAULT_CI_GATE,
+  signal?: AbortSignal,
+): Promise<CIResult> {
+  const result = await tools.ci(install.code, target, { gate, signal, cacheDir: ciCacheDir(install) })
+  if (result.gate !== gate || result.target !== target) {
+    throw new CIError(
+      `Cannot verify CI gate ${gate} for ${target.slice(0, 8)}: CI result did not match the requested gate or commit.`,
+      { gate, target, runUrl: result.runUrl },
+    )
+  }
+  if (result.status === 'pending') throw new WaitingForCI(result)
+  if (result.status !== 'passed') {
+    throw new CIError(formatCIError(result), {
+      gate: result.gate,
+      target: result.target,
+      runUrl: result.runUrl,
+      result,
+    })
+  }
+  return result
 }
 
 export interface Attempt {
   automatic: boolean
+  gate?: CIGate
   signal?: AbortSignal
   /** Also called inside the write barrier immediately before the first live operation. */
   authorize: () => Promise<void>
@@ -68,19 +120,30 @@ export async function execute(
   } = plan
   const { root } = install
   const { signal, automatic } = attempt
+  const gate = attempt.gate ?? DEFAULT_CI_GATE
   const authorize = async () => {
     signal?.throwIfAborted()
     await attempt.authorize()
     if (automatic) {
       const settings = await policy(install)
       if (settings.mode === 'off' || (plan.edits.length && !settings.migrate))
-        throw new Deferred('Notebook changes need owner authorization.')
+        throw new Deferred('Notebook changes need owner authorization.', { gate })
+      if (
+        gate === 'autonomous-ready' &&
+        selectGate({ automatic: true, mode: settings.mode, headless: install.headless }) !== 'autonomous-ready'
+      )
+        throw new Deferred('Automatic update settings changed.', { gate })
+    } else if (gate !== 'personal-ready') {
+      throw new Error('Manual upgrades require the personal-ready CI gate.')
     }
   }
   await authorize()
-  await tell('checking', 'Checking the candidate build in GitHub Actions.', target, id)
-  await green(install, target, tools, signal)
-  await tell('rehearsing', 'Checking the candidate against a private notebook copy.', target, id)
+  await tell('checking', `Checking CI gate ${gate} in GitHub Actions.`, target, id, { gate, runUrl: undefined })
+  const initialCI = await green(install, target, tools, gate, signal)
+  await tell('rehearsing', 'Checking the candidate against a private notebook copy.', target, id, {
+    gate,
+    runUrl: initialCI.runUrl,
+  })
   return rehearse(
     install,
     plan,
@@ -88,9 +151,9 @@ export async function execute(
       await authorize()
       if (automatic && (await participants(root)).some((p) => p.kind !== 'service')) throw new Busy()
       await prepareRescue(root)
-      await green(install, target, tools, signal)
+      const finalCI = await green(install, target, tools, gate, signal)
       await authorize()
-      await tell('draining', 'Waiting for active work to finish.', target, id)
+      await tell('draining', 'Waiting for active work to finish.', target, id, { gate, runUrl: finalCI.runUrl })
       const pause = await closeGate(root, automatic)
       try {
         await watchUpgrade(root, pause)
@@ -107,9 +170,12 @@ export async function execute(
           signal,
         )
         await authorize()
-        await tell('applying', 'Applying the rehearsed changes.', target, id)
+        await tell('applying', 'Applying the rehearsed changes.', target, id, { gate, runUrl: finalCI.runUrl })
         await applySnapshot(install, record, pause, async () => {
-          await tell('verifying', 'Verifying the notebook, CLI and service.', target, id)
+          await tell('verifying', 'Verifying the notebook, CLI and service.', target, id, {
+            gate,
+            runUrl: finalCI.runUrl,
+          })
           await verifyLive(install, verified, tools)
         })
       } catch (error) {
@@ -132,6 +198,7 @@ export async function execute(
         `Verified Sky ${target.slice(0, 8)}. ${plan.edits.length} notebook files changed.`,
         target,
         id,
+        { gate, runUrl: finalCI.runUrl },
       )
       return plan
     },
@@ -166,9 +233,17 @@ export async function manual(install: Installation, request: Manual, tools = pro
       await tell('blocked', plan.assessment.decisions.join(' '), range.target, plan.id)
       return plan
     }
+    let ci: CIResult | undefined
     if (request.action === 'rehearse') {
-      await green(install, range.target, tools)
-      await tell('rehearsing', 'Verifying a private copy.', range.target, plan.id)
+      await tell('checking', `Checking CI gate ${DEFAULT_CI_GATE} in GitHub Actions.`, range.target, plan.id, {
+        gate: DEFAULT_CI_GATE,
+        runUrl: undefined,
+      })
+      ci = await green(install, range.target, tools, DEFAULT_CI_GATE)
+      await tell('rehearsing', 'Verifying a private copy.', range.target, plan.id, {
+        gate: ci.gate,
+        runUrl: ci.runUrl,
+      })
       await rehearse(install, plan, async () => {}, undefined, tools.builds)
     }
     await tell(
@@ -176,6 +251,7 @@ export async function manual(install: Installation, request: Manual, tools = pro
       request.action === 'rehearse' ? 'Rehearsal passed. No live changes.' : 'Dry run complete. No live changes.',
       range.target,
       plan.id,
+      ci ? { gate: ci.gate, runUrl: ci.runUrl } : undefined,
     )
     return plan
   })
