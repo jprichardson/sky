@@ -263,12 +263,13 @@ test(
       }
       assert({
         given: 'the owner first enables overnight upgrades, then permits file changes',
-        should: 'save the two permissions separately and keep the personal schedule',
-        actual: [await enableUpdateOption('Update overnight'), await enableUpdateOption('Allow notebook changes')],
-        expected: [
-          { mode: 'personal', migrate: false },
-          { mode: 'personal', migrate: true },
+        should: 'save the two permissions separately, keep the personal schedule and explain the full CI gate',
+        actual: [
+          await enableUpdateOption('Update overnight'),
+          await enableUpdateOption('Allow notebook changes'),
+          await page.getByText(/full CI suite \(personal-ready\)/).isVisible(),
         ],
+        expected: [{ mode: 'personal', migrate: false }, { mode: 'personal', migrate: true }, true],
       })
       await capture('about-sky-desktop')
       const checkAgain = page.getByRole('button', { name: 'Check again' })
@@ -908,25 +909,37 @@ test(
       }
       const id = digest(JSON.stringify(proposal))
       await writeJson(path.join(install.state, 'plans', id + '.json'), { id, ...proposal })
+      const ciRunUrl = 'https://github.com/skywrite/sky/actions/runs/987654321'
       await report(
         install,
         'blocked',
         'A record already exists at the destination. Review the plan.',
         proposal.range.target,
         id,
+        { gate: 'personal-ready', runUrl: ciRunUrl },
       )
       await page.getByText('Update notice', { exact: true }).waitFor()
       await page.getByRole('button', { name: 'Show history' }).click()
       await page.getByRole('button', { name: 'Hide' }).waitFor()
       await capture('about-sky-mobile-notice')
+      const ciLinks = page.getByRole('link', { name: 'View CI run', exact: true })
+      await ciLinks.first().waitFor()
       await page.getByRole('button', { name: 'Review plan' }).click()
       await page.getByText(proposal.assessment.summary).waitFor()
       await page.getByText(`sky upgrade:plan --id ${id}`, { exact: true }).waitFor()
       assert({
-        given: 'a pending upgrade and a long plan ID on a phone',
-        should: 'show its history without changing the title or widening the page',
-        actual: [await page.title(), await page.evaluate(() => document.body.scrollWidth <= innerWidth)],
-        expected: ['sky · About Sky', true],
+        given: 'a pending upgrade with a CI gate, run link and long plan ID on a phone',
+        should: 'show the gate and CI run link in notice and history without changing the title or widening the page',
+        actual: [
+          await page.title(),
+          await page.evaluate(() => document.body.scrollWidth <= innerWidth),
+          await ciLinks.count(),
+          await ciLinks.first().getAttribute('href'),
+          await ciLinks.first().getAttribute('target'),
+          await ciLinks.first().getAttribute('rel'),
+          await page.getByText('personal-ready', { exact: true }).count(),
+        ],
+        expected: ['sky · About Sky', true, 2, ciRunUrl, '_blank', 'noreferrer', 2],
       })
       await capture('about-sky-mobile-plan')
       await page.getByRole('button', { name: 'Dismiss', exact: true }).click()

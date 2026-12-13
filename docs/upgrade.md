@@ -34,9 +34,13 @@ sky upgrade:settings --mode autonomous --migrate
   Background sync and polling leave the timer alone.
   If someone returns during preparation, Sky defers the update.
   A missed night waits for the next eligible night.
+  Personal updates wait for the full CI gate (`personal-ready`).
 - **Autonomous** asks Git for the SHA of `main` every 60 seconds.
   A push usually becomes visible at the next check.
-  CI, review, rehearsal and work in progress determine when it can go live.
+  Headless installations running autonomous mode can update once the core and security CI gate (`autonomous-ready`)
+  passes, while longer web browser and VS Code extension tests finish.
+  Non-headless installations still wait for `personal-ready`.
+  CI, review, rehearsal and work in progress determine when an update can go live.
   An installation in a VM has its own checkout, notebook, settings and history.
 
 The supervised Sky service runs the scheduler.
@@ -73,11 +77,16 @@ sky upgrade:plan
 sky upgrade
 ```
 
-- `upgrade:check` fetches `origin/main` and reports the installed build, checkpoint, target and any Git blockers.
+- `upgrade:check` fetches `origin/main` and reports the installed build, checkpoint, target, Git blockers and CI gate
+  status.
+  It checks `personal-ready` by default to match manual upgrades, and prints the gate name and GitHub Actions run URL
+  when available.
 - `upgrade:plan` previews edits on a copy and prints a plan ID.
   Use `sky upgrade:plan --id <id>` to inspect a saved plan without another model call.
 - `upgrade` by itself prepares and rehearses a fresh plan without changing live files.
   Review that command's plan ID if you want to apply its result.
+  Manual `upgrade:plan` and `upgrade` always require `personal-ready`, even when reusing a plan cached during an
+  autonomous check.
 
 To approve a particular plan, including its listed notebook changes, run the following with its full ID.
 
@@ -122,7 +131,14 @@ Rollback covers changes made by the updater, so retain your backup for that firs
 - Use a clean, full checkout on `main` with `origin` pointing to `skywrite/sky` on GitHub.
   Preserve local work and reconcile unpublished commits yourself.
   A cached comparison in About Sky is informational.
-  Switching requires a passing GitHub Actions `tests.yml` push run for the exact target SHA.
+  Switching requires a passing gate job from the latest GitHub Actions `tests.yml` push run on `main` for the exact
+  target SHA.
+  Automatic updates on headless installations in autonomous mode use `autonomous-ready`, which covers checks, CLI
+  shards, web tests, protected browser tests and both security scans.
+  Personal installations, non-headless autonomous installations and all manual upgrades require `personal-ready`, which
+  adds the web browser matrix and VS Code extension tests.
+  A cancelled run, failed or skipped gate, missing gate job or API error leaves the installed build in place and reports
+  the gate, commit and run link.
 - Use the [pinned Bun version](INSTALL.md#1-install-bun) with noninteractive Git access.
   Bun changes and local configuration changes need separate attention.
   Stop a service started outside `bin/sky-service` before switching.
@@ -165,5 +181,21 @@ Use `sky upgrade:status` to locate the recovery program and `sky upgrade:rollbac
 If the CLI cannot load, run `bun --no-env-file ~/.sky/upgrades/<checkout-id>/recover.mjs` for the directory containing
 `maintenance.json`.
 Preserve the recovery directory and any conflicting files until the installation has been verified.
+
+## Refreshing CI timing baselines
+
+The `cli` (4 shards) and `web-browser` (8 shards) matrices in `.github/workflows/tests.yml` balance test files using
+committed timing baselines under `.github/test-timings/`.
+Each shard uploads its measured timings as a workflow artifact.
+After a green run, download those artifacts and merge each suite from `src/` when shard balance drifts.
+
+```bash
+bun run test/mergeTimings.ts --suite cli --expected-shards 4 \
+  --out ../.github/test-timings/cli.json /path/to/downloaded-artifacts
+bun run test/mergeTimings.ts --suite web-browser --expected-shards 8 \
+  --out ../.github/test-timings/web-browser.json /path/to/downloaded-artifacts
+```
+
+The script picks the latest attempt for each shard, rejects overlaps or empty shard outputs and writes sorted JSON.
 
 See the [updater design](../src/lib/upgrade/docs/README.md) for the safety checks and interruption boundaries.

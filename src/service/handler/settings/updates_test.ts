@@ -1,8 +1,10 @@
+import * as path from 'node:path'
+import { writeJson } from '#lib/jobs/files.ts'
 import { fixture } from '#lib/upgrade/fixtures.ts'
 import { defaultPolicy, policy } from '#lib/upgrade/state.ts'
 import { notice, report } from '#lib/upgrade/status.ts'
 import { assert, test } from '#test'
-import { createUpdateRoutes } from './updates.ts'
+import { createUpdateRoutes, type UpdateSettings } from './updates.ts'
 
 test('About Sky scopes permissions to this installation and rejects competing settings changes', async () => {
   await fixture(async ({ install }) => {
@@ -73,6 +75,57 @@ test('Dismissing an old notice from a phone cannot hide a newer update result', 
         missing.status,
       ],
       expected: [current?.id, null, 2, 'no-store', 404],
+    })
+  })
+})
+
+test('Update settings forward CI gate metadata and strip untrusted run URLs', async () => {
+  await fixture(async ({ install }) => {
+    const app = createUpdateRoutes(install, true)
+    const runUrl = 'https://github.com/skywrite/sky/actions/runs/123456789'
+    await report(install, 'updated', 'The build and notebook were verified.', 'a'.repeat(40), undefined, {
+      gate: 'autonomous-ready',
+      runUrl,
+    })
+    const initial: UpdateSettings = await (await app.request('/')).json()
+    assert({
+      given: 'an update event recorded with a CI gate and canonical GitHub Actions run URL',
+      should: 'expose gate and runUrl on event, notice and recent history',
+      actual: [
+        initial.event?.gate,
+        initial.event?.runUrl,
+        initial.notice?.gate,
+        initial.notice?.runUrl,
+        initial.recent[0]?.gate,
+        initial.recent[0]?.runUrl,
+      ],
+      expected: ['autonomous-ready', runUrl, 'autonomous-ready', runUrl, 'autonomous-ready', runUrl],
+    })
+
+    const tampered = {
+      id: 'tampered-1',
+      at: initial.event!.at,
+      phase: 'failed',
+      message: 'CI failed.',
+      gate: 'bogus-gate',
+      runUrl: 'https://example.com/skywrite/sky/actions/runs/123456789',
+    }
+    await writeJson(path.join(install.state, 'status.json'), tampered)
+    await writeJson(path.join(install.state, 'notice.json'), tampered)
+    await writeJson(path.join(install.state, 'history.json'), [tampered])
+    const sanitized: UpdateSettings = await (await app.request('/')).json()
+    assert({
+      given: 'stored update events with an unknown gate and non-GitHub run URL',
+      should: 'omit both invalid fields from the Settings API response',
+      actual: [
+        sanitized.event?.gate,
+        sanitized.event?.runUrl,
+        sanitized.notice?.gate,
+        sanitized.notice?.runUrl,
+        sanitized.recent[0]?.gate,
+        sanitized.recent[0]?.runUrl,
+      ],
+      expected: [undefined, undefined, undefined, undefined, undefined, undefined],
     })
   })
 })

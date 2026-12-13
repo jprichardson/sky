@@ -1,4 +1,5 @@
 import { Hono } from 'hono'
+import { validRunUrl } from '#lib/upgrade/ci.ts'
 import { readPlan } from '#lib/upgrade/plan.ts'
 import type { Assessment } from '#lib/upgrade/review.ts'
 import { setPolicy, validPolicy, type Installation, type UpdatePolicy } from '#lib/upgrade/state.ts'
@@ -20,6 +21,23 @@ export interface PlanSummary {
   target: string
 }
 
+function sanitizeEvent(event: UpdateEvent): UpdateEvent {
+  const gate = event.gate === 'autonomous-ready' || event.gate === 'personal-ready' ? event.gate : undefined
+  const runUrl = validRunUrl(event.runUrl)
+  if (gate === event.gate && runUrl === event.runUrl) return event
+  const clean: UpdateEvent = {
+    id: event.id,
+    at: event.at,
+    phase: event.phase,
+    message: event.message,
+  }
+  if (event.target !== undefined) clean.target = event.target
+  if (event.plan !== undefined) clean.plan = event.plan
+  if (gate) clean.gate = gate
+  if (runUrl) clean.runUrl = runUrl
+  return clean
+}
+
 export function createUpdateRoutes(install: Installation, headless: boolean) {
   const app = new Hono()
   const read = async (): Promise<UpdateSettings> => {
@@ -28,9 +46,9 @@ export function createUpdateRoutes(install: Installation, headless: boolean) {
       headless,
       policy: state.policy,
       checkpoint: state.lastMigratedHead,
-      event: state.event,
-      notice: state.notice,
-      recent: (await history(install)).slice(0, 10),
+      event: state.event ? sanitizeEvent(state.event) : null,
+      notice: state.notice ? sanitizeEvent(state.notice) : null,
+      recent: (await history(install)).slice(0, 10).map(sanitizeEvent),
     }
   }
   app.onError((error, c) => c.json({ message: error.message }, 500))

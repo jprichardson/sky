@@ -4,6 +4,51 @@ import type { PlanSummary, UpdateSettings } from '../../../service/handler/setti
 import { Block, mono, OnOff, refusalOf, Row, sinceLabel } from './settingsBlocks.tsx'
 
 const endpoint = '/settings/_api/updates'
+const RUN_URL_RE =
+  /^https:\/\/github\.com\/skywrite\/sky\/actions\/runs\/[1-9]\d*(?:\/(?:attempts\/[1-9]\d*|job\/[1-9]\d*))?$/
+
+function safeRunUrl(url?: string): string | undefined {
+  if (!url) return undefined
+  try {
+    const parsed = new URL(url)
+    if (parsed.origin !== 'https://github.com' || parsed.username || parsed.password || parsed.search || parsed.hash)
+      return undefined
+    return RUN_URL_RE.test(parsed.toString()) ? parsed.toString() : undefined
+  } catch {
+    return undefined
+  }
+}
+
+function displayMessage(message: string, runUrl?: string): string {
+  if (!runUrl) return message
+  const suffix = ` (${runUrl})`
+  return message.endsWith(suffix) ? message.slice(0, -suffix.length) : message
+}
+
+function EventMeta({ gate, runUrl, prefix }: { gate?: string; runUrl?: string; prefix?: string }) {
+  const safeUrl = safeRunUrl(runUrl)
+  if (!prefix && !gate && !safeUrl) return null
+  const items = (
+    <>
+      {prefix}
+      {gate && (
+        <>
+          {prefix && ' · '}
+          {mono(gate)}
+        </>
+      )}
+      {safeUrl && (
+        <>
+          {(prefix || gate) && ' · '}
+          <a href={safeUrl} target="_blank" rel="noreferrer" style={{ color: 'var(--sky-accent)' }}>
+            View CI run
+          </a>
+        </>
+      )}
+    </>
+  )
+  return prefix ? items : <span className="sky-set-line">{items}</span>
+}
 
 function PlanDetails({ id }: { id: string }) {
   const [open, setOpen] = useState(false)
@@ -87,9 +132,12 @@ export function AutomaticUpdates() {
   const autonomous = enabled ? policy.mode === 'autonomous' : headless
   const label = autonomous ? 'Update between assignments' : 'Update overnight'
   const detail = autonomous
-    ? 'Check main every minute. Install after the build passes its checks and work finishes.'
-    : 'Check once between 10 pm and 4 am after more than three hours away, before you start the new notebook day.'
+    ? headless
+      ? 'Check main every minute. Install after core and security CI (autonomous-ready) passes and work finishes.'
+      : 'Check main every minute. Install after the full CI suite (personal-ready) passes and work finishes.'
+    : 'Check once between 10 pm and 4 am after more than three hours away, before you start the new notebook day. Installs wait for the full CI suite (personal-ready).'
   const latest = notice ?? event
+  const latestRunUrl = safeRunUrl(latest?.runUrl)
   async function change(automatic: boolean, migrate: boolean, dismiss?: string) {
     setSaving(true)
     setError(undefined)
@@ -148,7 +196,8 @@ export function AutomaticUpdates() {
             label={notice ? 'Update notice' : 'Latest activity'}
             sub={
               <div style={{ overflowWrap: 'anywhere' }}>
-                {latest.message}
+                {displayMessage(latest.message, latestRunUrl)}
+                <EventMeta gate={latest.gate} runUrl={latestRunUrl} />
                 {latest.phase === 'blocked' && latest.plan && <PlanDetails key={latest.plan} id={latest.plan} />}
               </div>
             }
@@ -175,14 +224,23 @@ export function AutomaticUpdates() {
             </Button>
           </Row>
           {showHistory &&
-            recent.map((entry, index) => (
-              <Row
-                key={entry.id}
-                label={<span style={{ overflowWrap: 'anywhere' }}>{entry.message}</span>}
-                sub={sinceLabel(entry.at)}
-                last={index === recent.length - 1}
-              />
-            ))}
+            recent.map((entry, index) => {
+              const runUrl = safeRunUrl(entry.runUrl)
+              return (
+                <Row
+                  key={entry.id}
+                  label={<span style={{ overflowWrap: 'anywhere' }}>{displayMessage(entry.message, runUrl)}</span>}
+                  sub={
+                    entry.gate || runUrl ? (
+                      <EventMeta prefix={sinceLabel(entry.at)} gate={entry.gate} runUrl={runUrl} />
+                    ) : (
+                      sinceLabel(entry.at)
+                    )
+                  }
+                  last={index === recent.length - 1}
+                />
+              )
+            })}
         </Block>
       )}
     </>
