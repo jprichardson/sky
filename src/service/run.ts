@@ -233,7 +233,7 @@ const server = createServer({
   meetings: createMeetingsHost(config, () => server.markdownStore, store),
   automations: createAutomationsHost(config, env.toObject()),
   outbox: createOutboxHost(config, env.toObject()),
-  extensions: createExtensionsHost(config, env.toObject()),
+  extensions: createExtensionsHost(config, env.toObject(), () => reload.request('extensions reloaded')),
   workstreams: createWorkstreamsHost(config),
   dayReview,
   needsResponse,

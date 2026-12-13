@@ -9,6 +9,7 @@ import type { OutputHandler } from '#commands/lib/output/OutputHandler.ts'
 import { setExtensionEnabled } from '#lib/extensions/install.ts'
 import { EXTENSIONS_DIR, listInstalled } from '#lib/extensions/installed.ts'
 import type * as Config from '#shared/config.ts'
+import { hold } from '../../activity.ts'
 import type { ExtensionRoutesOptions, ExtensionRow, ExtensionRunAnswer } from './routes.ts'
 
 /** How long a screen's command may run before the page is told it did not finish. */
@@ -22,7 +23,11 @@ class CapturedOutput extends BufferedOutput {
 }
 
 /** The real machine: the installed extensions on disk, their commands through the command service. */
-export function createExtensionsHost(config: typeof Config, env: Record<string, string>): ExtensionRoutesOptions {
+export function createExtensionsHost(
+  config: typeof Config,
+  env: Record<string, string>,
+  requestReload: () => void,
+): ExtensionRoutesOptions {
   return {
     async list(): Promise<ExtensionRow[]> {
       return (await listInstalled()).map((e) => ({
@@ -56,6 +61,7 @@ export function createExtensionsHost(config: typeof Config, env: Record<string, 
         ),
       )
       const run = (async (): Promise<ExtensionRunAnswer> => {
+        const release = hold(`extension command: ${command}`)
         try {
           const result = await new CommandService(context).run(command, args)
           return {
@@ -66,6 +72,8 @@ export function createExtensionsHost(config: typeof Config, env: Record<string, 
           }
         } catch (error) {
           return { status: 'error', message: (error as Error).message, log: output.getLogs() }
+        } finally {
+          release()
         }
       })()
       return Promise.race([run, tooLong])
@@ -81,6 +89,8 @@ export function createExtensionsHost(config: typeof Config, env: Record<string, 
     async reload() {
       await buildManifest()
       await touchExtensions()
+      // Bun keeps an imported command and its dependencies until this process exits.
+      requestReload()
     },
   }
 }

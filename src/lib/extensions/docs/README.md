@@ -93,9 +93,9 @@ costs only its own screens.
 
 Settings › Extensions lists what is installed, with a switch per extension
 and Reload. Both read the folder again, rebuild the command manifest and
-end in a fresh page, since the screens live in the page's bundle. A command
-file added to an extension's folder is not seen until Reload, or until any
-terminal command refreshes the manifest.
+end in a fresh page, since the screens live in the page's bundle.
+Reload also restarts the service once active work finishes, so edited commands and their imported helpers run the new code.
+A command file added to an extension's folder is discovered when Reload or a terminal command refreshes the manifest.
 
 ## Writing the notebook
 
