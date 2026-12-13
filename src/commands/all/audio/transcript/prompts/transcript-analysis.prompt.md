@@ -1,7 +1,7 @@
 ---
 schema: 0.2.0
 created: 2026-01-13
-updated: 2026-11-27
+updated: 2026-12-13
 description: Analyze transcript for transcription errors and clean-up opportunities
 ---
 
@@ -62,7 +62,7 @@ Keep each issue's `originalText` to the SMALLEST span that contains the error �
 
 ### Auto-fix (confidence: "high") - Applied automatically:
 
-1. **FILLER WORDS**: "um", "uh", "uhh", "umm", "er", "ah", "like" (as filler), "you know", "I mean", "sort of", "kind of" (when meaningless)
+1. **FILLER WORDS**: Only unambiguous non-word fillers of 3+ characters such as `"umm"` or `"uhh"`. Never flag ordinary words or phrases that can carry real meaning elsewhere (`"like"`, `"kind of"`, `"sort of"`, `"I mean"`, `"you know"`) for global removal — every correction applies to all matches in the transcript.
 
 2. **STUTTERS**: Repeated words like "I I I think" → "I think", "the the" → "the"
 

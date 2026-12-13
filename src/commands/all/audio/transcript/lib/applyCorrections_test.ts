@@ -47,6 +47,31 @@ test('applyCorrections() - word boundaries', () => {
   })
 })
 
+test('applyCorrections() - filler removal heals comma and sentence seams', () => {
+  assert({
+    given: 'fillers wrapped in commas, adjacent, trailing before punctuation, or opening a sentence',
+    should: 'never leave double commas, dangling commas, or uncapitalized sentence starts',
+    actual: [
+      applyCorrections('And, you know, I felt stuck.', [make('you know', '')]).text,
+      applyCorrections('First, uhh, uhh, second.', [make('uhh', '')]).text,
+      applyCorrections('I felt stuck, you know.', [make('you know', '')]).text,
+      applyCorrections('You know, it worked.', [make('you know', '')]).text,
+      applyCorrections('Done. You know, we tried.', [make('you know', '')]).text,
+      applyCorrections('So you know, we left.', [make('you know', '')]).text,
+      applyCorrections('We uhh.', [make('uhh', '')]).text,
+    ],
+    expected: [
+      'And, I felt stuck.',
+      'First, second.',
+      'I felt stuck.',
+      'It worked.',
+      'Done. We tried.',
+      'So we left.',
+      'We.',
+    ],
+  })
+})
+
 test('applyCorrections() - case handling', () => {
   const result = applyCorrections('atlus shipped. Atlus won.', [make('Atlus', 'Atlas', 2)])
 

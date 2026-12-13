@@ -16,7 +16,8 @@ import { normalizeTerm } from './dedupeIssues.ts'
  *   alone and not counted.
  * - A whitespace-flexible pass follows for multi-word needles, flexible only
  *   within a line so a needle can never fuse two speaker turns.
- * - An empty correction is a removal and consumes one trailing space.
+ * - An empty correction is a removal that heals surrounding space and comma
+ *   seams so deleted fillers never leave `,,`, `, .`, or dangling commas behind.
  *
  * Safety rules, reported per entry rather than silently skipped:
  * - Needles under 3 characters are refused (too promiscuous to replace blind).
@@ -63,12 +64,64 @@ function bounded(body: string, needle: string): string {
   return lead + body + tail
 }
 
-function patternsFor(needle: string, removal: boolean): RegExp[] {
-  const suffix = removal ? ' ?' : ''
+function patternsFor(needle: string): RegExp[] {
   const exact = bounded(escapeRegex(needle), needle)
   const flexible = bounded(needle.trim().split(/\s+/).map(escapeRegex).join('[^\\S\\n]+'), needle)
   const sources = flexible === exact ? [exact] : [exact, flexible]
-  return sources.map((source) => new RegExp(source + suffix, 'gi'))
+  return sources.map((source) => new RegExp(source, 'gi'))
+}
+
+/**
+ * Remove matches of `pattern` while healing surrounding whitespace and comma seams
+ * so deleting a filler like "you know" never leaves `,,`, `, ,`, `, .`, or a dangling
+ * leading comma behind.
+ */
+function removeMatches(text: string, pattern: RegExp): { text: string; replaced: number } {
+  let out = ''
+  let cursor = 0
+  let replaced = 0
+  for (const match of text.matchAll(pattern)) {
+    const start = match.index
+    if (start < cursor) continue
+    const end = start + match[0].length
+    out += text.slice(cursor, start)
+    const after = text.slice(end)
+    const atSentenceStart = out.length === 0 || /(?:^|[.!?\n])[^\S\n]*$/.test(out)
+    const startedUpper = /^[A-Z]/.test(match[0])
+    let advance = 0
+    let capitalizeNext = false
+
+    const leadingComma = /,[^\S\n]*$/.exec(out)
+    const trailingCommaSpace = /^[^\S\n]*,[^\S\n]*/.exec(after)
+    if (atSentenceStart && trailingCommaSpace) {
+      advance = trailingCommaSpace[0].length
+      capitalizeNext = startedUpper
+    } else if (leadingComma && /^[^\S\n]*,/.test(after)) {
+      // ", you know, " → drop leading comma + space so the single trailing comma stays.
+      out = out.slice(0, -leadingComma[0].length)
+    } else if (leadingComma && /^[^\S\n]*[.!?;:]/.test(after)) {
+      // ", you know." → drop leading comma + space before terminal punctuation.
+      out = out.slice(0, -leadingComma[0].length)
+    } else if (!leadingComma && trailingCommaSpace && (out.length === 0 || /\s$/.test(out))) {
+      // "So you know, we left." → drop trailing comma + space.
+      advance = trailingCommaSpace[0].length
+    } else if (after.startsWith(' ')) {
+      advance = 1
+      capitalizeNext = atSentenceStart && startedUpper
+    } else if (out.endsWith(' ') && (after.length === 0 || /^[.,!?;:\n]/.test(after))) {
+      out = out.slice(0, -1)
+    }
+
+    cursor = end + advance
+    if (capitalizeNext && cursor < text.length && /[a-z]/.test(text[cursor])) {
+      out += text[cursor].toUpperCase()
+      cursor += 1
+    }
+    replaced++
+  }
+  if (replaced === 0) return { text, replaced: 0 }
+  out += text.slice(cursor)
+  return { text: out, replaced }
 }
 
 /**
@@ -78,7 +131,7 @@ function patternsFor(needle: string, removal: boolean): RegExp[] {
  */
 export function countOccurrences(text: string, needle: string): number {
   if (needle.trim().length < MIN_NEEDLE_LENGTH) return 0
-  return text.match(patternsFor(needle, false)[0])?.length ?? 0
+  return text.match(patternsFor(needle)[0])?.length ?? 0
 }
 
 export function applyCorrections(text: string, corrections: CorrectionInput[]): ApplyCorrectionsResult {
@@ -112,18 +165,24 @@ export function applyCorrections(text: string, corrections: CorrectionInput[]): 
   for (const correction of kept) {
     // Spelling confirmed as-is — nothing to change; count instances for the report.
     if (correction.correction === correction.originalText) {
-      const matches = current.match(patternsFor(correction.originalText, false)[0])
+      const matches = current.match(patternsFor(correction.originalText)[0])
       applied.push({ ...correction, replaced: matches?.length ?? 0 })
       continue
     }
 
     let replaced = 0
-    for (const pattern of patternsFor(correction.originalText, correction.correction === '')) {
-      current = current.replace(pattern, (match) => {
-        if (match === correction.correction) return match
-        replaced++
-        return correction.correction
-      })
+    for (const pattern of patternsFor(correction.originalText)) {
+      if (correction.correction === '') {
+        const removed = removeMatches(current, pattern)
+        current = removed.text
+        replaced += removed.replaced
+      } else {
+        current = current.replace(pattern, (match) => {
+          if (match === correction.correction) return match
+          replaced++
+          return correction.correction
+        })
+      }
     }
 
     if (replaced > 0) {
