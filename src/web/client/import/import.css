@@ -37,8 +37,40 @@
   min-width: 0;
 }
 
+.sky-journal-type-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+
 .sky-journal-type-name {
+  flex: 1 1 220px;
   max-width: 320px;
+}
+
+.sky-journal-type-merged,
+.sky-journal-type-fallback {
+  color: var(--sky-dim);
+  font-size: 15px;
+}
+
+.sky-journal-type-unchecked {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  min-height: 36px;
+}
+
+.sky-journal-type-muted {
+  color: var(--sky-text-2);
+  font-size: 16px;
+  font-weight: 500;
+}
+
+.sky-journal-type-target {
+  width: min(260px, 100%);
 }
 
 .sky-journal-types .sky-journal-type-hint {

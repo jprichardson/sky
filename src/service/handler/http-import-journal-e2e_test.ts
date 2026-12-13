@@ -173,12 +173,23 @@ for (const source of ['audio', 'video'] as const)
           })
           const when = types.getByRole('textbox', { name: 'When', exact: true })
           const whenNote = types.locator('.sky-when-note')
-          const create = types.getByRole('button', { name: 'Create journals', exact: true })
+          const create = types.getByRole('button', { name: /^Create /, exact: false })
+          const outcome = types.getByRole('status')
           assert({
             given: 'the type review',
-            should: 'show when the journals are filed, with its weekday and where the time came from',
-            actual: [await when.inputValue(), await whenNote.textContent()],
-            expected: ['2031-03-16 08:00', `Sunday · ${source === 'video' ? 'from the video' : 'suggested'}`],
+            should: 'show when the journals are filed, with its weekday, source, and live journal count',
+            actual: [
+              await when.inputValue(),
+              await whenNote.textContent(),
+              await create.textContent(),
+              await outcome.textContent(),
+            ],
+            expected: [
+              '2031-03-16 08:00',
+              `Sunday · ${source === 'video' ? 'from the video' : 'suggested'}`,
+              'Create 2 journals',
+              'Creates 2 journals: Health, Gratitude. The original recording is kept with every journal.',
+            ],
           })
           await when.fill('Thursday')
           assert({
@@ -195,9 +206,43 @@ for (const source of ['audio', 'video'] as const)
             expected: ['Friday · yours', false],
           })
           await types.getByRole('checkbox', { name: 'Health', exact: true }).uncheck()
+          const healthDestination = types.getByRole('combobox', { name: 'Where Health goes', exact: true })
+          assert({
+            given: 'Health unchecked while Gratitude stays checked',
+            should: 'show inline that Health merges into Gratitude and creates one journal',
+            actual: [await healthDestination.inputValue(), await create.textContent(), await outcome.textContent()],
+            expected: [
+              'Merge into Gratitude',
+              'Create 1 journal',
+              'Creates 1 journal: Gratitude. The original recording is kept with it.',
+            ],
+          })
+          await healthDestination.click()
+          await page.getByRole('option', { name: 'Separate Misc journal', exact: true }).click()
+          assert({
+            given: 'an unchecked topic switched to a separate Misc journal',
+            should: 'reflect both Gratitude and Misc in the live summary and button',
+            actual: [await healthDestination.inputValue(), await create.textContent(), await outcome.textContent()],
+            expected: [
+              'Separate Misc journal',
+              'Create 2 journals',
+              'Creates 2 journals: Gratitude, Misc. The original recording is kept with every journal.',
+            ],
+          })
+          await types.getByRole('button', { name: 'Keep as one journal', exact: true }).click()
+          assert({
+            given: 'Keep as one journal clicked',
+            should: 'fold unchecked topics back into the checked journal type',
+            actual: [await healthDestination.inputValue(), await create.textContent(), await outcome.textContent()],
+            expected: [
+              'Merge into Gratitude',
+              'Create 1 journal',
+              'Creates 1 journal: Gratitude. The original recording is kept with it.',
+            ],
+          })
           const customType = types.getByRole('combobox', { name: 'Journal type for Gratitude', exact: true })
           await customType.fill('')
-          await types.getByRole('button', { name: 'Create journals', exact: true }).click()
+          await create.click()
           await types
             .getByRole('alert')
             .getByText('Enter a type for each selected journal, or uncheck it.', { exact: true })
@@ -211,9 +256,13 @@ for (const source of ['audio', 'video'] as const)
           await customType.pressSequentially('Atlas Notes')
           assert({
             given: 'the missing type has been entered',
-            should: 'clear the validation message without discarding the edit',
-            actual: [await types.getByRole('alert').count(), await customType.inputValue()],
-            expected: [0, 'Atlas Notes'],
+            should: 'clear the validation message and update merged destinations live',
+            actual: [
+              await types.getByRole('alert').count(),
+              await customType.inputValue(),
+              await healthDestination.inputValue(),
+            ],
+            expected: [0, 'Atlas Notes', 'Merge into Atlas Notes'],
           })
           await types.getByText('Other journal types', { exact: true }).click()
           await types.getByRole('checkbox', { name: 'Leadership', exact: true }).check()
@@ -278,7 +327,11 @@ for (const source of ['audio', 'video'] as const)
             ],
             expected: [
               ['names', 'types'],
-              { values: ['Atlas Notes', 'Health'], when: '2031-03-14 21:30' },
+              {
+                values: ['Atlas Notes', 'Health'],
+                when: '2031-03-14 21:30',
+                assignments: { Health: 'Atlas Notes', Gratitude: 'Atlas Notes' },
+              },
               FILES.map((file) => `/explorer/${file}`),
               ['', ''],
               [FILES],
