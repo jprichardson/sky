@@ -1,6 +1,6 @@
 ---
 created: 2026-09-06
-updated: 2026-11-04
+updated: 2026-12-13
 ---
 
 # Open work
@@ -10,6 +10,8 @@ what it trades. Written when the item is named, not when it is built.
 When an item ships, its file goes, and the subsystem's own docs carry the
 story from there.
 
+- [Automatic updates and notebook migrations](automatic-updates.md) — install Sky without Git and review changes
+  since each notebook's last verified migration, even after skipped or interrupted updates.
 - [Reusable roles for expertise and ongoing responsibility](roles.md) — GTM specialists, COOs, and brand directors
   with reusable methods and memory, assigned within or across workstreams and accessible through conversation.
 - [The client build's retry leaves with Bun's resolver fix](bundle-retry-leaves-with-bun-fix.md) —
