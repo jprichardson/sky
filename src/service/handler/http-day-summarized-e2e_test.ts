@@ -96,7 +96,11 @@ test(
         })
         await page.goto(`${origin}/week`)
         await page.getByRole('button', { name: 'Review Tuesday' }).waitFor()
+        const started = page.waitForResponse(
+          (reply) => reply.request().method() === 'POST' && reply.url().endsWith(`/day/${DAY.addDays(1).ymd}/start`),
+        )
         await page.getByRole('button', { name: 'Start Wednesday' }).click()
+        await started
         assert({
           given: 'Start is explicitly pressed after the review cutoff changes',
           should: 'run Start once and leave the old day file untouched',
