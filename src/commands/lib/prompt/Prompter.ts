@@ -64,6 +64,12 @@ export interface MultiselectAtAnswer {
   values: string[]
   /** `YYYY-MM-DD HH:MM`: the question's own when, unless the person changed it */
   when: string
+  /**
+   * Destination per suggested topic: a journal type name (to keep, rename, or merge
+   * into another type) or `null` to file that topic in a separate `Misc` journal.
+   * Terminal hosts omit this and send only `values`.
+   */
+  assignments?: Record<string, string | null>
 }
 
 /**

@@ -40,7 +40,7 @@ async function fixture(answer: string[] | null = ['Health', 'Gratitude'], kind: 
   const calls: string[] = []
   let review: MultiselectAtPrompt | undefined
   // What the review answers: the picks (null cancels), at its own time unless `when` corrects it.
-  const reply: { answer: string[] | null; when?: string } = { answer }
+  const reply: { answer: string[] | null; when?: string; assignments?: Record<string, string | null> } = { answer }
   const quiet = new UnattendedPrompter()
   const prompt: Prompter = {
     interactive: true,
@@ -53,7 +53,13 @@ async function fixture(answer: string[] | null = ['Health', 'Gratitude'], kind: 
     multiselectAt: async (value) => {
       calls.push('review')
       review = value
-      return reply.answer && { values: reply.answer, when: reply.when ?? value.when }
+      return (
+        reply.answer && {
+          values: reply.answer,
+          when: reply.when ?? value.when,
+          ...(reply.assignments ? { assignments: reply.assignments } : {}),
+        }
+      )
     },
   }
   const context = CommandContext.test(
@@ -281,6 +287,121 @@ test('unchecked topics remain in a separate journal and empty selections preserv
     } finally {
       await rm(f.base, { recursive: true, force: true })
     }
+  }
+})
+
+test('explicit topic assignments merge all sections into one typed journal or route a topic to Misc deterministically', async () => {
+  const merged = await fixture(['Health'])
+  const separateMisc = await fixture(['Health'])
+  try {
+    merged.reply.assignments = { Health: 'Health', Gratitude: 'Health' }
+    merged.models.name = async (entries) => {
+      merged.calls.push('name')
+      assert({
+        given: 'all suggested topics merged into Health',
+        should: 'name one combined entry in spoken order',
+        actual: entries.map((entry) => entry.content),
+        expected: [SECTIONS.map((section) => section.body).join('\n\n')],
+      })
+      return [{ fileName: '0', summary: 'Rested After Sleep Walking And Support' }]
+    }
+    const mergedResult = await fileRecordedJournal(merged.options, merged.models)
+    const mergedFiles = mergedResult.data?.files ?? []
+    const mergedDocs = await Promise.all(
+      mergedFiles.map(async (file) => JournalDocument.fromMarkdown(await readFile(file, 'utf8'))),
+    )
+    assert({
+      given: 'an unchecked topic explicitly merged into Health',
+      should: 'create one Health journal with every section in spoken order and skip re-bucketing',
+      actual: [
+        mergedResult.ok,
+        merged.calls,
+        mergedFiles.map((file) => path.basename(file)),
+        mergedDocs.map((doc) => String(doc.tags)),
+        SECTIONS.every((section) => mergedDocs[0].markdown.includes(section.body)),
+      ],
+      expected: [
+        true,
+        ['organize', 'suggest', 'review', 'name'],
+        ['Health_Rested-After-Sleep-Walking-And-Support.md'],
+        ['Journal/Audio; Journal/Health'],
+        true,
+      ],
+    })
+
+    separateMisc.reply.assignments = { Health: 'Health', Gratitude: null }
+    const miscResult = await fileRecordedJournal(separateMisc.options, separateMisc.models)
+    const miscFiles = miscResult.data?.files ?? []
+    const miscDocs = await Promise.all(
+      miscFiles.map(async (file) => JournalDocument.fromMarkdown(await readFile(file, 'utf8'))),
+    )
+    assert({
+      given: 'an unchecked topic explicitly sent to a separate Misc journal',
+      should: 'create Health and Misc journals deterministically without re-bucketing',
+      actual: [
+        miscResult.ok,
+        separateMisc.calls,
+        miscFiles.map((file) => path.basename(file)),
+        miscDocs.map((doc) => String(doc.tags)),
+      ],
+      expected: [
+        true,
+        ['organize', 'suggest', 'review', 'name'],
+        ['Health_Feeling-Rested-After-Sleep-And-Walking.md', 'Misc_Grateful-For-Help-With-Atlas-Today.md'],
+        ['Journal/Audio; Journal/Health', 'Journal/Audio; Journal/Misc'],
+      ],
+    })
+  } finally {
+    await rm(merged.base, { recursive: true, force: true })
+    await rm(separateMisc.base, { recursive: true, force: true })
+  }
+})
+
+test('adding an extra journal type re-buckets while folding unplaced sections into their assigned type instead of Misc', async () => {
+  const f = await fixture(['Atlas Notes', 'Leadership'])
+  try {
+    f.reply.assignments = { Health: 'Atlas Notes', Gratitude: 'Atlas Notes' }
+    f.models.group = async (_sections, selected) => {
+      f.calls.push(`group:${selected.join(',')}`)
+      return {
+        groups: [
+          { title: 'Leadership', summary: 'Leading on Atlas.', sections: [1] },
+          { title: 'Leftover Rest', summary: 'Sleep and walking.', sections: [0, 2] },
+        ],
+      }
+    }
+    f.models.name = async (entries) => {
+      f.calls.push('name')
+      return entries.map((entry, index) => ({
+        fileName: entry.fileName,
+        summary: index === 0 ? 'Rested Notes For Atlas' : 'Leading With Support',
+      }))
+    }
+    const result = await fileRecordedJournal(f.options, f.models)
+    const files = result.data?.files ?? []
+    const docs = await Promise.all(
+      files.map(async (file) => JournalDocument.fromMarkdown(await readFile(file, 'utf8'))),
+    )
+    assert({
+      given: 'an added Other journal type whose re-bucketing left a Remainder for sections assigned to Atlas Notes',
+      should: 'move those sections into Atlas Notes rather than spawning an unexpected Misc journal',
+      actual: [
+        result.ok,
+        f.calls,
+        files.map((file) => path.basename(file)),
+        docs.map((doc) => String(doc.tags)),
+        SECTIONS.every((section) => docs.filter((doc) => doc.markdown.includes(section.body)).length === 1),
+      ],
+      expected: [
+        true,
+        ['organize', 'suggest', 'review', 'group:Atlas Notes,Leadership', 'name'],
+        ['Atlas-Notes_Rested-Notes-For-Atlas.md', 'Leadership_Leading-With-Support.md'],
+        ['Journal/Audio; Journal/Atlas-Notes', 'Journal/Audio; Journal/Leadership'],
+        true,
+      ],
+    })
+  } finally {
+    await rm(f.base, { recursive: true, force: true })
   }
 })
 

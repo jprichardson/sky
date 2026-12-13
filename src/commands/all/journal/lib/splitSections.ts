@@ -31,12 +31,21 @@ export type EntryGroup = {
 export function mergeGroupsByType(groups: EntryGroup[]): EntryGroup[] {
   const merged = new Map<string, EntryGroup>()
   for (const group of groups) {
-    const key = group.journalType?.replaceAll(' ', '-').toLowerCase() ?? ''
+    const rawKey = group.journalType?.replaceAll(' ', '-').toLowerCase() ?? ''
+    const key = rawKey === 'misc' ? '' : rawKey
+    const normalizedType = key ? group.journalType : undefined
     const prior = merged.get(key)
     if (prior) {
       prior.sections.push(...group.sections)
+      prior.sections.sort((a, b) => a - b)
       prior.summary = [prior.summary, group.summary].filter(Boolean).join(' ')
-    } else merged.set(key, { ...group, sections: [...group.sections] })
+    } else {
+      merged.set(key, {
+        ...group,
+        journalType: normalizedType,
+        sections: [...group.sections].sort((a, b) => a - b),
+      })
+    }
   }
   return [...merged.values()].sort((a, b) => Math.min(...a.sections) - Math.min(...b.sections))
 }

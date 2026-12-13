@@ -3,7 +3,7 @@ import type { TranscriptRun } from '#commands/all/audio/transcript/lib/transcrip
 import { CommandPlatform, CommandResult } from '#commands/mod.ts'
 import type { CommandArgs } from '#commands/mod.ts'
 import { typedWhen } from '#lib/journal/typedWhen.ts'
-import { selectedJournalTypes } from '#lib/journal/typeSelection.ts'
+import { isMiscJournalType, journalTypeAssignments, selectedJournalTypes } from '#lib/journal/typeSelection.ts'
 import { createDayFile } from '#lib/nbfs/createDayFile.ts'
 import { copyToDayAttachments } from '#lib/notebook/attachments.ts'
 import { autoRelMessage, mergeRel, scopeRel } from '#lib/notebook/enrich/autoRel.ts'
@@ -38,6 +38,7 @@ export interface RecordedJournalState {
   menu?: { name: string; count: number }[]
   suggested?: EntryGroup[]
   selected?: string[]
+  assignments?: Record<string, string | null>
   groups?: EntryGroup[]
   named?: boolean
   attachment?: string
@@ -96,6 +97,53 @@ function validGroups(groups: EntryGroup[], count: number) {
   const error = validateGroups(groups, count)
   if (error) throw new Error(`The journal split could not be used (${error}). Retry to organize it again.`)
   return [...groups].sort((a, b) => Math.min(...a.sections) - Math.min(...b.sections))
+}
+
+const typeKey = (name: string) => name.replaceAll(' ', '-').toLowerCase()
+
+/**
+ * When re-bucketing because an extra type was added, fold any unplaced sections
+ * into the checked type the user explicitly assigned their topic to instead of
+ * creating an unexpected Misc journal.
+ */
+function remapRemainder(
+  groups: EntryGroup[],
+  suggested: EntryGroup[],
+  assignments: Record<string, string | null>,
+): EntryGroup[] {
+  const sectionOwner = new Map<number, EntryGroup>()
+  for (const group of suggested) {
+    for (const index of group.sections) sectionOwner.set(index, group)
+  }
+  const output: EntryGroup[] = []
+  for (const group of groups) {
+    if (group.journalType) {
+      output.push(group)
+      continue
+    }
+    const buckets = new Map<string, { type: string | undefined; sections: number[]; summaries: Set<string> }>()
+    for (const index of group.sections) {
+      const owner = sectionOwner.get(index)
+      const ownerKey = owner ? (owner.journalType ?? 'Misc') : undefined
+      const assigned = ownerKey && Object.hasOwn(assignments, ownerKey) ? assignments[ownerKey] : undefined
+      const targetType = assigned && !isMiscJournalType(assigned) ? assigned : undefined
+      const bucketKey = targetType ? typeKey(targetType) : ''
+      const entry = buckets.get(bucketKey) ?? { type: targetType, sections: [], summaries: new Set<string>() }
+      entry.sections.push(index)
+      if (targetType && owner?.summary) entry.summaries.add(owner.summary)
+      else if (group.summary) entry.summaries.add(group.summary)
+      buckets.set(bucketKey, entry)
+    }
+    for (const entry of buckets.values()) {
+      output.push({
+        title: entry.type ?? group.title,
+        summary: [...entry.summaries].join(' ') || group.summary,
+        sections: entry.sections,
+        journalType: entry.type,
+      })
+    }
+  }
+  return output
 }
 
 /** What is saved beside the entries: the recording, or the transcript that stands in for one. */
@@ -191,35 +239,43 @@ export async function fileRecordedJournal(
               await persist()
             }
             if (!capture.selected) {
+              const hasTyped = capture.suggested.some((group) => Boolean(group.journalType))
+              const hasUntyped = capture.suggested.some((group) => !group.journalType)
               const initial =
                 options.split === 'auto'
-                  ? [...new Set(capture.suggested.flatMap((group) => (group.journalType ? [group.journalType] : [])))]
+                  ? hasTyped
+                    ? [...new Set(capture.suggested.map((group) => group.journalType ?? 'Misc'))]
+                    : []
                   : options.split
                       .split(',')
                       .map((type) => type.trim())
                       .filter(Boolean)
               if (options.reviewTypes && context.prompt.interactive) {
-                const suggested = new Set(initial)
-                const choices = [...capture.menu].sort(
-                  (a, b) => Number(suggested.has(b.name)) - Number(suggested.has(a.name)),
+                const menu =
+                  hasTyped && hasUntyped && !capture.menu.some((entry) => typeKey(entry.name) === 'misc')
+                    ? [...capture.menu, { name: 'Misc', count: 0 }]
+                    : capture.menu
+                const order = new Map(initial.map((name, index) => [name, index]))
+                const choices = [...menu].sort(
+                  (a, b) =>
+                    (order.get(a.name) ?? Number.MAX_SAFE_INTEGER) - (order.get(b.name) ?? Number.MAX_SAFE_INTEGER),
                 )
+                const choiceNames = choices.map(({ name }) => name)
                 const answer = await context.prompt.multiselectAt({
                   message: 'Choose journal types',
                   initial,
                   options: choices.map(({ name }) => ({
                     value: name,
                     label: name.replaceAll('-', ' '),
-                    hint: capture.suggested!.find((group) => group.journalType === name)?.summary,
+                    hint: capture.suggested!.find((group) => (group.journalType ?? 'Misc') === name)?.summary,
                   })),
                   when: capture.when,
                   whenNote: capture.whenStated ? 'yours' : (options.whenNote ?? 'suggested'),
                 })
                 signal?.throwIfAborted()
                 if (answer === null) throw new Error('Journal type selection was cancelled. Start again to continue.')
-                const selected = selectedJournalTypes(
-                  answer.values,
-                  choices.map(({ name }) => name),
-                )
+                const selected = selectedJournalTypes(answer.values, choiceNames)
+                const assignments = journalTypeAssignments(answer.assignments, choiceNames)
                 const when = typedWhen(answer.when)
                 if (when === null)
                   throw new Error(
@@ -230,14 +286,64 @@ export async function fileRecordedJournal(
                   capture.whenStated = true
                 }
                 capture.selected = selected
+                capture.assignments = assignments
               } else capture.selected = initial
               await persist()
             }
             const detected = [
               ...new Set(capture.suggested.flatMap((group) => (group.journalType ? [group.journalType] : []))),
             ]
-            if (!capture.selected.length) capture.groups = whole('Misc')
-            else if (
+            if (!capture.selected.length) {
+              capture.groups = whole('Misc')
+            } else if (capture.assignments) {
+              const assignedKeys = new Set<string>()
+              let coveredAllSuggested = capture.suggested.length > 0
+              for (const group of capture.suggested) {
+                const ownerKey = group.journalType ?? 'Misc'
+                if (!Object.hasOwn(capture.assignments, ownerKey)) {
+                  coveredAllSuggested = false
+                  continue
+                }
+                const destination = capture.assignments[ownerKey]
+                if (!isMiscJournalType(destination)) assignedKeys.add(typeKey(destination!))
+              }
+              const buckets = capture.selected.filter((type) => !isMiscJournalType(type))
+              const extraSelected = buckets.filter((type) => !assignedKeys.has(typeKey(type)))
+              if (coveredAllSuggested && extraSelected.length === 0) {
+                const mapped = capture.suggested.map((group) => {
+                  const ownerKey = group.journalType ?? 'Misc'
+                  const destination = capture.assignments![ownerKey]
+                  const journalType = isMiscJournalType(destination) ? undefined : destination!
+                  return {
+                    ...group,
+                    journalType,
+                    title:
+                      group.journalType && journalType === group.journalType
+                        ? group.title
+                        : (journalType ?? group.title),
+                  }
+                })
+                capture.groups = mergeGroupsByType(validGroups(mapped, sections.length))
+                if (capture.groups.length === 1 && capture.groups[0].sections.length === sections.length) {
+                  capture.groups[0].title = capture.recording.title || capture.groups[0].title
+                }
+              } else if (!buckets.length) {
+                capture.groups = whole('Misc')
+              } else {
+                const grouped = await dependencies.group(
+                  sections,
+                  buckets,
+                  sections.reduce((sum, section) => sum + section.words, 0),
+                  await ownerName(config.FILE_ABOUT_ME),
+                )
+                if (grouped.error) throw new Error(grouped.error)
+                const typed = validGroups(grouped.groups, sections.length).map((group) => ({
+                  ...group,
+                  journalType: buckets.find((type) => type.toLowerCase() === group.title.toLowerCase()),
+                }))
+                capture.groups = mergeGroupsByType(remapRemainder(typed, capture.suggested, capture.assignments))
+              }
+            } else if (
               capture.selected.length === detected.length &&
               detected.every((type) => capture.selected!.includes(type))
             ) {

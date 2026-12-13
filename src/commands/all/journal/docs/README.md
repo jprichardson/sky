@@ -1,6 +1,6 @@
 ---
 created: 2026-09-28
-updated: 2026-11-16
+updated: 2026-12-13
 ---
 
 # Recorded journals
@@ -16,8 +16,9 @@ and its entries carry `Journal/Transcript` where recordings carry `Journal/Audio
 Video journals review suggested types by default
 on the CLI too, after extracting and cleaning their audio.
 Suggestions are checked, existing custom types and new-notebook defaults are
-available, and an unchecked topic stays in the remainder entry. Selecting no
-types keeps one complete entry.
+available, and unchecking a suggested topic merges it into another checked type
+(defaulting to the preceding checked topic) or routes it to a separate `Misc`
+journal. Selecting no types keeps one complete `Misc` entry.
 
 `recordedSections.ts` asks for section boundaries as exact opening phrases and
 slices the corrected text in code. A boundary that cannot be located fails

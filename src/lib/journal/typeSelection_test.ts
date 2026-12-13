@@ -1,5 +1,5 @@
 import { assert, test } from '#test'
-import { selectedJournalTypes } from './typeSelection.ts'
+import { isMiscJournalType, journalTypeAssignments, selectedJournalTypes } from './typeSelection.ts'
 
 test('journal type review accepts new names, reuses existing spellings, and merges equivalent selections', () => {
   assert({
@@ -13,6 +13,30 @@ test('journal type review accepts new names, reuses existing spellings, and merg
     should: 'allow the existing whole-recording fallback',
     actual: selectedJournalTypes([], ['Widget-Notes']),
     expected: [],
+  })
+})
+
+test('journal type assignments canonicalize destinations and map Misc to null', () => {
+  assert({
+    given: 'per-topic destinations including a merge, a canonical spelling, and Misc',
+    should: 'normalize each destination and represent Misc as null',
+    actual: [
+      journalTypeAssignments(undefined, ['Widget-Notes']),
+      journalTypeAssignments(
+        { Health: 'widget notes', Gratitude: '  Atlas Notes ', Leadership: 'misc', Travel: null },
+        ['Widget-Notes'],
+      ),
+      isMiscJournalType('Misc'),
+      isMiscJournalType(null),
+      isMiscJournalType('Health'),
+    ],
+    expected: [
+      undefined,
+      { Health: 'Widget-Notes', Gratitude: 'Atlas Notes', Leadership: null, Travel: null },
+      true,
+      true,
+      false,
+    ],
   })
 })
 

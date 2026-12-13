@@ -3,9 +3,9 @@ import { buildEntryMarkdown, mergeGroupsByType, parseSectionedBody, validateGrou
 
 test('returning types and unclassified sections become one entry each', () => {
   const groups = mergeGroupsByType([
-    { title: 'Sleep', summary: 'Rested.', journalType: 'Health', sections: [0] },
-    { title: 'A thought', summary: 'A tangent.', sections: [1] },
-    { title: 'Walking', summary: 'Walked.', journalType: 'Health', sections: [2] },
+    { title: 'Sleep', summary: 'Rested.', journalType: 'Health', sections: [2] },
+    { title: 'A thought', summary: 'A tangent.', journalType: 'Misc', sections: [1] },
+    { title: 'Walking', summary: 'Walked.', journalType: 'Health', sections: [0] },
     { title: 'Another thought', summary: 'Another tangent.', sections: [3] },
   ])
   assert({
