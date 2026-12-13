@@ -48,7 +48,19 @@ const INSTALL_ICONS = ['icon-192.png', 'icon-512.png']
 export const APP_ICONS = [TAB_ICON, HOME_ICON, ...INSTALL_ICONS]
 export const APP_ICONS_DIR = path.join(__dirname, 'icon')
 
-/** What a phone or browser reads to install Sky as an app of its own, served at /manifest.webmanifest. */
+/**
+ * What a phone or browser reads to install Sky as an app of its own, served at /manifest.webmanifest.
+ *
+ * Check now and then whether phones have the Web Install API. With it a page shows an Install button
+ * of its own (an `<install>` tag, or `navigator.install()`) pointed at this manifest, and Sky could
+ * offer one on the phone. As of 2026-12-13 only Chrome and Edge 158 on a computer have it:
+ *
+ * - Android: Chrome promises it "later", with no date. https://chromestatus.com/feature/5183481574850560
+ * - iPhone: WebKit opposes it, so installing stays Share, then Add to Home Screen.
+ *   https://github.com/WebKit/standards-positions/issues/463
+ *
+ * Trust those two pages over MDN's table, which today marks Chrome on Android as having it.
+ */
 export const APP_MANIFEST = {
   name: 'Sky',
   short_name: 'Sky',
