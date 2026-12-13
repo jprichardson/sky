@@ -1,6 +1,6 @@
 ---
 created: 2026-09-03
-updated: 2026-12-12
+updated: 2026-12-13
 ---
 
 # The web app's shell and client
@@ -278,9 +278,9 @@ The note `2026-11-26-the-phone-gets-a-bar.md` tells why the drawer went.
 
 A phone, or a second computer, opens Sky from the Mac that runs it.
 On a plane, or with the Mac asleep, nothing answers, and without a saved copy the app does not open at all.
-A service worker keeps the last shell, script, and stylesheet the Mac served, and the Mac's last answer to each
-thing a page read, and hands them back then.
-`client/offline/worker.ts` is the worker; `savedApp.ts` beside it holds the rule.
+A service worker keeps one complete app and the last answers from the Mac.
+`client/offline/worker.ts` owns browser storage and `savedApp.ts` decides when to use it.
+See the [host upgrade protocol](../../lib/upgrade/docs/README.md) for the checks before a server switch.
 
 - **The app is kept.** The shell at `/` and the two files it loads.
   Every page starts from the same shell, so that one copy stands in for any page's address, and the client routes as usual.
@@ -297,10 +297,14 @@ thing a page read, and hands them back then.
   Pictures, sound, streams of events and parts of files, which the worker leaves to the browser.
 - **A first visit is enough.** The worker reads the open day once as it starts, and a page that a worker has just
   taken over asks again for the reads it had already made (`register.ts`), because none of them passed the worker.
-- **The Mac's answer wins.** The script has one fixed address and is rebuilt when the client's source changes.
-  A copy handed out first would be an older app.
-  The copy stands in only when a request fails, or when the Mac stays silent.
-  Most answers come within a second, and then no copy is looked at and nothing else is asked.
+- **The app changes as a unit.** The shell, script, stylesheet and service worker share a build ID.
+  Installing a worker stages the files under its own cache name and checks that every reply has that build ID.
+  A failed download leaves the active cache in place.
+  Deep links use the active worker's shell, while other HTML responses pass through.
+  The browser activates the replacement once every old page closes.
+  Only then can Sky retire the old app cache.
+- **Notebook reads prefer the Mac's answer.** A saved answer stands in when a request fails, the Mac remains silent,
+  or the service temporarily pauses requests for an upgrade.
 - **Slow is not gone.** A time limit on the request itself cannot tell a sleeping Mac from one that is rebuilding the
   script or writing a long document.
   Past that second the worker sends a small request beside the real one, for the manifest, and gives up only when
@@ -357,19 +361,21 @@ There is no copy of the notebook to merge, and no second place that knows how a 
   The Mac's answer, or its saved copy, is never edited, so a change that is sent, taken back or refused simply stops
   being laid over.
   A row that waits says so, the header line counts them, and Undo takes a change back by dropping it from the list.
-- **Sent.** `client/day/sendWaiting.ts` runs when the Mac itself answers with a day, one sender at a time across tabs.
-  Changes go in the order they were made, each as the request the page makes when connected.
-  The Mac finds a row by its words and a fingerprint of that one row, so a tick lands though the rest of the day
-  changed, and is refused only when that row changed or the day has its summary.
-  A new row's id is its request id, by which the Mac answers a repeat without adding twice while it remembers the
-  request; past that, a repeated row is preferred to a lost one.
-  A row ticked before it could be sent is added, then ticked by the address the Mac gave it.
-- **Stopped, not dropped.** No answer, or a server in trouble, stops the send and everything left keeps waiting.
-  An iPhone web app cannot send while it is closed, so the send happens the next time Sky is open and in reach.
-- **Refused.** A change the Mac refuses is kept, marked with why, and `WaitingProblems.tsx` names it on the day
-  until the person dismisses it; a new row for a day that got its summary can go to today instead.
-  The one change dropped without a word is one the day already shows: it landed with its answer lost, or the same
-  thing was done on the Mac.
+- **Delivery.** `client/day/sendWaiting.ts` retries when a live day arrives, on page return and on reconnection.
+  Where supported, Background Sync can also send changes with the page closed.
+  One sender at a time runs across pages and workers.
+  It checks the server API and supported queue versions, then uses the original request ID for every retry.
+  Legacy entries without version information are version 1.
+  A tick on a new row follows the confirmed addition as a separate operation.
+- **Confirmation.** The day write lock protects a durable receipt for each operation and request ID.
+  A repeat with the same payload gets the latest day without applying the change twice.
+  Only a matching acknowledgment and day can retire the sent version of a change.
+  If another tab edited the pending change, its newer version stays queued.
+- **Review.** Connection failures leave changes waiting.
+  A refusal, conflicting request ID or interrupted receipt stays available to its owner.
+  `WaitingProblems.tsx` shows refused changes.
+  `SavedChangesProblem.tsx` offers a copy of a damaged or unsupported queue.
+  App cache rotation never touches the queue, drafts or attachments.
 
 ## Typography
 

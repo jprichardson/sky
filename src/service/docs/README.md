@@ -1,6 +1,6 @@
 ---
 created: 2026-09-05
-updated: 2026-12-12
+updated: 2026-12-13
 ---
 
 # The service process
@@ -15,6 +15,9 @@ On [Linux](../../../docs/INSTALL.md#headless-linux), systemd supervises the laun
 The launcher handles exit code 3 itself so a code refresh leaves running workers alone.
 It can also run in the foreground without systemd.
 Linux notebook watchers poll metadata because recursive Bun file watches can miss changes under load.
+
+During a [Git upgrade](../../lib/upgrade/docs/README.md), the launcher also waits for a verified checkout.
+Only a service that was running before the switch needs to confirm its new startup before writes resume.
 
 ## Restarts wait for idle
 

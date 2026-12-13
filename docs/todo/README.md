@@ -10,8 +10,8 @@ what it trades. Written when the item is named, not when it is built.
 When an item ships, its file goes, and the subsystem's own docs carry the
 story from there.
 
-- [Automatic updates and notebook migrations](automatic-updates.md) — install Sky without Git and review changes
-  since each notebook's last verified migration, even after skipped or interrupted updates.
+- [Updating Sky without Git](automatic-updates.md) — distribute signed builds with enough source history to
+  review migrations for a notebook that skipped releases.
 - [Roles and agents](roles-and-agents.md) — what Sky can already do unattended and how to test one isolated agent
   that takes a press release from an incoming request to final human review.
 - [The client build's retry leaves with Bun's resolver fix](bundle-retry-leaves-with-bun-fix.md) —

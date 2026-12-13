@@ -1,6 +1,6 @@
 ---
 created: 2026-07-28
-updated: 2026-12-12
+updated: 2026-12-13
 ---
 
 # Installing Sky
@@ -22,27 +22,8 @@ Use a dedicated Linux user or VM to give Sky its own notebook, accounts and sett
 The CLI, web app, file watcher and scheduled commands run without a desktop session.
 Commands that depend on Apple apps, Mac idle detection or interactive editing still need a desktop.
 
-For a local test with Lima, create a guest without mounting your home directory.
-Run this command on the Mac.
-
-```bash
-limactl start --name=sky-test --mount-none --containerd=none template:ubuntu-24.04
-```
-
-To test local changes before pushing them, run this optional step at the root of your checkout on the Mac.
-It copies the app sources and lockfiles into a new directory and leaves gitignored files such as `src/.env` behind.
-
-```bash
-git ls-files -z --cached --others --exclude-standard -- bin services packages src .bun-version bun.lock package.json |
-  COPYFILE_DISABLE=1 tar --no-mac-metadata --no-xattrs -czf - --null -T - |
-  limactl shell --workdir=/tmp sky-test bash -ec 'mkdir ~/sky-app && tar -xzf - -C ~/sky-app'
-```
-
-Open a guest shell and run the rest of the Linux instructions there.
-
-```bash
-limactl shell --workdir=/tmp sky-test
-```
+For an isolated test in SmolVM, open a guest shell without sharing the host's home directory.
+Install a full Git checkout inside the guest so the updater can compare the guest's own history.
 
 On Ubuntu 24.04, install the runtime and use a separate directory for the code.
 If you already have the source, use that checkout in place of the clone.
@@ -72,7 +53,7 @@ curl -fsS --retry 10 --retry-connrefused --retry-delay 1 http://127.0.0.1:10000/
 ```
 
 The service should show as running, and the two clocks should agree.
-Open [Today](http://127.0.0.1:10000/) through Lima's localhost forwarding or an SSH tunnel.
+Open [Today](http://127.0.0.1:10000/) through a forwarded port or an SSH tunnel.
 Sky listens on loopback.
 Without a systemd user session, run `~/sky-app/bin/sky-service` in the foreground in place of the two service commands.
 
@@ -449,15 +430,17 @@ scanner only reads the folder at startup. Details and troubleshooting in
 
 ## Updating
 
+Click the Sky icon to compare your checkout with `origin/main` and choose automatic update permissions.
+You can also check and preview the changes from a terminal.
+
 ```bash
-cd ~/sky-app && git pull
-cd src && bun install --frozen-lockfile
-sky cli:commands --rebuild
-sky services sky-service --restart   # only if you run the service
+sky upgrade:check
+sky upgrade:plan
 ```
 
-The manifest rebuild matters: commands are discovered by file path and cached, so a pull
-that adds or renames commands needs the cache refreshed.
+The [upgrade guide](upgrade.md) covers first-time setup, execution, recovery and updating without the service.
+Choose overnight updates for a personal Mac and updates between assignments for a dedicated headless installation.
+Each notebook has its own verification history.
 
 ## Uninstalling
 
