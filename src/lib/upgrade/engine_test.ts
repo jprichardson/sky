@@ -1,0 +1,621 @@
+import { spawn, type ChildProcess } from 'node:child_process'
+import { once } from 'node:events'
+import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
+import * as path from 'node:path'
+import { setTimeout as delay } from 'node:timers/promises'
+import { writeJson } from '#lib/jobs/files.ts'
+import { runCommand } from '#lib/sys/mod.ts'
+import Document from '#shared/models/Markdown/Document/mod.ts'
+import { dayFile } from '#shared/nbfs/mod.ts'
+import { assert, test } from '#test'
+import { PlainDate, ZonedDateTime } from '#universal/dates/nbdt/mod.ts'
+import { manual, manualRollback, type EngineTools } from './engine.ts'
+import { advance, fixture, note, problem, source, type Fixture } from './fixtures.ts'
+import { closeGate, participate, participants, paused, pausePath } from './gate.ts'
+import { gitText } from './git.ts'
+import { scan } from './notebook.ts'
+import { rehearse } from './plan.ts'
+import { parsedRecord } from './probe.ts'
+import { prepareRescue, rescueFile } from './safety.ts'
+import { clock, nextPoll, tick, schedulerTools, interaction, type SchedulerTools } from './schedule.ts'
+import { snapshot, snapshotDir } from './snapshot.ts'
+import { checkpoint, recordCheckpoint } from './state.ts'
+import { setPolicy } from './state.ts'
+import { status } from './status.ts'
+import { applySnapshot, journal, reconcile } from './transaction.ts'
+
+const body = '# A record\nKeep these words.\n'
+const oldName = 'streaks/Atlas.md'
+const newName = 'habits/Atlas.md'
+const contents = (book: string, name: string) => readFile(path.join(book, name), 'utf8')
+
+const at = (time: string, date = '2030-01-02') => new ZonedDateTime({ time, date, timezone: 'UTC' })
+
+test('The launch decision uses the started day in the selected notebook', async () => {
+  await fixture(async ({ install }) => {
+    const now = at('01:30')
+    const time = { ...clock, now: () => now, idle: async () => 4 * 3_600_000 }
+    const settings = { mode: 'personal', migrate: false } as const
+    const day = async (ymd: string) =>
+      note(
+        install.notebook,
+        path.join('time', dayFile(new PlainDate(ymd))),
+        `---\nstarted: 08:00\ntz: UTC\n---\n\n# **${ymd} - ${new PlainDate(ymd).dayShort}**\n`,
+      )
+    await day('2030-01-01')
+    const allowed = await nextPoll(install, settings, time)
+    const unknown = await nextPoll(install, settings, { ...time, idle: async () => null })
+    await note(
+      install.notebook,
+      path.join('time', dayFile('2030-01-02')),
+      '---\nstarted: 08:00\ntz: UTC\n---\n\n# Incomplete\n',
+    )
+    const invalid = await nextPoll(install, settings, time)
+    await day('2030-01-02')
+    const started = await nextPoll(install, settings, time)
+    assert({
+      given: 'the previous notebook day, an unavailable idle signal and an unreadable or already started day',
+      should: 'start the updater only for the first case',
+      actual: [allowed, unknown, invalid, started],
+      expected: [{ night: '2030-01-02' }, null, null, null],
+    })
+  })
+})
+
+test('Personal scheduling does no daytime discovery and checks only once per eligible night', async () => {
+  await fixture(async ({ install, base }) => {
+    let now = at('12:00')
+    let idle = 4 * 3_600_000
+    let started = new PlainDate('2030-01-01')
+    let checks = 0
+    let remotes = 0
+    const tools: SchedulerTools = {
+      ...schedulerTools,
+      time: { now: () => now, idle: async () => idle, started: async () => started },
+      remote: async () => {
+        remotes++
+        return base
+      },
+      check: async (...args) => {
+        checks++
+        return schedulerTools.check(...args)
+      },
+    }
+    await recordCheckpoint(install, base)
+    await tick(install, tools)
+    await setPolicy(install, { mode: 'personal', migrate: false })
+    await tick(install, tools)
+    now = at('00:15')
+    idle = 3 * 3_600_000
+    await tick(install, tools)
+    idle++
+    started = now.plainDateTime.plainDate
+    await tick(install, tools)
+    started = started.addDays(-1)
+    await interaction(install, now.epochMilliseconds)
+    await tick(install, tools)
+    now = at('03:15')
+    await tick(install, tools)
+    assert({
+      given: 'daytime, exactly three hours idle, a started day or recent phone input',
+      should: 'never contact origin',
+      actual: [checks, remotes],
+      expected: [0, 0],
+    })
+    now = at('03:16')
+    await Promise.all([tick(install, tools), tick(install, tools)])
+    now = at('03:30')
+    await tick(install, tools)
+    now = at('04:00', '2030-01-03')
+    await tick(install, tools)
+    assert({
+      given: 'two schedulers, a night and the next morning',
+      should: 'check just once overnight',
+      actual: [
+        checks,
+        remotes,
+        await nextPoll(install, { mode: 'personal', migrate: false }, { ...tools.time, now: () => at('03:45') }),
+      ],
+      expected: [1, 0, null],
+    })
+  })
+})
+
+test('Personal scheduling stops when a person returns during rehearsal', { timeout: 20000 }, async () => {
+  await fixture(async (input) => {
+    const { install, base } = input
+    const { tools } = await setup(input)
+    await setPolicy(install, { mode: 'personal', migrate: true })
+    const now = at('01:30')
+    const build = tools.builds.prepare
+    tools.builds.prepare = async (candidate) => {
+      await build(candidate)
+      await interaction(install, now.epochMilliseconds)
+    }
+    await tick(install, {
+      ...schedulerTools,
+      ...tools,
+      time: { now: () => now, idle: async () => 4 * 3_600_000, started: async () => new PlainDate('2030-01-01') },
+    })
+    assert({
+      given: 'the phone becomes active before writes',
+      should: 'defer without touching the live installation',
+      actual: [
+        (await status(install)).event?.phase,
+        await checkpoint(install),
+        await gitText(install.code, 'rev-parse', 'HEAD'),
+        paused(install.root),
+      ],
+      expected: ['deferred', base, base, false],
+    })
+  })
+})
+
+test(
+  'Autonomous scheduling discovers per minute and switches only between assignments',
+  { timeout: 30000 },
+  async () => {
+    await fixture(async (input) => {
+      const { install, base } = input
+      const { tools, target } = await setup(input)
+      await setPolicy(install, { mode: 'autonomous', migrate: true })
+      let minute = 0
+      let checks = 0
+      let polls = 0
+      let reviews = 0
+      const scheduler: SchedulerTools = {
+        ...schedulerTools,
+        ...tools,
+        time: { now: () => at(`13:0${minute}`), idle: async () => null, started: async () => null },
+        remote: async (...args) => {
+          polls++
+          return schedulerTools.remote(...args)
+        },
+        check: async (...args) => {
+          checks++
+          return schedulerTools.check(...args)
+        },
+        model: async (...args) => {
+          reviews++
+          return tools.model!(...args)
+        },
+        ci: async () => (minute === 0 ? 'pending' : 'passed'),
+      }
+      const release = await participate(install.root, 'worker')
+      try {
+        await tick(install, scheduler)
+        await tick(install, scheduler)
+        minute++
+        await tick(install, scheduler)
+        assert({
+          given: 'a new build, pending CI and an active detached worker',
+          should: 'prepare only once and defer the switch',
+          actual: [polls, checks, reviews, await checkpoint(install), (await status(install)).event?.phase],
+          expected: [2, 1, 2, base, 'deferred'],
+        })
+      } finally {
+        release()
+      }
+      minute++
+      await tick(install, scheduler)
+      minute++
+      await tick(install, scheduler)
+      assert({
+        given: 'the next idle interval, then another poll',
+        should: 'apply one approved change and keep subsequent checks lightweight',
+        actual: [polls, checks, reviews, await checkpoint(install), await contents(install.notebook, newName)],
+        expected: [4, 1, 2, target, body],
+      })
+    })
+  },
+)
+
+async function setup({ origin, base, install }: Fixture) {
+  const target = await advance(origin, source('habits'), 'Update', base)
+  await note(install.notebook, oldName, body)
+  await note(install.notebook, 'other.md', 'More')
+  await recordCheckpoint(install, base)
+  const tools: EngineTools = {
+    ci: async () => 'passed',
+    model: async (stage) =>
+      stage === 'inspect'
+        ? { complete: true, readers: ['src/records.ts'], summary: 'Changed folder', concerns: [] }
+        : {
+            complete: true,
+            summary: 'Move folder',
+            dependencies: [],
+            compatibility: [],
+            verification: ['Read both versions'],
+            decisions: [],
+            changes: [{ kind: 'move', within: '', from: 'streaks', to: 'habits', evidence: 'src/records.ts' }],
+          },
+    builds: {
+      prepare: async ({ code }) => {
+        await mkdir(path.join(code, 'node_modules'))
+        await mkdir(path.join(code, 'src/node_modules'))
+      },
+      smoke: async () => {},
+      probe: async ({ notebook }) =>
+        Promise.all(
+          (await scan(notebook)).map(async ({ name }) => ({
+            name,
+            indexed: true,
+            typed: true,
+            problems: 0,
+            relationships: [],
+            parsed: parsedRecord(Document.fromMarkdown(await contents(notebook, name))),
+          })),
+        ),
+    },
+  }
+  // These are dependency caches, just as in a real checkout.
+  await writeFile(path.join(install.code, '.git/info/exclude'), 'node_modules/\n')
+  await note(install.code, 'src/node_modules/previous', 'old')
+  const plan = await manual(install, { action: 'plan' }, tools)
+  if (!plan) throw new Error('Missing plan')
+  return { tools, plan, target }
+}
+
+test(
+  'Automatic updates replan once for a new notebook file, with the same pinned commit',
+  { timeout: 30000 },
+  async () => {
+    await fixture(async (input) => {
+      const { install, origin, base } = input
+      const { plan, tools, target } = await setup(input)
+      await note(install.notebook, 'another.md', 'First edit')
+      const stale = await problem(manual(install, { action: 'apply', id: plan.id }, tools))
+      let checks = 0
+      let reviews = 0
+      const scheduler: SchedulerTools = {
+        ...schedulerTools,
+        ...tools,
+        time: { now: () => at('14:30'), idle: async () => null, started: async () => null },
+        check: async (...args) => {
+          checks++
+          return schedulerTools.check(...args)
+        },
+        model: async (...args) => {
+          if (args[0] === 'decide' && ++reviews === 1) {
+            await note(install.notebook, 'another.md', 'Second edit')
+            await advance(origin, source('routines'), 'Later push', target)
+          }
+          return tools.model!(...args)
+        },
+      }
+      await setPolicy(install, { mode: 'autonomous', migrate: true })
+      await tick(install, scheduler)
+      assert({
+        given: 'a manually reviewed plan has expired and the notebook changes again during automatic review',
+        should: 'refuse stale approval, inspect the new data, and leave a later push for another check',
+        actual: [
+          stale.includes('notebook changed'),
+          checks,
+          reviews,
+          await checkpoint(install),
+          await contents(install.notebook, 'another.md'),
+          await contents(install.notebook, newName),
+          await gitText(install.code, 'rev-parse', 'HEAD'),
+        ],
+        expected: [true, 1, 2, target, 'Second edit', body, target],
+      })
+      await manualRollback(install, true)
+      await gitText(origin, 'update-ref', 'refs/heads/main', target)
+      scheduler.time.now = () => at('14:31')
+      await tick(install, scheduler)
+      assert({
+        given: 'a rollback with automatic updates still enabled',
+        should: 'wait for another build',
+        actual: [(await status(install)).event?.phase, await checkpoint(install), reviews],
+        expected: ['blocked', base, 2],
+      })
+    })
+  },
+)
+
+test('Waiting for consent preserves the plan without another paid review', { timeout: 30000 }, async () => {
+  await fixture(async (input) => {
+    const { tools, target } = await setup(input)
+    const { install, base } = input
+    let now = at('13:00')
+    let reviews = 0
+    const scheduler: SchedulerTools = {
+      ...schedulerTools,
+      ...tools,
+      time: { now: () => now, idle: async () => null, started: async () => null },
+      model: async (...args) => {
+        reviews++
+        return tools.model!(...args)
+      },
+    }
+    await setPolicy(install, { mode: 'autonomous', migrate: false })
+    await tick(install, scheduler)
+    const blocked = await status(install)
+    now = at('14:00')
+    await tick(install, scheduler)
+    assert({
+      given: 'automatic app updates without permission to migrate the notebook',
+      should: 'preserve the same proposal and current version, even after the retry interval',
+      actual: [
+        blocked.event?.phase,
+        !!blocked.event?.plan,
+        (await status(install)).event?.plan,
+        await checkpoint(install),
+        reviews,
+      ],
+      expected: ['blocked', true, blocked.event?.plan, base, 2],
+    })
+    await setPolicy(install, { mode: 'autonomous', migrate: true })
+    now = at('14:01')
+    await tick(install, scheduler)
+    assert({
+      given: 'the owner authorizes migrations before the next check',
+      should: 'verify and apply the same plan immediately at that check',
+      actual: [await checkpoint(install), (await status(install)).event?.plan, reviews],
+      expected: [target, blocked.event?.plan, 2],
+    })
+  })
+})
+
+test('An old cached plan cannot redirect an automatic attempt to a different commit', { timeout: 30000 }, async () => {
+  await fixture(async (input) => {
+    const { install, origin } = input
+    const { tools, target, plan } = await setup(input)
+    const later = await advance(origin, { ...source('habits'), 'README.md': 'Atlas' }, 'Add docs', target)
+    await setPolicy(install, { mode: 'autonomous', migrate: true })
+    await writeJson(path.join(install.state, 'pending.json'), {
+      target: later,
+      range: { ...plan.range, target: later },
+      migrate: true,
+      plan: plan.id,
+    })
+    let reviews = 0
+    await tick(install, {
+      ...schedulerTools,
+      ...tools,
+      model: async (...args) => {
+        reviews++
+        return tools.model!(...args)
+      },
+    })
+    assert({
+      given: 'the cached ID still names a complete, valid review of the previous target',
+      should: 'review the new target before installing it',
+      actual: [reviews, await checkpoint(install), await gitText(install.code, 'rev-parse', 'HEAD')],
+      expected: [2, later, later],
+    })
+  })
+})
+
+test('Explicit execution binds the reviewed plan, build and notebook together', { timeout: 30000 }, async () => {
+  await fixture(async (input) => {
+    const { install, base } = input
+    const { plan, tools, target } = await setup(input)
+    const action = { action: 'apply' as const, id: plan.id }
+    const denied = await problem(manual(install, action, { ...tools, ci: async () => 'failed' }))
+    await manual(install, action, tools)
+    assert({
+      given: 'an approved plan and successful rehearsal',
+      should: 'require green CI, switch code and checkpoint together, and resume writes',
+      actual: [
+        denied.includes('CI'),
+        await gitText(install.code, 'rev-parse', 'HEAD'),
+        await checkpoint(install),
+        await contents(install.notebook, newName),
+        paused(install.root),
+      ],
+      expected: [true, target, target, body, false],
+    })
+    await note(install.notebook, newName, 'My edit')
+    const conflict = await problem(manualRollback(install, true))
+    assert({
+      given: 'subsequent edits',
+      should: 'refuse rollback before writing anything',
+      actual: [conflict.includes(newName), await contents(install.notebook, newName), await checkpoint(install)],
+      expected: [true, 'My edit', target],
+    })
+    await note(install.notebook, newName, body)
+    const added = 'habits/New.md'
+    await note(install.notebook, added, 'A later record')
+    const later = await problem(manualRollback(install, true))
+    assert({
+      given: 'a new record in the migrated collection',
+      should: 'keep it visible to the installed reader and explain why rollback has to wait',
+      actual: [later.includes(added), await contents(install.notebook, added), await checkpoint(install)],
+      expected: [true, 'A later record', target],
+    })
+    await rename(path.join(install.notebook, added), path.join(install.notebook, 'Later.md'))
+    await note(install.notebook, 'other.md', 'Unrelated edit')
+    await manualRollback(install, true)
+    assert({
+      given: 'an unrelated edit during the next day',
+      should: 'keep it while restoring the earlier record, dependencies and code',
+      actual: [
+        await gitText(install.code, 'rev-parse', 'HEAD'),
+        await checkpoint(install),
+        await contents(install.notebook, oldName),
+        await contents(install.notebook, 'other.md'),
+        await contents(install.code, 'src/node_modules/previous'),
+        paused(install.root),
+      ],
+      expected: [base, base, body, 'Unrelated edit', 'old', false],
+    })
+  })
+})
+
+test('Failed candidate startup automatically returns to the working version', { timeout: 30000 }, async () => {
+  await fixture(async (input) => {
+    const { install, base } = input
+    const { plan, tools } = await setup(input)
+    tools.builds.smoke = async ({ code }) => {
+      if (code === install.code) throw new Error('Bad startup')
+    }
+    const error = await problem(manual(install, { action: 'apply', id: plan.id }, tools))
+    const event = (await status(install)).event
+    assert({
+      given: 'live startup fails after the Git switch',
+      should: 'restore the notebook, old dependency tree, build and checkpoint',
+      actual: [
+        error.includes('Bad startup'),
+        event?.message.includes('restored the previous build and notebook'),
+        event?.target,
+        event?.plan,
+        await gitText(install.code, 'rev-parse', 'HEAD'),
+        await checkpoint(install),
+        await contents(install.notebook, oldName),
+        await contents(install.code, 'src/node_modules/previous'),
+        paused(install.root),
+      ],
+      expected: [true, true, plan.range.target, plan.id, base, base, body, 'old', false],
+    })
+  })
+})
+
+test('External checkout changes during live verification prevent a new checkpoint', { timeout: 30000 }, async () => {
+  await fixture(async (input) => {
+    const { install, base } = input
+    const { plan, tools } = await setup(input)
+    tools.builds.smoke = async ({ code }) => {
+      if (code === install.code) await note(code, 'local.md', 'Preserve this change')
+    }
+    const error = await problem(manual(install, { action: 'apply', id: plan.id }, tools))
+    assert({
+      given: 'an editor writes to the checkout after the switch and before verification finishes',
+      should: 'protect the new edit, withhold the checkpoint and keep recovery available',
+      actual: [!!error, await contents(install.code, 'local.md'), await checkpoint(install), paused(install.root)],
+      expected: [true, 'Preserve this change', base, true],
+    })
+    await rename(path.join(install.code, 'local.md'), path.join(install.home, 'local.md'))
+    const recovery = await reconcile(install.root, true)
+    assert({
+      given: 'the owner preserved the conflicting work outside the checkout',
+      should: 'restore the previous version and resume normal access',
+      actual: [recovery, await gitText(install.code, 'rev-parse', 'HEAD'), paused(install.root)],
+      expected: ['restored', base, false],
+    })
+  })
+})
+
+test('Independent recovery handles an interrupted write and a lost acknowledgment', { timeout: 30000 }, async () => {
+  await fixture(async (input) => {
+    const { install, base } = input
+    const { plan, tools } = await setup(input)
+    await prepareRescue(install.root)
+    await rehearse(
+      install,
+      plan,
+      async (verified) => {
+        const pause = await closeGate(install.root)
+        const record = await snapshot(install, verified)
+        const rejected = await problem(participate(install.root, 'worker'))
+        await problem(
+          applySnapshot(install, record, pause, async () => {
+            throw new Error('Interrupted')
+          }),
+        )
+        const state = await journal(install.root)
+        await rename(path.join(install.notebook, newName), path.join(snapshotDir(install, record.id), 'retired-0'))
+        await writeJson(pausePath(install.root), { ...pause, owner: 2147483647 })
+        const result = await runCommand(process.execPath, ['--no-env-file', rescueFile(install.root), '--service'])
+        assert({
+          given: 'a dead updater and a file already moved, before its replacement was published',
+          should: 'refuse new workers and recover from the journal without the installed CLI',
+          actual: [
+            !!rejected,
+            state?.step,
+            result.success,
+            result.stderr,
+            await checkpoint(install),
+            paused(install.root),
+          ],
+          expected: [true, 'verification', true, '', base, false],
+        })
+        assert({
+          given: 'independent recovery',
+          should: 'restore the exact prior bytes',
+          actual: await contents(install.notebook, oldName),
+          expected: body,
+        })
+      },
+      undefined,
+      tools.builds,
+    )
+  })
+})
+
+test('The supervisor boots the previous service after an unsuccessful startup', { timeout: 30000 }, async () => {
+  await fixture(async (input) => {
+    const { install, base } = input
+    const { tools, plan, target } = await setup(input)
+    const { home, notebook, code, root } = install
+    // Use Sky's real startup handshake in fresh processes, without opening personal integrations.
+    const service = `
+      import { enterService, confirmService, failedService } from './service/upgrade.ts'
+      import { hold } from './service/activity.ts'
+      import { existsSync } from 'node:fs'
+      import { gitText } from './lib/upgrade/git.ts'
+      await enterService()
+      if (await gitText(process.env.SKY_CODE_DIR, 'rev-parse','HEAD') === '${target}') await failedService()
+      await confirmService()
+      const release=hold('chat')
+      while (!existsSync(process.env.HOME+'/done')) await new Promise(resolve=>setTimeout(resolve,50))
+      release()
+      setInterval(() => {}, 1000)
+    `
+    let child: ChildProcess | undefined
+    let stopping = false
+    let launches = 0
+    const supervisor = async () => {
+      const env = { PATH: process.env.PATH, HOME: home, SKY_DIR: notebook, SKY_CODE_DIR: code, SKY_SUPERVISED: '1' }
+      const start = async (args: string[]) => {
+        child = spawn(process.execPath, ['--no-env-file', ...args], {
+          cwd: path.resolve(import.meta.dirname, '../..'),
+          env,
+          stdio: ['ignore', 'ignore', 'inherit'],
+        })
+        return (await once(child, 'exit'))[0]
+      }
+      while (!stopping) {
+        if (paused(root) && (await start([rescueFile(root), '--service'])) !== 0) break
+        if (stopping) break
+        launches++
+        if ((await start(['-e', service])) !== 3) break
+      }
+    }
+    const running = supervisor()
+    try {
+      const start = performance.now()
+      while (!(await participants(root)).some((p) => p.kind === 'service-work')) {
+        if (performance.now() - start > 5_000) throw new Error('Service did not start.')
+        await delay(40)
+      }
+      const busy = await problem(closeGate(root, true))
+      assert({
+        given: 'an active in-service assignment',
+        should: 'defer an automatic switch without pausing other requests',
+        actual: [busy.includes('assignments'), paused(root)],
+        expected: [true, false],
+      })
+      await writeFile(path.join(home, 'done'), '')
+      const error = await problem(manual(install, { action: 'apply', id: plan.id }, tools))
+      assert({
+        given: 'a service that drains normally but rejects the new build',
+        should: 'boot and verify the prior build before reopening writes',
+        actual: [
+          error.includes('service could not start'),
+          launches,
+          (await participants(root)).map((p) => p.kind),
+          await gitText(code, 'rev-parse', 'HEAD'),
+          await checkpoint(install),
+          await contents(notebook, oldName),
+          paused(root),
+        ],
+        expected: [true, 3, ['service'], base, base, body, false],
+      })
+    } finally {
+      stopping = true
+      child?.kill()
+      await running
+    }
+  })
+})
