@@ -78,6 +78,7 @@ import { slackToMarkdown } from './slackMarkdown.ts'
 import { compactLine } from './toolLines.ts'
 import { FieldsView, RunLines } from './toolLinesView.tsx'
 import { awaitReturn, frames } from './turnStream.ts'
+import { useComposerRoom } from './useComposerRoom.ts'
 import { useTapToWrite } from './useTapToWrite.ts'
 import { VoicePresence } from './voicePresence.tsx'
 
@@ -2507,6 +2508,8 @@ export function Composer({
   const fileRef = useRef<HTMLInputElement>(null)
   const boxRef = useRef<HTMLDivElement>(null)
   useTapToWrite(boxRef, () => inputRef.current?.focusEnd())
+  const zoneRef = useRef<HTMLDivElement>(null)
+  useComposerRoom(zoneRef)
   const [keysOnScreen] = useState(focusRaisesKeyboard)
   const threadId = useRef(state.id)
   threadId.current = state.id
@@ -2577,7 +2580,7 @@ export function Composer({
   }
 
   return (
-    <div className="sky-composer-zone" hidden={hidden} style={hidden ? { display: 'none' } : undefined}>
+    <div className="sky-composer-zone" ref={zoneRef} hidden={hidden} style={hidden ? { display: 'none' } : undefined}>
       {markupFile && draft.files.includes(markupFile) && (
         <ImageMarkupEditor
           file={markupFile}

@@ -85,6 +85,8 @@ Once the box has the caret, taps go to the phone as usual, so a tap inside the t
 - A long press on the message box is the phone's own gesture, and can still slide the page.
 - A phone does not tell a page how far its keyboard has risen. The message box jumps to its place and the
   keyboard arrives under it. It cannot ride the keys up.
+- On a phone three buttons sit beside the text, which leaves it about 175 points of width.
+  A message gets tall quickly there. That layout is unchanged.
 
 ## Checking it again
 
@@ -94,3 +96,24 @@ That covers the page's side: the quiet opening, the tap, the frame, the bar, the
 answers.
 The phone's side needs a real keyboard: an iPhone, or a simulator driven by real touches.
 A simulator's Safari under WebDriver never raises its keyboard.
+
+## Later the same day: a long message bounced the page
+
+On a phone, a message long enough to fill its box made the page bounce at every keystroke.
+
+The message box grows to eight lines.
+Between the header and the keys there is room for about six, so the box ran past the keys and the conversation
+above it shrank to nothing.
+Once the caret's line was behind the keys, the phone panned the page some 20 points at each keystroke to reach
+it, and the hook put the page back on the next frame.
+
+It did not show in a simulator at its own screen size, where the caret's line cleared the keys by two points.
+A header made taller there brought it out: eight pans in eight keystrokes.
+
+The box now stops growing while the conversation still has a strip (`client/chat/useComposerRoom.ts`).
+It measures the room it has.
+Its own text, the conversation's height and whatever spills out of their column add up to the same number
+however much is written, so the limit does not chase the text as it grows.
+The frame says so at once when it changes (`KEYBOARD_FRAME`), because the caret can be placed in the same tap.
+A page still too tall for the frame scrolls inside it (`layout.css`) and no longer spills out of it.
+The browser test writes a long message with the keyboard up and checks that the box stays above the keys.

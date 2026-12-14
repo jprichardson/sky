@@ -28,6 +28,13 @@ body {
   height: var(--sky-visible-height);
 }
 
+/* A page too tall for that frame scrolls inside it. Left to spill out, it would have the phone panning the
+   whole frame to reach the caret at every keystroke. */
+:root[data-keyboard] .sky-main {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
 /* the app claims the whole root; a sparse thread must not shrink the column */
 .sky-app {
   flex: 1;

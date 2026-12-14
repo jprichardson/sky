@@ -24,14 +24,20 @@ let unanswered = false
 /** A keyboard's height is remembered per page size: a browser tab and the installed app differ, as do phones. */
 const rememberedAs = (root: HTMLElement) => `sky-keyboard:${window.innerWidth}x${root.clientHeight}`
 
+/** Sent on the window each time the frame changes, for a part that sizes itself to the room it then has. */
+export const KEYBOARD_FRAME = 'sky-keyboard-frame'
+
 function frame(root: HTMLElement, height: number | null): void {
   if (height === null) {
     root.style.removeProperty('--sky-visible-height')
     delete root.dataset.keyboard
-    return
+  } else {
+    root.style.setProperty('--sky-visible-height', `${height}px`)
+    root.dataset.keyboard = ''
   }
-  root.style.setProperty('--sky-visible-height', `${height}px`)
-  root.dataset.keyboard = ''
+  // Heard at once, not at the next drawing: the caret may be placed in the same breath, and where the
+  // field sits at that moment is what the phone goes by.
+  window.dispatchEvent(new Event(KEYBOARD_FRAME))
 }
 
 /**
@@ -78,7 +84,8 @@ export function useKeyboardFrame(): void {
     // keyboard is up, and it reports the pan late, so events alone would let the page jump away and back.
     // While the keyboard is up the page is put back on every frame, before a pan can show.
     const hold = () => {
-      if (window.scrollY !== 0 || visual.offsetTop !== 0) window.scrollTo(0, 0)
+      // Under a point is the phone's own rounding, not a pan.
+      if (window.scrollY >= 1 || visual.offsetTop >= 1) window.scrollTo(0, 0)
       holding = requestAnimationFrame(hold)
     }
     const release = () => {

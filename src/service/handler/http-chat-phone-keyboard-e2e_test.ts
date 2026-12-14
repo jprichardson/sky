@@ -129,6 +129,31 @@ test(
             ],
           })
 
+          // A message longer than the room above the keys: the box stops growing and scrolls its own text.
+          await page.keyboard.insertText(
+            'Freeze the Atlas plan names by Tuesday, move billing to the new price IDs on Wednesday, publish the ' +
+              'pricing page on Thursday, and send the announcement to current customers the same afternoon. Hold ' +
+              'the partner portal for two more weeks, and fix the Widget-V2 reader before billing moves, or every ' +
+              'customer sees a blank total at checkout.',
+          )
+          const long = await page.evaluate(async () => {
+            await new Promise((drawn) => requestAnimationFrame(() => requestAnimationFrame(drawn)))
+            const text = document.querySelector<HTMLElement>('.sky-composer-text')!
+            const zone = document.querySelector('.sky-composer-zone')!.getBoundingClientRect()
+            return {
+              boxInView: Math.round(zone.bottom) <= window.visualViewport!.height,
+              conversationShows: document.querySelector('.sky-chat-viewport')!.clientHeight >= 40,
+              scrollsItsOwnText: text.scrollHeight > text.clientHeight,
+              pageStill: window.scrollY === 0,
+            }
+          })
+          assert({
+            given: 'a long message written with the keyboard up',
+            should: 'keep the whole message box above the keys, leave the conversation a strip, and scroll the text',
+            actual: long,
+            expected: { boxInView: true, conversationShows: true, scrollsItsOwnText: true, pageStill: true },
+          })
+
           // A tap that raises no keyboard: a tablet with keys attached.
           await keyboard(page, 0)
           await input(page).evaluate((field) => (field as HTMLElement).blur())

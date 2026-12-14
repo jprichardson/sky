@@ -132,7 +132,8 @@
 }
 
 /* The editor the explorer and the journal use, writing at a message's size: blocks spaced as a
-   sent message reads, eight lines before it scrolls. */
+   sent message reads, eight lines before it scrolls, fewer where the column is short
+   (useComposerRoom.ts sets --sky-composer-room). */
 .sky-composer-editor {
   position: relative;
   flex: 1;
@@ -154,8 +155,10 @@
 }
 
 .sky-composer-editor .sky-composer-text {
-  max-height: 12em;
+  max-height: min(12em, var(--sky-composer-room, 12em));
   overflow-y: auto;
+  /* A finger at the end of the text scrolls the text, not the page behind it. */
+  overscroll-behavior: contain;
   padding-bottom: 0;
   font-size: 18px;
   line-height: 1.5;
@@ -193,13 +196,16 @@
 }
 
 .sky-composer-shell:has(.sky-chat-attachments) .sky-composer-text {
-  max-height: 6em;
+  max-height: min(6em, var(--sky-composer-room, 6em));
 }
 
 @media (max-width: 900px) {
-  .sky-composer-shell:has(.sky-chat-attachments) .sky-input-field,
-  .sky-composer-shell:has(.sky-chat-attachments) .sky-composer-text {
+  .sky-composer-shell:has(.sky-chat-attachments) .sky-input-field {
     max-height: 4em;
+  }
+
+  .sky-composer-shell:has(.sky-chat-attachments) .sky-composer-text {
+    max-height: min(4em, var(--sky-composer-room, 4em));
   }
 
   /* keyboard hints mean nothing on a phone */

@@ -255,6 +255,8 @@ A chat with turns hides the bar: its `data-conversation` mark gives the messages
 A chat opens with the keyboard down, and a tap on its message box raises it.
 While the keyboard is up, the frame ends where the keys begin and the bar steps aside
 (`client/shell/useKeyboardFrame.ts`, called by the chat page only).
+A long message stops growing while the conversation still has a strip, and scrolls its own text from there
+(`client/chat/useComposerRoom.ts`).
 The note `2026-12-13-the-keyboard-hid-the-message-box.md` tells what a phone does to a page under its keyboard,
 and why the page takes its shape at the tap.
 
