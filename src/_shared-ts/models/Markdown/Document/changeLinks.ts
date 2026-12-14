@@ -1,9 +1,10 @@
-import { isMap, parseDocument } from 'yaml'
+import { isMap, isSeq, parseDocument } from 'yaml'
+import { isRelEntry, refOf, type RelEntry } from './relationships.ts'
 
 /** Change rel alone, retaining other properties, comments and the exact markdown body. */
 export function changeLinks(
   content: string,
-  add: string[],
+  add: RelEntry[],
   remove: string[],
   identity: (value: string) => string = (v) => v,
 ): string {
@@ -16,27 +17,37 @@ export function changeLinks(
   const raw = yaml.get('rel')
   const value =
     raw && typeof raw === 'object' && 'toJSON' in raw && typeof raw.toJSON === 'function' ? raw.toJSON() : raw
-  if (value != null && typeof value !== 'string' && (!Array.isArray(value) || value.some((v) => typeof v !== 'string')))
+  if (value != null && typeof value !== 'string' && (!Array.isArray(value) || !value.every(isRelEntry)))
     throw new Error('The rel field must contain names or file references.')
-  const existing: string[] = Array.isArray(value)
+  const existing: RelEntry[] = Array.isArray(value)
     ? value
     : typeof value === 'string'
       ? value
-          .split(',')
+          .split(value.includes(';') ? ';' : ',')
           .map((v) => v.trim())
           .filter(Boolean)
       : []
   const removed = new Set(remove.map(identity))
-  const next = existing.filter((v) => !removed.has(identity(v)))
-  const seen = new Set(next.map(identity))
+  const next = existing.filter((v) => !removed.has(identity(refOf(v))))
+  const seen = new Set(next.map((v) => identity(refOf(v))))
   for (const link of add) {
-    if (!seen.has(identity(link))) {
+    const key = identity(refOf(link))
+    if (!seen.has(key)) {
       next.push(link)
-      seen.add(identity(link))
+      seen.add(key)
+    } else if (typeof link !== 'string' && link.reason) {
+      const at = next.findIndex((v) => identity(refOf(v)) === key)
+      const prior = next[at]!
+      if (typeof prior === 'string' || !prior.reason) next[at] = { ...link, ref: refOf(prior) }
     }
   }
   if (JSON.stringify(existing) === JSON.stringify(next)) return content
-  yaml.set('rel', next)
+  if (isSeq(raw)) {
+    // Reuse untouched nodes so that comments and quoted spellings survive an edit.
+    raw.flow = next.length === 0
+    const nodes = new Map(existing.map((entry, index) => [entry, raw.items[index]]))
+    raw.items = next.map((entry) => nodes.get(entry) ?? yaml.createNode(entry))
+  } else yaml.set('rel', next)
   const newline = match?.[1].includes('\r') ? '\r\n' : '\n'
   const frontmatter = yaml.toString({ lineWidth: 0 }).trimEnd().replace(/\r?\n/g, newline)
   return match

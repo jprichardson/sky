@@ -1,4 +1,5 @@
 import Document from '#shared/models/Markdown/Document/mod.ts'
+import type { RelEntry } from '#shared/models/Markdown/Document/relationships.ts'
 import TagSet from '#shared/models/TagSet/mod.ts'
 
 /**
@@ -41,7 +42,7 @@ export default class IdeaDocument extends Document {
     title?: string
     body?: string
     tags?: string | TagSet
-    rel?: string[]
+    rel?: RelEntry[]
     /** YYYY-MM-DD to stamp created/updated with (e.g. notebook time) instead of the system clock */
     createdOn?: string
   }): IdeaDocument {

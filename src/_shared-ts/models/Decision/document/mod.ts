@@ -1,4 +1,5 @@
 import Document from '#shared/models/Markdown/Document/mod.ts'
+import type { RelEntry } from '#shared/models/Markdown/Document/relationships.ts'
 import TagSet from '#shared/models/TagSet/mod.ts'
 import PlainDate from '#universal/dates/nbdt/PlainDate/mod.ts'
 import PlainDateTime from '#universal/dates/nbdt/PlainDateTime/mod.ts'
@@ -208,7 +209,7 @@ export default class DecisionDocument extends Document {
     /** The one action that puts the made call in motion */
     firstStep?: string
     tags?: string | TagSet
-    rel?: string[]
+    rel?: RelEntry[]
   }): DecisionDocument {
     const now = new ZonedDateTime()
     const identified = input.identified ?? now

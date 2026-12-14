@@ -1,6 +1,58 @@
 import { assert, test } from '#test'
 import Document from './mod.ts'
 
+test('mixed relationships expose one ordered reference with its first explanation', () => {
+  const doc = Document.fromMarkdown(`---
+rel:
+  - Jane Doe
+  - projects/Atlas
+  - ref: projects/Atlas
+    reason: Funds the launch.
+  - { ref: projects/Atlas, reason: Duplicate }
+  - { ref: "goals/Keep;Together", reason: null }
+  -
+  - { reason: Orphan }
+  - { ref: " " }
+  - { ref: 42 }
+---
+Review`)
+  assert({
+    given: 'a mixture of bare, annotated, duplicate and missing references',
+    should: 'expose only targets through rel and keep matching reasons on relationships',
+    actual: [[...doc.rel], doc.relationships],
+    expected: [
+      ['Jane Doe', 'projects/Atlas', 'goals/Keep;Together'],
+      [{ ref: 'Jane Doe' }, { ref: 'projects/Atlas', reason: 'Funds the launch.' }, { ref: 'goals/Keep;Together' }],
+    ],
+  })
+})
+
+test('editing references retains explanations until explicitly replaced', () => {
+  const original = new Document({ rel: 'Jane Doe; projects/Atlas' }, 'Review')
+  const project = { ref: 'projects/Atlas', reason: 'Approved: phase one' }
+  const linked = original.addRel(project).addRel('Widget')
+  const edited = linked.setRel(linked.rel.delete('Jane Doe'))
+  const reloaded = Document.fromMarkdown(edited.toMarkdown())
+  assert({
+    given: 'an explanation added to a legacy link and a later string-only edit',
+    should: 'round-trip mixed YAML and support replacing or removing reasons without mutating the input',
+    actual: [
+      original.yaml.rel,
+      reloaded.yaml.rel,
+      reloaded.relationships,
+      reloaded.setRelationships(['projects/Atlas']).yaml.rel,
+      reloaded.setRelationships([]).yaml.rel,
+    ],
+    expected: [
+      'Jane Doe; projects/Atlas',
+      [project, 'Widget'],
+      [project, { ref: 'Widget' }],
+      ['projects/Atlas'],
+      undefined,
+    ],
+  })
+})
+
 const fixtures = [
   {
     description: 'undefined rel returns empty ImmutableSet',

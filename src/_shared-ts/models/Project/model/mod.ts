@@ -1,4 +1,5 @@
 import type ImmutableSet from '#shared/models/ImmutableSet/mod.ts'
+import type { Relationship } from '#shared/models/Markdown/Document/relationships.ts'
 import type MarkdownStore from '#shared/models/Markdown/Store/mod.ts'
 import RelSet from '#shared/models/RelSet/mod.ts'
 import type TagSet from '#shared/models/TagSet/mod.ts'
@@ -51,6 +52,10 @@ export default class Project {
 
   get rel(): ImmutableSet<string> {
     return this.doc.rel
+  }
+
+  get relationships(): Relationship[] {
+    return this.doc.relationships
   }
 
   get markdown(): string {

@@ -2,6 +2,7 @@ import { FILE_ABOUT_ME } from '#shared/config.ts'
 import { readTextFileSync } from '#shared/fs/mod.ts'
 import AboutMeDocument from '#shared/models/AboutMe/document/mod.ts'
 import { type Attachment, attachmentsToYaml } from '#shared/models/Markdown/Document/attachment.ts'
+import type { RelEntry } from '#shared/models/Markdown/Document/relationships.ts'
 import SectionDocument from '#shared/models/Markdown/SectionDocument/mod.ts'
 import type { ConversationMessage } from '../type.d.ts'
 import { type ContextTurnLog, splitContextLog } from './ContextLog/mod.ts'
@@ -278,7 +279,7 @@ export default class ChatDocument extends SectionDocument {
     messages: ConversationMessage[]
     created: string
     updated: string
-    rel?: string[]
+    rel?: RelEntry[]
     tags?: string[]
     /** Files in the day's attachments this chat read; the key is absent when there are none */
     attachments?: Attachment[]

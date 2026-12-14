@@ -8,6 +8,13 @@ import renderMarkdown from '../util/renderMarkdown.ts'
 import splitYamlMarkdown from '../util/splitYamlMarkdown.ts'
 import _stripHtmlComments from './_stripHtmlComments.ts'
 import { type Attachment, attachmentsToYaml, parseAttachments } from './attachment.ts'
+import {
+  parseRelationships,
+  type Relationship,
+  relationshipsToYaml,
+  type RelEntry,
+  relWithReasons,
+} from './relationships.ts'
 
 /** Reference-link definition line, e.g. `[label]: https://example.com` */
 const REFERENCE_DEFINITION = /^\[[^\]]+\]:\s/m
@@ -66,34 +73,20 @@ export default class Document {
     return TagSet.fromUnknown(this.yaml['tags'])
   }
 
+  public get relationships(): Relationship[] {
+    return parseRelationships(this.yaml['rel'])
+  }
+
+  /** Searchable metadata. Use rel for identity, resolution and backlinks. */
+  public get relationshipText(): string {
+    return this.relationships.map(({ ref, reason }) => (reason ? `${ref}\n${reason}` : ref)).join('\n')
+  }
+
   public get rel(): ImmutableSet<string> {
-    const relValue = this.yaml['rel']
-
-    if (relValue === undefined || relValue === null) {
-      return new ImmutableSet<string>()
-    }
-
-    if (Array.isArray(relValue)) {
-      // A hand-edited list can carry an empty `- ` item, which YAML parses as
-      // null — and the declared type promises strings, so consumers crash on
-      // it far from the file that caused it. Dropping a null is not
-      // sanitizing: there is no ref there to preserve. Entries that ARE
-      // strings pass through untouched — deliberately no trim — so damage
-      // like a stray `;` or leading space stays visible and breaks loudly.
-      const items = relValue.filter((v): v is string => typeof v === 'string' && v.trim() !== '')
-      return ImmutableSet._fromArray(ImmutableSet<string>, items)
-    }
-
-    if (typeof relValue === 'string') {
-      // Handle semicolon-separated string format (for backwards compatibility)
-      const items = relValue
-        .split(';')
-        .map((s) => s.trim())
-        .filter((s) => s !== '')
-      return ImmutableSet._fromArray(ImmutableSet<string>, items)
-    }
-
-    return new ImmutableSet<string>()
+    return ImmutableSet._fromArray(
+      ImmutableSet<string>,
+      this.relationships.map(({ ref }) => ref),
+    )
   }
 
   public get yaml(): Record<string, unknown> {
@@ -187,28 +180,18 @@ export default class Document {
   }
 
   public setRel(rel: ImmutableSet<string>): this {
-    const doc = this.clone()
-    const relArray = Array.from(rel)
-    doc.yaml['rel'] = relArray.length > 0 ? relArray : undefined
-    return doc as this
+    return this.updateYaml({ rel: relWithReasons([...rel], this.relationships) })
   }
 
-  public addRel(rel: string | ImmutableSet<string>): this {
-    let relToAdd: ImmutableSet<string>
+  /** Replace links and their reasons together. A bare string here explicitly clears its reason. */
+  public setRelationships(entries: readonly RelEntry[]): this {
+    const links = parseRelationships(entries)
+    return this.updateYaml({ rel: links.length ? relationshipsToYaml(links) : undefined })
+  }
 
-    if (typeof rel === 'string') {
-      const items = rel
-        .split(';')
-        .map((s) => s.trim())
-        .filter((s) => s !== '')
-      relToAdd = ImmutableSet._fromArray(ImmutableSet<string>, items)
-    } else {
-      relToAdd = rel
-    }
-
-    const currentRel = this.rel
-    const newRel = currentRel.union(relToAdd)
-    return this.setRel(newRel)
+  public addRel(rel: RelEntry | ImmutableSet<string>): this {
+    const additions = typeof rel === 'string' ? parseRelationships(rel) : 'ref' in rel ? [rel] : [...rel]
+    return this.setRelationships([...this.relationships, ...additions])
   }
 
   public get attachments(): Attachment[] {

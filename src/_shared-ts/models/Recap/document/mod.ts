@@ -1,4 +1,5 @@
 import Document from '#shared/models/Markdown/Document/mod.ts'
+import type { RelEntry } from '#shared/models/Markdown/Document/relationships.ts'
 import TagSet from '#shared/models/TagSet/mod.ts'
 import { When } from '#universal/dates/nbdt/mod.ts'
 
@@ -50,7 +51,7 @@ export default class RecapDocument extends Document {
     what: string
     when?: When | string
     tags?: TagSet | string
-    rel?: string | string[]
+    rel?: string | RelEntry[]
     body: string
   }): RecapDocument {
     // rel:/tags: are always present — empty slots to fill, matching the

@@ -1,4 +1,5 @@
 import Document from '#shared/models/Markdown/Document/mod.ts'
+import type { RelEntry } from '#shared/models/Markdown/Document/relationships.ts'
 import TagSet from '#shared/models/TagSet/mod.ts'
 import { PlainDate } from '#universal/dates/nbdt/mod.ts'
 
@@ -58,7 +59,7 @@ export default class ProjectDocument extends Document {
   static create(input: {
     name: string
     tags?: string | TagSet
-    rel?: string[]
+    rel?: RelEntry[]
     body?: string
     /** Notebook date for the created/updated stamps; wall clock only as fallback */
     created?: PlainDate

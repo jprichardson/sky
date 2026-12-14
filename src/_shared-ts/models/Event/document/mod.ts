@@ -1,4 +1,5 @@
 import Document from '#shared/models/Markdown/Document/mod.ts'
+import type { RelEntry } from '#shared/models/Markdown/Document/relationships.ts'
 import TagSet from '#shared/models/TagSet/mod.ts'
 import { PlainDateTime, When } from '#universal/dates/nbdt/mod.ts'
 
@@ -46,7 +47,7 @@ export default class EventDocument extends Document {
     who?: string | string[]
     context?: string
     tags?: TagSet | string
-    rel?: string | string[]
+    rel?: string | RelEntry[]
     body?: string
   }): EventDocument {
     const yaml: Record<string, unknown> = {
