@@ -75,6 +75,28 @@ test('automatic reload waits for open creation sessions and the final in-flight 
       actual: { betweenQuestions, otherTab, generating, after: codes, holding: gate.status().holding },
       expected: { betweenQuestions: [], otherTab: [], generating: [], after: [RELOAD_EXIT_CODE], holding: [] },
     })
+    const stale = await (await activity(sessions[0], true)).json()
+    const outOfOrder = crypto.randomUUID()
+    sessions.push(outOfOrder)
+    await activity(outOfOrder, false)
+    const lateStart = await (await activity(outOfOrder, true)).json()
+    const fresh = crypto.randomUUID()
+    sessions.push(fresh)
+    const reopened = await (await activity(fresh, true)).json()
+    const heldAfterReopen = gate.status().holding
+    await activity(fresh, false)
+    assert({
+      given: 'a late renewal after release, an out-of-order start after release, and a fresh creation session',
+      should: 'ignore both stale activations and still hold for the fresh session',
+      actual: { stale, lateStart, reopened, heldAfterReopen, cleared: gate.status().holding },
+      expected: {
+        stale: { active: false },
+        lateStart: { active: false },
+        reopened: { active: true },
+        heldAfterReopen: ['creating a most important'],
+        cleared: [],
+      },
+    })
   } finally {
     finish.resolve()
     for (const id of sessions) await activity(id, false)

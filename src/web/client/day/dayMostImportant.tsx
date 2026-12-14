@@ -11,6 +11,7 @@ import { MIActivity, MISuggestionSkeletons, type MIAction, type MIWorking } from
 import { DictationInput } from './DictationInput.tsx'
 import { stopDayMicrophone } from './entryDictation.ts'
 import { EntryMicrophone } from './EntryMicrophone.tsx'
+import { holdMostImportantActivity } from './mostImportantActivity.ts'
 import { type DictationField, useEntryDictation } from './useEntryDictation.ts'
 
 interface DraftState {
@@ -167,29 +168,7 @@ export function DayMostImportant({
   }, [deadlineOpen])
   useEffect(() => {
     if (!opened) return
-    const id = crypto.randomUUID()
-    const activity = (active: boolean) => {
-      void fetch(`/day/${ymd}/mi/activity`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ id, active }),
-        keepalive: true,
-      }).catch(() => {})
-    }
-    const renew = () => activity(true)
-    const release = () => activity(false)
-    renew()
-    const timer = setInterval(renew, 20_000)
-    window.addEventListener('pagehide', release)
-    window.addEventListener('pageshow', renew)
-    document.addEventListener('visibilitychange', renew)
-    return () => {
-      clearInterval(timer)
-      window.removeEventListener('pagehide', release)
-      window.removeEventListener('pageshow', renew)
-      document.removeEventListener('visibilitychange', renew)
-      release()
-    }
+    return holdMostImportantActivity(ymd)
   }, [opened, ymd])
   useEffect(() => {
     try {

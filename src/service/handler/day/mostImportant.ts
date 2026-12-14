@@ -43,10 +43,18 @@ const draft = z.object({
 const synthesis = interview.extend({ previous: draft.optional(), feedback: z.string().max(12000).optional() })
 const save = z.object({ draft, requestId: z.uuid() })
 const activity = z.object({ id: z.uuid(), active: z.boolean() })
+const MI_ACTIVITY_HOLD_MS = 120_000
 
 export function createMostImportantRoutes(options: ItemRoutesOptions & { ai?: MostImportantAI }): Hono {
   const app = new Hono()
   const ai = options.ai ?? createMostImportantAI()
+  const released = new Map<string, ReturnType<typeof setTimeout>>()
+  const markReleased = (key: string) => {
+    clearTimeout(released.get(key))
+    const timer = setTimeout(() => released.delete(key), MI_ACTIVITY_HOLD_MS)
+    timer.unref()
+    released.set(key, timer)
+  }
   app.use('/:ymd/mi/*', bodyLimit({ maxSize: 256_000 }))
   app.use('/:ymd/mi/*', async (c, next) => {
     const origin = c.req.header('Origin')
@@ -68,8 +76,16 @@ export function createMostImportantRoutes(options: ItemRoutesOptions & { ai?: Mo
       if (!input.success) return c.json({ error: 'Invalid creation session.' }, 400)
       // Renewed while the composer is open, including time spent answering and reviewing.
       // A lost tab expires instead of preventing every future service reload.
-      touch(`most-important:${ymd}:${input.data.id}`, 'creating a most important', input.data.active ? 120_000 : 0)
-      return c.json({ active: input.data.active })
+      // Once a creation session releases, ignore stale renewals for that ID that arrive out of order.
+      const key = `most-important:${ymd}:${input.data.id}`
+      if (!input.data.active) {
+        markReleased(key)
+        touch(key, 'creating a most important', 0)
+        return c.json({ active: false })
+      }
+      if (released.has(key)) return c.json({ active: false })
+      touch(key, 'creating a most important', MI_ACTIVITY_HOLD_MS)
+      return c.json({ active: true })
     }
     if (c.req.param('action') !== 'save' && (await hasDaySummary(path.join(options.timeDir, dayFile(date)))))
       return c.json(
