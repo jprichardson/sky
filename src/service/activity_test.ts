@@ -1,5 +1,5 @@
 import { assert, test } from '#test'
-import { hold, holding, onRelease, touch } from './activity.ts'
+import { hold, holding, onRelease, releaseTimed, touch } from './activity.ts'
 
 test({ name: 'activity - holds are listed while held, and every release is heard' }, async () => {
   const releases: string[][] = []
@@ -60,5 +60,32 @@ test({ name: 'activity - a timed hold lasts while it is touched, and lets go aft
     should: 'stay held past the first lifetime, lapse after the renewed one, and clear at once',
     actual: { afterRenewal, stillHeld, expired, cleared: holding() },
     expected: { afterRenewal: ['voice'], stillHeld: ['voice'], expired: [], cleared: [] },
+  })
+})
+
+test({ name: 'activity - releaseTimed clears active timed holds without touching regular holds' }, () => {
+  const releases: string[][] = []
+  const stop = onRelease(() => releases.push(holding()))
+  const regular = hold('chat turn')
+  touch('most-important:a', 'creating a most important', 60_000)
+  touch('voice:a', 'voice', 60_000)
+  const before = holding()
+  releaseTimed()
+  const after = holding()
+  releaseTimed()
+  const releaseCountAfterRepeat = releases.length
+  regular()
+  stop()
+  assert({
+    given: 'a regular hold alongside two long-lived timed holds when releaseTimed runs twice',
+    should: 'drop only the timed holds once, notify listeners, and preserve the regular hold',
+    actual: { before, after, releases, releaseCountAfterRepeat, ended: holding() },
+    expected: {
+      before: ['chat turn', 'creating a most important', 'voice'],
+      after: ['chat turn'],
+      releases: [['chat turn', 'voice'], ['chat turn'], []],
+      releaseCountAfterRepeat: 2,
+      ended: [],
+    },
   })
 })

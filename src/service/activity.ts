@@ -63,8 +63,19 @@ export function touch(key: string, label: string, ms: number): void {
 function expire(key: string): void {
   const current = timed.get(key)
   if (!current) return
+  clearTimeout(current.timer)
   timed.delete(key)
   drop(current.id)
+}
+
+/** Release every timed hold immediately and cancel its expiry timer — used when tearing down a test server. */
+export function releaseTimed(): void {
+  for (const [key, current] of Array.from(timed)) {
+    if (timed.get(key) !== current) continue
+    clearTimeout(current.timer)
+    timed.delete(key)
+    drop(current.id)
+  }
 }
 
 /** The labels of everything held right now, oldest first. */

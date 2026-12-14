@@ -1,5 +1,6 @@
 import { readFile, readdir } from 'node:fs/promises'
 import * as path from 'node:path'
+import type { Page } from 'playwright'
 import type { MIDraft, MIDraftInput, MISuggestion, MostImportantAI } from '#lib/mostImportant/types.ts'
 import { Document } from '#shared/models/Markdown/mod.ts'
 import { dayFile } from '#shared/nbfs/mod.ts'
@@ -12,6 +13,21 @@ import { runWysiwygE2e } from './httpWysiwygE2eTestHelpers.ts'
 const DAY = new PlainDate('2030-06-17')
 const FILE = path.posix.join('time', dayFile(DAY))
 const EMPTY = '---\nstarted: 08:00\nended:\n---\n\n# 2030-06-17\n\n## Notes\n\nA sample day.\n'
+
+interface ActivityPayload {
+  id: string
+  active: boolean
+}
+
+function waitForActivity(page: Page, active: boolean, id?: string): Promise<string> {
+  return page
+    .waitForResponse((response) => {
+      if (!response.url().endsWith('/mi/activity')) return false
+      const payload = response.request().postDataJSON() as ActivityPayload
+      return payload.active === active && (id === undefined || payload.id === id)
+    })
+    .then((response) => (response.request().postDataJSON() as ActivityPayload).id)
+}
 const choices: MISuggestion[] = [
   {
     summary: 'Send Atlas proposal for feedback',
@@ -55,7 +71,9 @@ test({ name: 'a long draft review keeps document text clear of its controls', ti
       )
       await page.setViewportSize({ width: 1280, height: 800 })
       await page.goto(`${origin}/${DAY.ymd}`)
+      const session = waitForActivity(page, true)
       await page.getByRole('button', { name: 'Continue draft', exact: true }).click()
+      const sessionId = await session
       const dialog = page.getByRole('dialog')
       const editor = dialog.getByRole('textbox', { name: 'Task document', exact: true })
       await editor.getByText('The review draft is ready to share with the support team.', { exact: true }).waitFor()
@@ -169,9 +187,7 @@ test({ name: 'a long draft review keeps document text clear of its controls', ti
         })
         assert({ given: 'the long review', should: 'render without browser errors', actual: errors, expected: [] })
       } finally {
-        const released = page.waitForResponse(
-          (response) => response.url().endsWith('/mi/activity') && response.request().postDataJSON().active === false,
-        )
+        const released = waitForActivity(page, false, sessionId)
         await dialog.getByRole('button', { name: 'Close', exact: true }).click()
         await released
       }
@@ -257,6 +273,7 @@ test(
           await page.screenshot({ path: path.join(screenshots, 'day-mobile-empty.png'), animations: 'disabled' })
           await page.setViewportSize({ width: 1280, height: 900 })
         }
+        const firstSession = waitForActivity(page, true)
         await invitation.click()
         const dialog = page.getByRole('dialog')
         await dialog.getByText('Reading your recent days and plans…', { exact: true }).waitFor()
@@ -320,6 +337,7 @@ test(
           ],
           expected: [3, 1, 1],
         })
+        const firstSessionId = await firstSession
         const footer = await dialog.locator('.sky-mi-footer').boundingBox()
         assert({
           given: 'a shortlist with a long background explanation',
@@ -413,7 +431,9 @@ test(
             fullPage: true,
             animations: 'disabled',
           })
+        const firstReleased = waitForActivity(page, false, firstSessionId)
         await dialog.getByRole('button', { name: 'Keep for later', exact: true }).click()
+        await firstReleased
         await page.reload()
         await page.getByRole('button', { name: 'Continue draft', exact: true }).waitFor()
         assert({
@@ -422,9 +442,13 @@ test(
           actual: await page.locator('.sky-day-priority').count(),
           expected: 0,
         })
+        const secondSession = waitForActivity(page, true)
         await page.getByRole('button', { name: 'Continue draft', exact: true }).click()
+        const secondSessionId = await secondSession
+        const secondReleased = waitForActivity(page, false, secondSessionId)
         await dialog.getByRole('button', { name: 'Add to day', exact: true }).click()
         await dialog.waitFor({ state: 'detached' })
+        await secondReleased
         const row = page.locator('.sky-prow').filter({ hasText: 'Send Jane the Atlas options for review' })
         await row.waitFor()
         const card = page.locator('.sky-day-priority')
@@ -465,11 +489,15 @@ test(
         await page.setViewportSize({ width: 390, height: 844 })
         if (screenshots)
           await page.screenshot({ path: path.join(screenshots, 'day-mobile-chosen.png'), animations: 'disabled' })
+        const thirdSession = waitForActivity(page, true)
+        const thirdSuggest = page.waitForResponse((response) => response.url().endsWith('/mi/suggest'))
         await page.getByRole('button', { name: 'Add another', exact: true }).click()
+        const thirdSessionId = await thirdSession
         await dialog.getByRole('button', { name: 'Write your own', exact: true }).click()
         await dialog
           .getByRole('textbox', { name: 'Your most important task', exact: true })
           .fill('Review the Atlas assumptions')
+        const thirdQuestion = page.waitForResponse((response) => response.url().endsWith('/mi/question'))
         await dialog.getByRole('button', { name: 'Continue', exact: true }).click()
         await dialog.getByRole('textbox', { name: 'Answer Sky', exact: true }).waitFor()
         await dialog.locator('button:not(:disabled)').filter({ hasText: 'Draft now' }).waitFor()
@@ -485,11 +513,11 @@ test(
           actual: { overflow: await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), errors },
           expected: { overflow: false, errors: [] },
         })
-        const released = page.waitForResponse(
-          (response) => response.url().endsWith('/mi/activity') && response.request().postDataJSON().active === false,
-        )
+        const released = waitForActivity(page, false, thirdSessionId)
         await dialog.getByRole('button', { name: 'Discard draft', exact: true }).click()
         await released
+        await (await thirdSuggest).finished()
+        await (await thirdQuestion).finished()
         assert({
           given: 'the creation dialog is discarded after the questions',
           should: 'release its restart blocker',

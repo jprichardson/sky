@@ -18,6 +18,7 @@ import { exists } from '#shared/fs/mod.ts'
 import MarkdownStore from '#shared/models/Markdown/Store/mod.ts'
 import { env } from '#shared/sys/mod.ts'
 import type { ZonedDateTime } from '#universal/dates/nbdt/mod.ts'
+import { releaseTimed } from '../activity.ts'
 import { NotebookChanges } from '../notebookChanges.ts'
 import { Store } from '../store.ts'
 import type { ChatRoutesOptions } from './chat/mod.ts'
@@ -336,6 +337,7 @@ export async function runWysiwygE2e(
     notebookChanges.close()
     if (browser) await browser.close()
     if (server) await server.close()
+    releaseTimed()
     await rm(notebookBaseDir, { recursive: true, force: true })
   }
 }

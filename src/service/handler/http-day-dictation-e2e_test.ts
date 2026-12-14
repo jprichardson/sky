@@ -8,6 +8,12 @@ import { runWysiwygE2e } from './httpWysiwygE2eTestHelpers.ts'
 
 const DAY = new PlainDate('2026-01-27')
 const EMPTY = '---\nstarted: 08:00\ntz: UTC\n---\n\n# 2026-01-27\n'
+
+function waitForMiActivity(page: Page, active: boolean) {
+  return page.waitForResponse(
+    (response) => response.url().endsWith('/mi/activity') && response.request().postDataJSON().active === active,
+  )
+}
 interface AudioFixture {
   tracks: MediaStreamTrack[]
   channel?: RTCDataChannel
@@ -402,7 +408,9 @@ test(
           item_id: 'last',
           transcript: 'Check the notes.',
         })
+        const miReleased = waitForMiActivity(page, false)
         await dialog.getByRole('button', { name: 'Close', exact: true }).click()
+        await miReleased
         await page.evaluate(() => (window as unknown as DictationWindow).entryAudio.grant!())
         const draft = reminder.getByRole('textbox', { name: 'Item text' })
         await draft.waitFor()
@@ -491,8 +499,10 @@ test(
           delta: 'Jane',
         })
         await dialog.getByRole('group', { name: 'Live answer text' }).getByText('Jane').waitFor()
+        const firstReleased = waitForMiActivity(page, false)
         await dialog.getByRole('button', { name: 'Close', exact: true }).click()
         await dialog.waitFor({ state: 'hidden' })
+        await firstReleased
         await page.getByRole('button', { name: 'Continue draft', exact: true }).click()
         assert({
           given: 'closing the interview mid-dictation',
@@ -533,8 +543,10 @@ test(
             EMPTY,
           ],
         })
+        const savedReleased = waitForMiActivity(page, false)
         await dialog.getByRole('button', { name: 'Add to day', exact: true }).click()
         await dialog.waitFor({ state: 'hidden' })
+        await savedReleased
         assert({
           given: 'accepting the Most Important draft',
           should: 'write the task and restore the day title',
@@ -556,6 +568,9 @@ test(
           actual: [directions.at(-1), errors],
           expected: ['Focus on Atlas.', []],
         })
+        const finalReleased = waitForMiActivity(page, false)
+        await dialog.getByRole('button', { name: 'Close', exact: true }).click()
+        await finalReleased
       },
     )
   },
