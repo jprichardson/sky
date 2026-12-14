@@ -54,6 +54,17 @@
   font-weight: 500;
 }
 
+.sky-nr-footer {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--sky-space-3);
+}
+
+.sky-nr-footer > .mantine-Button-root {
+  margin-left: auto;
+}
+
 .sky-nr-age {
   flex: none;
   align-self: flex-start;

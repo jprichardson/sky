@@ -76,6 +76,7 @@ export type NeedsResponseClear = 'responded' | 'dismissed'
 
 export interface NeedsResponseList {
   items: NeedsResponseItem[]
+  hasMissed?: boolean
   lastScanAt: string | null
   /** Points earned so far on the current calendar day. */
   todayPoints: number
@@ -85,6 +86,8 @@ export interface NeedsResponseList {
 
 export interface NeedsResponseHost {
   list: () => Promise<NeedsResponseList>
+  missed: () => Promise<NeedsResponseItem[]>
+  addMissed: (id: string, version: string) => Promise<NeedsResponseList | null>
   scan: () => Promise<NeedsResponseScanReport>
   /** A tick (`responded`) earns what the message is worth now; the X (`dismissed`, the default) earns nothing. */
   dismiss: (id: string, version: string, how?: NeedsResponseClear) => Promise<NeedsResponseList>
@@ -102,6 +105,8 @@ function emptyState(): NeedsResponseStateFile {
     version: STATE_VERSION,
     lastScanAt: null,
     items: {},
+    skipped: {},
+    corrections: [],
     dismissed: {},
     screens: {},
     gmailThreads: {},
@@ -116,6 +121,8 @@ async function readStateSafely(file: string): Promise<NeedsResponseStateFile> {
       version: STATE_VERSION,
       lastScanAt: typeof raw.lastScanAt === 'string' ? raw.lastScanAt : null,
       items: raw.items ?? {},
+      skipped: raw.skipped ?? {},
+      corrections: raw.corrections ?? [],
       dismissed: raw.dismissed ?? {},
       screens: raw.screens ?? {},
       gmailThreads: raw.gmailThreads ?? {},
@@ -178,7 +185,7 @@ function toPublicItem(
     sender: resolved.displayName,
     ...(entry.contextLabel ? { contextLabel: entry.contextLabel } : {}),
     summary: entry.summary,
-    urgency: entry.screen.urgency ?? 'normal',
+    urgency: entry.screen?.urgency ?? 'normal',
     receivedAt: entry.receivedAt,
     receivedLocal: entry.receivedLocal,
     requestLocal: entry.requestLocal,
@@ -208,13 +215,13 @@ export function createNeedsResponseHost(options: NeedsResponseHostOptions): Need
   let activeScan: Promise<NeedsResponseScanReport> | null = null
   let lastScanMs = 0
 
-  const projectItems = (state: NeedsResponseStateFile): NeedsResponseItem[] => {
+  const projectItems = (state: NeedsResponseStateFile, entries = state.items): NeedsResponseItem[] => {
     const nowMs = nowFn().epochMilliseconds
     const lookup = options.getSenderLookup()
     const timezone = options.getTimezone()
     const visible: NeedsResponseItem[] = []
 
-    for (const entry of Object.values(state.items)) {
+    for (const entry of Object.values(entries)) {
       const dismissed = state.dismissed[entry.id]
       if (dismissed && dismissed.version === entry.version) continue
 
@@ -252,6 +259,7 @@ export function createNeedsResponseHost(options: NeedsResponseHostOptions): Need
     const points = recentPoints(await readEarned(earnedPath), todayFn().ymd)
     return {
       items: projectItems(state),
+      hasMissed: Object.values(state.skipped).some((entry) => state.dismissed[entry.id]?.version !== entry.version),
       lastScanAt: state.lastScanAt,
       todayPoints: points.today,
       weekPoints: points.week,
@@ -268,6 +276,33 @@ export function createNeedsResponseHost(options: NeedsResponseHostOptions): Need
       }
     }
     return listOf(state)
+  }
+
+  const missed = async () => {
+    const state = await readStateSafely(statePath)
+    return projectItems(state, state.skipped).sort((a, b) => b.receivedAt.localeCompare(a.receivedAt))
+  }
+
+  const addMissed = async (id: string, version: string) => {
+    const state = await withProcessLock(lockPath, async () => {
+      const current = await readStateSafely(statePath)
+      if (current.dismissed[id]?.version === version) return null
+      const entry = current.items[id] ?? current.skipped[id]
+      if (entry?.version !== version || !projectItems(current, { [id]: entry }).length) return null
+      if (current.items[id]) return current
+      current.corrections.unshift({
+        id,
+        version,
+        kind: entry.kind,
+        summary: entry.summary,
+        addedAt: nowFn().toString(),
+      })
+      current.items[id] = entry
+      delete current.skipped[id]
+      await writeJson(statePath, current, 2)
+      return current
+    })
+    return state && listOf(state)
   }
 
   const resolveTarget = async (
@@ -381,6 +416,15 @@ export function createNeedsResponseHost(options: NeedsResponseHostOptions): Need
         return false
       }
     }
+    const examplesFor = (kind: NeedsResponseCandidate['kind']) =>
+      initialState.corrections
+        .filter((example) => {
+          const clear = initialState.dismissed[example.id]
+          if (clear?.version === example.version && clear.how === 'dismissed') return false
+          return example.kind === kind && example.summary && recent(example.addedAt)
+        })
+        .slice(0, 2)
+        .map((example) => example.summary)
     const nextScreens: NeedsResponseStateFile['screens'] = {}
     for (const [key, receipt] of Object.entries(initialState.screens)) {
       if (recent(receipt.checkedAt)) nextScreens[key] = receipt
@@ -401,6 +445,7 @@ export function createNeedsResponseHost(options: NeedsResponseHostOptions): Need
     }
 
     const nextItems: Record<string, StoredNeedsResponseEntry> = {}
+    const skipped: Record<string, StoredNeedsResponseEntry> = {}
     let screenedCount = 0
 
     for (const candidate of candidateById.values()) {
@@ -415,7 +460,12 @@ export function createNeedsResponseHost(options: NeedsResponseHostOptions): Need
           verdict = cached
         } else {
           screenedCount++
-          const fresh = await screen.assess({ candidate, ownerName, today: today.ymd })
+          const fresh = await screen.assess({
+            candidate,
+            ownerName,
+            today: today.ymd,
+            examples: examplesFor(candidate.kind),
+          })
           if (fresh) {
             verdict = fresh
             nextScreens[key] = { ...fresh, checkedAt: nowStr }
@@ -427,8 +477,8 @@ export function createNeedsResponseHost(options: NeedsResponseHostOptions): Need
         continue
       }
 
-      if (!verdict || !passesNeedsResponseScreen(verdict)) continue
-      const request = candidate.unanswered.find((message) => message.version === verdict.requestVersion) ?? candidate
+      const admitted = verdict && passesNeedsResponseScreen(verdict)
+      const request = candidate.unanswered.find((message) => message.version === verdict?.requestVersion) ?? candidate
 
       // The wait runs from the message Sky first flagged. A follow-up keeps it running;
       // a reply, or a clear followed by a new message, starts it over.
@@ -440,7 +490,7 @@ export function createNeedsResponseHost(options: NeedsResponseHostOptions): Need
       const waitingSince =
         priorSince && !clearedSince && !replyTo(candidate.id, priorSince) ? priorSince : candidate.receivedAt
 
-      nextItems[candidate.id] = {
+      const entry: StoredNeedsResponseEntry = {
         id: candidate.id,
         version: candidate.version,
         source: candidate.source,
@@ -457,11 +507,16 @@ export function createNeedsResponseHost(options: NeedsResponseHostOptions): Need
         ownerParticipated: candidate.ownerParticipated,
         ...(candidate.hasPriorHistory ? { hasPriorHistory: true } : {}),
         ...(candidate.resolvedBeeperName ? { resolvedBeeperName: true } : {}),
-        target: await resolveTarget(request.target, priorItem?.target),
+        target:
+          admitted || priorItem?.version === candidate.version
+            ? await resolveTarget(request.target, priorItem?.target)
+            : request.target,
         savedPath: request.savedPath,
         waitingSince,
-        screen: verdict,
+        screen: verdict ?? undefined,
       }
+      if (admitted) nextItems[candidate.id] = entry
+      else skipped[candidate.id] = entry
     }
 
     // 5. Commit updated state atomically while preserving any concurrent dismissals made during the scan.
@@ -475,6 +530,14 @@ export function createNeedsResponseHost(options: NeedsResponseHostOptions): Need
           entry.through = email.unanswered?.at(-1)?.version
         }
         dismissed[id] = entry
+      }
+      // A correction made while the model was answering wins for this exact version, even after a restart.
+      const corrections = latest.corrections.filter((entry) => recent(entry.addedAt))
+      for (const correction of corrections) {
+        const entry = skipped[correction.id]
+        if (entry?.version !== correction.version) continue
+        nextItems[entry.id] = entry
+        delete skipped[entry.id]
       }
       // What this scan learned about waits that ended.
       const timezone = options.getTimezone()
@@ -520,6 +583,8 @@ export function createNeedsResponseHost(options: NeedsResponseHostOptions): Need
           version: STATE_VERSION,
           lastScanAt: nowStr,
           items: nextItems,
+          skipped,
+          corrections,
           dismissed,
           screens: nextScreens,
           gmailThreads: nextGmailCache,
@@ -554,7 +619,7 @@ export function createNeedsResponseHost(options: NeedsResponseHostOptions): Need
       const clearedAt = nowFn().toString()
       const email = current.gmailThreads[id]?.candidate
       const through = email?.version === version ? email.unanswered?.at(-1)?.version : undefined
-      current.dismissed[id] = { version, dismissedAt: clearedAt, through }
+      current.dismissed[id] = { version, dismissedAt: clearedAt, how, through }
       await writeJson(statePath, current, 2)
       const entry = current.items[id]
       if (how === 'responded' && entry && entry.version === version) {
@@ -607,5 +672,5 @@ export function createNeedsResponseHost(options: NeedsResponseHostOptions): Need
     void scan().catch(() => {})
   }
 
-  return { list, scan, dismiss, undismiss, score, openInApp, refreshIfStale }
+  return { list, missed, addMissed, scan, dismiss, undismiss, score, openInApp, refreshIfStale }
 }

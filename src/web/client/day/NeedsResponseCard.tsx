@@ -1,4 +1,4 @@
-import { UnstyledButton } from '@mantine/core'
+import { Button, UnstyledButton } from '@mantine/core'
 import { useEffect, useState } from 'react'
 import type { NeedsResponseItem } from '#lib/needsResponse/types.ts'
 import { fileHref } from '../explorer/explorer.tsx'
@@ -6,6 +6,7 @@ import { ResponseScoreLink } from '../responseScore/ResponseScoreLink.tsx'
 import { ScoreDots } from '../responseScore/ScoreDots.tsx'
 import { Block, Cross } from './day.tsx'
 import { ItemHelpButton } from './dayItemHelp.tsx'
+import { MissedRepliesDialog } from './MissedRepliesDialog.tsx'
 import { ServiceLogo } from './ServiceLogo.tsx'
 import { revealOpacity, useSwipeToDelete } from './swipe.ts'
 import { type NeedsResponseDismissKind, useNeedsResponse } from './useNeedsResponse.ts'
@@ -174,9 +175,21 @@ export function NeedsResponseCard({
   navigate: (path: string) => void
   onUndoActive: (active: boolean) => void
 }) {
-  const { items, todayPoints, weekPoints, removing, undo, openError, clearItem, revertUndo, openInApp } =
-    useNeedsResponse(enabled)
+  const {
+    items,
+    hasMissed,
+    onAdded,
+    todayPoints,
+    weekPoints,
+    removing,
+    undo,
+    openError,
+    clearItem,
+    revertUndo,
+    openInApp,
+  } = useNeedsResponse(enabled)
   const [showAll, setShowAll] = useState(false)
+  const [adding, setAdding] = useState(false)
   const undoActive = enabled && Boolean(undo)
   useEffect(() => {
     if (!undoActive) return
@@ -186,7 +199,8 @@ export function NeedsResponseCard({
 
   // With points earned this week the card stays even when nothing is waiting: it holds the only link to the score.
   const scoring = weekPoints > 0
-  if (!enabled || (items.length === 0 && !undo && !scoring)) return null
+  const showCard = items.length > 0 || scoring || hasMissed || adding
+  if (!enabled || (!showCard && !undo)) return null
 
   const visible = showAll ? items : items.slice(0, 5)
   const mini = items.length > 0 ? `${items.length > 5 && !showAll ? 'Top 5 · ' : ''}${items.length} waiting` : undefined
@@ -195,7 +209,7 @@ export function NeedsResponseCard({
 
   return (
     <>
-      {(items.length > 0 || scoring) && (
+      {showCard && (
         <Block
           head="Needs response"
           mini={mini}
@@ -216,7 +230,7 @@ export function NeedsResponseCard({
               {openError}
             </p>
           )}
-          {items.length === 0 && <p className="sky-nr-clear">Nothing is waiting on you.</p>}
+          {items.length === 0 && <p className="sky-nr-clear">No replies flagged.</p>}
           <div className="sky-nr-list">
             {visible.map((item) => (
               <NeedsResponseRow
@@ -228,17 +242,34 @@ export function NeedsResponseCard({
               />
             ))}
           </div>
-          {items.length > 5 && (
-            <UnstyledButton
-              className="sky-todos-disclosure"
-              aria-expanded={showAll}
-              onClick={() => setShowAll(!showAll)}
-            >
-              <span aria-hidden="true">{showAll ? '⌄' : '›'}</span>
-              {showAll ? 'Show top 5' : `Show ${items.length - 5} more`}
-            </UnstyledButton>
-          )}
+          <div className="sky-nr-footer">
+            {items.length > 5 && (
+              <UnstyledButton
+                className="sky-todos-disclosure"
+                aria-expanded={showAll}
+                onClick={() => setShowAll(!showAll)}
+              >
+                <span aria-hidden="true">{showAll ? '⌄' : '›'}</span>
+                {showAll ? 'Show top 5' : `Show ${items.length - 5} more`}
+              </UnstyledButton>
+            )}
+            {hasMissed && (
+              <Button variant="primary-quiet" size="compact-sm" onClick={() => setAdding(true)}>
+                Add a missed reply
+              </Button>
+            )}
+          </div>
         </Block>
+      )}
+      {adding && (
+        <MissedRepliesDialog
+          onClose={() => setAdding(false)}
+          onAdded={(list) => {
+            onAdded(list)
+            setShowAll(true)
+            setAdding(false)
+          }}
+        />
       )}
       {undo && (
         <div className="sky-undo" key={undo.key}>

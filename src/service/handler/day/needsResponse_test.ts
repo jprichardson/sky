@@ -15,7 +15,7 @@ const SCORE: ResponseScore = {
   waits: [1, 1, 0, 0, 0, 0],
 }
 
-function mockHost(initial: NeedsResponseItem[]) {
+function mockHost(initial: NeedsResponseItem[], missed: NeedsResponseItem[] = []) {
   let items = [...initial]
   const dismissed = new Set<string>()
   const cleared: NeedsResponseClear[] = []
@@ -33,6 +33,13 @@ function mockHost(initial: NeedsResponseItem[]) {
 
   const host: NeedsResponseHost = {
     list: async () => list(),
+    missed: async () => missed,
+    addMissed: async (id, version) => {
+      const match = missed.find((item) => item.id === id && item.version === version)
+      if (!match) return null
+      items.push(match)
+      return list()
+    },
     scan: async () => {
       refreshed++
       return {
@@ -84,6 +91,24 @@ const post = (body: unknown, headers: Record<string, string> = {}) => ({
   method: 'POST',
   headers: { 'content-type': 'application/json', ...headers },
   body: JSON.stringify(body),
+})
+
+test('only an exact, same-origin correction can add a missed reply', async () => {
+  const { host } = mockHost([], [SAMPLE])
+  const app = createNeedsResponseRoutes(host)
+  const path = '/needs-response/missed'
+  const { id, version } = SAMPLE
+  const missed = await (await app.request(path)).json()
+  const crossSite = await app.request(path, post({ id, version }, { 'sec-fetch-site': 'cross-site' }))
+  const invalid = await app.request(path, post({ id }))
+  const stale = await app.request(path, post({ id, version: 'old' }))
+  const added = await (await app.request(path, post({ id, version }))).json()
+  assert({
+    given: 'a recent conversation that the model skipped',
+    should: 'reject cross-site, incomplete and stale choices, then return the corrected list',
+    actual: [missed, crossSite.status, invalid.status, stale.status, added.items],
+    expected: [[SAMPLE], 403, 400, 409, [SAMPLE]],
+  })
 })
 
 test('needsResponse routes list, dismiss, undismiss, open Beeper chats, and enforce same-origin checks', async () => {

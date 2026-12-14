@@ -36,6 +36,11 @@ Its author, preview and source belong together. The latest message still determi
   2 of 89 one-to-one conversations flipped on a second ask.
   Asking again about every conversation makes unrelated messages appear or vanish.
 
+**Add a missed reply** lists recent eligible conversations that the scan left out.
+An explicit correction overrides the verdict for that version, including during a concurrent scan.
+For 14 days Sky can show the model up to two recent corrected previews of the same conversation kind as examples.
+They apply to fresh decisions so corrections leave unrelated cached verdicts stable.
+
 ## The score
 
 - A message that needs a reply is worth 100 points when it arrives.

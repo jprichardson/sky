@@ -1,0 +1,43 @@
+.sky-missed-intro {
+  margin: 0 0 var(--sky-space-4);
+  color: var(--sky-text-2);
+}
+
+.sky-missed-error {
+  margin-top: var(--sky-space-3);
+  color: var(--sky-danger);
+}
+
+.sky-missed-list {
+  max-height: 50dvh;
+  overflow-y: auto;
+  margin-top: var(--sky-space-3);
+}
+
+.sky-missed-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--sky-space-3);
+  padding: var(--sky-space-3) 0;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.sky-missed-row + .sky-missed-row {
+  border-top: 1px solid var(--sky-border-soft);
+}
+
+.sky-missed-row a {
+  color: var(--sky-text-2);
+  text-decoration: none;
+}
+
+.sky-missed-row a:hover {
+  text-decoration: underline;
+}
+
+.sky-missed-context {
+  font-size: 15px;
+  color: var(--sky-dim);
+}

@@ -74,7 +74,7 @@ export interface AnsweredExchange {
   direct: boolean
 }
 
-/** Stored active candidate after passing Jev screening and sender resolution. */
+/** A short preview, kept without the transcript for both the card and missed replies. */
 export interface StoredNeedsResponseEntry {
   id: string
   version: string
@@ -99,7 +99,7 @@ export interface StoredNeedsResponseEntry {
    * A follow-up from the sender moves `receivedAt` but not this. Absent in state written before the response score.
    */
   waitingSince?: string
-  screen: NeedsResponseScreenVerdict
+  screen?: NeedsResponseScreenVerdict
 }
 
 /** A conversation awaiting a reply, with current scores for the Today view. */
@@ -170,16 +170,27 @@ export interface CachedScreenReceipt extends NeedsResponseScreenVerdict {
 }
 
 export interface DismissedEntry {
+  how?: 'responded' | 'dismissed'
   /** Older Gmail versions were hashes of the message ID and thread history. */
   through?: string
   version: string
   dismissedAt: string
 }
 
+export interface ResponseCorrection {
+  id: string
+  version: string
+  kind: NeedsResponseKind
+  summary: string
+  addedAt: string
+}
+
 export interface NeedsResponseStateFile {
   version: 1
   lastScanAt: string | null
   items: Record<string, StoredNeedsResponseEntry>
+  skipped: Record<string, StoredNeedsResponseEntry>
+  corrections: ResponseCorrection[]
   dismissed: Record<string, DismissedEntry>
   screens: Record<string, CachedScreenReceipt>
   gmailThreads: Record<string, CachedGmailThread>

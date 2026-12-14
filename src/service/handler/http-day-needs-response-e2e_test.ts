@@ -16,7 +16,10 @@ const CAPTURE = 'time/Atlas meeting (notes).md'
 const SLACK_WORKSPACE = 'https://atlas.enterprise.slack.com'
 const SLACK_REPLY = `${SLACK_WORKSPACE}/messages/D1/p1931342400000200?thread_ts=1931342060.000100&skip_today=1`
 
-function makeMockNeedsResponseHost(initial: NeedsResponseItem[]): {
+function makeMockNeedsResponseHost(
+  initial: NeedsResponseItem[],
+  missed: NeedsResponseItem[] = [],
+): {
   host: NeedsResponseHost
   opened: string[]
 } {
@@ -28,6 +31,7 @@ function makeMockNeedsResponseHost(initial: NeedsResponseItem[]): {
   const earned = () => initial.filter((item) => ticked.has(item.id)).reduce((sum, item) => sum + item.points, 0)
   const list = (): NeedsResponseList => ({
     items: sortNeedsResponseItems(visible()),
+    hasMissed: missed.length > 0,
     lastScanAt: '2031-03-17T15:00:00Z',
     todayPoints: earned(),
     weekPoints: earned(),
@@ -35,6 +39,13 @@ function makeMockNeedsResponseHost(initial: NeedsResponseItem[]): {
 
   const host: NeedsResponseHost = {
     list: async () => list(),
+    missed: async () => missed,
+    addMissed: async (id, version) => {
+      const index = missed.findIndex((item) => item.id === id && item.version === version)
+      if (index < 0) return null
+      initial.push(...missed.splice(index, 1))
+      return list()
+    },
     scan: async () => ({
       scannedAt: '2031-03-17T15:00:00Z',
       capturesFound: initial.length,
@@ -277,7 +288,7 @@ test(
         await card.locator('a.sky-score-link', { hasText: '40' }).waitFor()
         await alexRow.hover()
         await alexRow.getByRole('button', { name: 'Dismiss Alex Rivera', exact: true }).click()
-        await card.getByText('Nothing is waiting on you.').waitFor()
+        await card.getByText('No replies flagged.').waitFor()
         const scoreAfterTick = await scoreLink.getAttribute('aria-label')
 
         // The link opens the score page: today's points, how long people waited, 30 days, and the grading steps.
@@ -361,3 +372,64 @@ test(
     )
   },
 )
+
+test({ name: 'Today lets the owner recover a missed reply when the queue is empty', timeout: 60000 }, async (t) => {
+  const item: NeedsResponseItem = {
+    id: 'Beeper:whatsapp:!chat-2',
+    version: 'v2',
+    source: 'WhatsApp',
+    kind: 'dm',
+    sender: 'Jane Doe',
+    summary: 'Let’s go for a walk next month.',
+    savedPath: 'time/2031/03/03-17/actions/messages/14-30_WhatsApp_Jane.md',
+    urgency: 'low',
+    receivedAt: '2031-03-17T14:30:00Z',
+    receivedLocal: '2031-03-17 14:30',
+    ageHours: 0.5,
+    points: 100,
+    dropsInMinutes: 30,
+    personScore: 10,
+    priority: 100,
+    href: null,
+    openInApp: 'beeper',
+  }
+  const { host } = makeMockNeedsResponseHost([], [item])
+  await runWysiwygE2e(
+    t,
+    {
+      initialMarkdown: '---\nstarted: 08:00\ntz: UTC\n---\n',
+      file: 'time/' + dayFile(TODAY),
+      tempPrefix: 'day-missed-reply-',
+      day: true,
+      now: new ZonedDateTime({ date: TODAY.ymd, time: '15:00', timezone: 'UTC' }),
+      needsResponse: host,
+    },
+    async ({ page, origin, errors }) => {
+      await page.setViewportSize({ width: 390, height: 844 })
+      await page.goto(`${origin}/?view=record`)
+      const card = page.locator('.sky-needs-response')
+      await card.getByRole('button', { name: 'Add a missed reply' }).click()
+      const dialog = page.getByRole('dialog', { name: 'Add a missed reply' })
+      const search = dialog.getByRole('textbox')
+      await search.fill('Atlas')
+      await dialog.getByText('No matches.', { exact: false }).waitFor()
+      await search.fill('jane')
+      assert({
+        given: 'a missed WhatsApp conversation saved to a day',
+        should: 'let the owner inspect the source before adding it',
+        actual: await dialog.getByRole('link', { name: item.summary }).getAttribute('href'),
+        expected: '/2031-03-17/messages/14-30_WhatsApp_Jane',
+      })
+      await dialog.getByRole('button', { name: 'Add Jane Doe on WhatsApp to Needs response' }).click()
+      await card.getByText(item.summary).waitFor()
+      await page.reload()
+      await card.getByText('Flexible').waitFor()
+      assert({
+        given: 'a manually flagged low-urgency conversation on a phone',
+        should: 'show the request with its timing and keep the day title across reload',
+        actual: [await card.locator('.sky-nr-summary').textContent(), await page.title(), errors],
+        expected: [item.summary, 'sky · Monday, March 17, 2031 · Day record', []],
+      })
+    },
+  )
+})

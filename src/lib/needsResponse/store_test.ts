@@ -6,6 +6,99 @@ import { assert, test } from '#test'
 import { Instant, PlainDate } from '#universal/dates/nbdt/mod.ts'
 import { resolveNeedsResponseSlackPermalink } from './slackPermalink.ts'
 import { createNeedsResponseHost } from './store.ts'
+import type { NeedsResponseScreen } from './types.ts'
+
+test('a request survives a flexible follow-up, cache reuse and a manual correction, until the owner replies', async () => {
+  const root = await mkdtemp(path.join(tmpdir(), 'sky-nr-exchange-'))
+  try {
+    const today = new PlainDate('2025-03-15')
+    const dir = path.join(root, 'time', dayActionDir('message', today))
+    await mkdir(dir, { recursive: true })
+    const file = path.join(dir, '10-00_WhatsApp_Jane.md')
+    const request = 'Let’s try the new hiking trail next month.'
+    const message = (time: string, text: string, who = 'Jane Doe') => `## ${today} ${time} - **${who}**\n\n${text}\n\n`
+    const start =
+      '---\nmedium: WhatsApp\nfrom: Jane Doe\nchat: "!trail"\naccount: whatsapp\ntz: UTC\n---\n\n' +
+      message('10:00', 'Did you see the forecast?') +
+      message('10:05', 'Yes, sunny!', 'Sam Owner')
+    const followUp = message('10:20', 'No hurry.')
+    await writeFile(file, start + followUp)
+    const calls: { bodies: string[]; examples?: string[] }[] = []
+    let policy = 'v1'
+    const screen: NeedsResponseScreen = {
+      version: () => policy,
+      assess: async ({ candidate, examples }) => {
+        const bodies = candidate.unanswered.map((turn) => turn.body)
+        calls.push({ bodies, examples })
+        return {
+          needsResponse: policy === 'v1' && bodies.includes(request) ? 0.85 : 0.2,
+          ownerAddressed: 1,
+          urgency: 'low',
+          requestVersion: candidate.unanswered[0].version,
+        }
+      },
+    }
+    const createHost = () =>
+      createNeedsResponseHost({
+        stateDir: path.join(root, 'state'),
+        markdownBaseDir: root,
+        timeDir: path.join(root, 'time'),
+        getOwnerNames: async () => ['Sam Owner'],
+        getSenderLookup: () => ({}),
+        getTimezone: () => 'UTC',
+        now: () => Instant.from('2025-03-15T12:00:00Z'),
+        today: () => today,
+        createScreen: async () => screen,
+      })
+    const host = createHost()
+    await host.scan()
+    const [onlyFollowUp] = await host.missed()
+    // A late capture fills in the request while the latest message stays identical.
+    const exchange = start + message('10:20', request) + followUp
+    await writeFile(file, exchange)
+    await host.scan()
+    await host.scan()
+    const [listed] = (await host.list()).items
+    assert({
+      given: 'a request captured late and a timing qualifier after the owner’s last reply',
+      should: 're-screen once, quote the request, preserve the newest identity and keep the usual points',
+      actual: [calls.map((call) => call.bodies), listed.version, listed.summary, listed.urgency, listed.points],
+      expected: [[['No hurry.'], [request, 'No hurry.']], onlyFollowUp.version, request, 'low', 80],
+    })
+
+    policy = 'v2'
+    await host.scan()
+    const [missed] = await host.missed()
+    const stale = await host.addMissed(missed.id, 'obsolete')
+    const added = await host.addMissed(missed.id, missed.version)
+    await host.addMissed(missed.id, missed.version)
+    const reopened = createHost()
+    await reopened.scan()
+    assert({
+      given: 'an outdated choice, then two clicks adding the same skipped version and a fresh host',
+      should: 'accept the current choice once and retain it across a cached negative screen',
+      actual: [
+        stale,
+        added?.items.length,
+        (await reopened.list()).items.map((item) => item.summary),
+        await reopened.missed(),
+      ],
+      expected: [null, 1, [request], []],
+    })
+
+    await writeFile(file, exchange + message('10:30', 'Saturday works.', 'Sam Owner') + message('10:31', 'Thanks!'))
+    await reopened.scan()
+    const afterReply = await reopened.list()
+    assert({
+      given: 'the owner replies and receives an acknowledgment',
+      should: 'retire the manual override, share one example separately, and screen only the new message',
+      actual: [afterReply.items, calls.at(-1), await reopened.addMissed(missed.id, missed.version)],
+      expected: [[], { bodies: ['Thanks!'], examples: [request] }, null],
+    })
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
 
 test('NeedsResponseHost screens, ranks by available points then sender score, restores dismissed items and expires old waits', async () => {
   const root = await mkdtemp(path.join(tmpdir(), 'sky-nr-store-'))

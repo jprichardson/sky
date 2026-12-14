@@ -10,6 +10,7 @@ export type NeedsResponseDismissKind = 'responded' | 'dismissed'
 /** What the service sends back: the list as it now stands, and the points earned today. */
 interface NeedsResponseUpdate {
   items?: NeedsResponseItem[]
+  hasMissed?: boolean
   todayPoints?: number
   weekPoints?: number
 }
@@ -23,6 +24,7 @@ export interface NeedsResponseUndo {
 
 export function useNeedsResponse(enabled: boolean) {
   const [items, setItems] = useState<NeedsResponseItem[]>([])
+  const [hasMissed, setHasMissed] = useState(false)
   const [todayPoints, setTodayPoints] = useState(0)
   const [weekPoints, setWeekPoints] = useState(0)
   const [removing, setRemoving] = useState<Record<string, boolean>>({})
@@ -30,19 +32,24 @@ export function useNeedsResponse(enabled: boolean) {
   const [openError, setOpenError] = useState<string | null>(null)
   const undoTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const undoSeq = useRef(0)
+  const readSeq = useRef(0)
 
   const take = useCallback((data: NeedsResponseUpdate) => {
+    // A poll started before an edit must not replace its result.
+    readSeq.current++
     if (Array.isArray(data.items)) setItems(data.items)
+    setHasMissed(Boolean(data.hasMissed))
     if (typeof data.todayPoints === 'number') setTodayPoints(data.todayPoints)
     if (typeof data.weekPoints === 'number') setWeekPoints(data.weekPoints)
   }, [])
 
   const load = useCallback(async () => {
+    const seq = ++readSeq.current
     try {
       const response = await fetch('/day/needs-response')
       if (!response.ok) return
       const data = (await response.json()) as NeedsResponseUpdate
-      take(data)
+      if (seq === readSeq.current) take(data)
     } catch {
       // Transient service error: keep existing items intact.
     }
@@ -51,6 +58,7 @@ export function useNeedsResponse(enabled: boolean) {
   useEffect(() => {
     if (!enabled) {
       setItems([])
+      setHasMissed(false)
       setTodayPoints(0)
       setWeekPoints(0)
       return
@@ -66,6 +74,7 @@ export function useNeedsResponse(enabled: boolean) {
     window.addEventListener('focus', refresh)
     return () => {
       alive = false
+      readSeq.current++
       clearInterval(timer)
       document.removeEventListener('visibilitychange', refresh)
       window.removeEventListener('focus', refresh)
@@ -156,6 +165,8 @@ export function useNeedsResponse(enabled: boolean) {
 
   return {
     items,
+    hasMissed,
+    onAdded: take,
     todayPoints,
     weekPoints,
     removing,

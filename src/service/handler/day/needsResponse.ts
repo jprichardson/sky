@@ -157,6 +157,24 @@ export function createNeedsResponseRoutes(host: NeedsResponseHost): Hono {
 
   app.get('/needs-response/score', async (c) => c.json(await host.score()))
 
+  app.get('/needs-response/missed', async (c) => c.json(await host.missed()))
+
+  app.post('/needs-response/missed', async (c) => {
+    const blocked = checkSameOrigin(c.req.raw)
+    if (blocked) return c.json({ error: blocked }, 403)
+    if (!c.req.header('Content-Type')?.startsWith('application/json')) {
+      return c.json({ error: 'Expected a JSON request.' }, 400)
+    }
+    const body = (await c.req.json().catch(() => null)) as { id?: unknown; version?: unknown } | null
+    if (!body || typeof body.id !== 'string' || !body.id || typeof body.version !== 'string' || !body.version) {
+      return c.json({ error: 'Choose a conversation to add.' }, 400)
+    }
+    const list = await host.addMissed(body.id, body.version)
+    if (!list)
+      return c.json({ error: 'This conversation changed or left the list. Refresh to see the latest messages.' }, 409)
+    return c.json(list)
+  })
+
   app.post('/needs-response/refresh', async (c) => {
     const blocked = checkSameOrigin(c.req.raw)
     if (blocked) return c.json({ error: blocked }, 403)
