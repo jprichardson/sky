@@ -41,6 +41,40 @@ test('comprehensive rel reads past twelve windows and retains more than twelve s
   })
 })
 
+test('a company extracted only under its formal name is offered when the text or its summary uses the short one', async () => {
+  const offeredFor = async (input: { summary?: string; body: string }) => {
+    let offered: string[] = []
+    await proposeRel(
+      { ...input, to: '#legal' },
+      { mediums: ['slack'] },
+      {
+        buildIndex: async () => ({
+          candidates: [{ ref: 'Acme', kind: 'org' as const, norm: normalizeEntityName('Acme') }],
+          canResolve: () => true,
+        }),
+        fetchScores: async () => new Map(),
+        loadCorpus: async () => ({ records: [] }),
+        extract: async () => ({ subjects: { people: [], orgs: ['Acme Global'], projects: [], places: [] } }),
+        select: async (req) => {
+          offered = req.candidates.map((c) => c.ref)
+          return { rel: offered }
+        },
+      },
+    )
+    return offered
+  }
+  assert({
+    given: 'the short name by itself in the body, only in the summary, and nowhere',
+    should: 'offer the profile in the first two cases and nothing in the third',
+    actual: [
+      await offeredFor({ body: 'Acme Global (ACMG) won a ruling. The decision covers the Acme program.' }),
+      await offeredFor({ summary: 'Acme ruling erases a fine', body: 'Acme Global (ACMG) won a ruling.' }),
+      await offeredFor({ body: 'Acme Global (ACMG) won a ruling.' }),
+    ],
+    expected: [['Acme'], ['Acme'], []],
+  })
+})
+
 test('mergeRel keeps existing refs first and verbatim', () => {
   assert({
     given: 'pipeline refs and a fresh proposal',

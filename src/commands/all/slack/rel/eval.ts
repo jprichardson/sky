@@ -181,7 +181,9 @@ export default class SlackRelEvalTask extends Command {
       c.extractError = outcome.error
       c.predictions['channel-majority'] = c.majority
       c.predictions.scan = scanMentions(c.record.body, index.candidates, c.parties)
-      const resolved = resolveSubjects(outcome.subjects, index, scores, {})
+      const resolved = resolveSubjects(outcome.subjects, index, scores, {
+        text: [c.record.summary, c.record.body].filter(Boolean).join('\n'),
+      })
       c.predictions.extract = resolved.refs
       c.dropped = resolved.dropped
       extractionsDropped += resolved.dropped

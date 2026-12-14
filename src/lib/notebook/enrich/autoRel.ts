@@ -239,6 +239,7 @@ export async function proposeRel(
     const places = subjects.places
     const resolved = resolveSubjects({ ...subjects, places }, index, scores, {
       contextNames: new Set((input.contextNames ?? []).map(normalizeEntityName)),
+      text: [input.summary, input.body].filter(Boolean).join('\n'),
     })
     const parties = partyExclusionSet([input.from, input.to], { index, scores })
     // Keep competing subjects visible to the selector. Places-only limits what

@@ -1,6 +1,12 @@
 import { assert, test } from '#test'
 import type { EntityIndex } from './resolve.ts'
-import { candidatesFromPaths, candidatesFromProfiles, normalizeEntityName, resolveMention } from './resolve.ts'
+import {
+  candidatesFromPaths,
+  candidatesFromProfiles,
+  normalizeEntityName,
+  resolveMention,
+  resolveSubjects,
+} from './resolve.ts'
 
 test('normalizeEntityName collapses separators and case', () => {
   assert({
@@ -275,5 +281,49 @@ test('candidatesFromProfiles writes the first listed name and answers to every o
       resolveMention('Atlas Labs', 'org', { index: byName }),
     ],
     expected: ['Jane Doe', 'Jane Doe', 'Jane Doe', undefined, 'Atlas Studio'],
+  })
+})
+
+test('resolveSubjects: a formal company name resolves to the profile its text also names by itself', () => {
+  const byName: EntityIndex = {
+    candidates: candidatesFromProfiles([
+      { kind: 'org', names: ['Acme'] },
+      { kind: 'org', names: ['Atlas Studio', 'Atlas Labs'] },
+    ]),
+    canResolve: () => true,
+  }
+  const resolve = (orgs: string[], text?: string) => {
+    const { refs, dropped } = resolveSubjects({ people: [], orgs, projects: [] }, byName, undefined, { text })
+    return { refs, dropped }
+  }
+  assert({
+    given: 'a formal company name in a text that also writes the short name by itself',
+    should: 'resolve to the profile carrying the short name',
+    actual: resolve(['Acme Global'], "Acme Global (ACMG) won a ruling. The decision covers Acme's program."),
+    expected: { refs: ['Acme'], dropped: 0 },
+  })
+  assert({
+    given: 'a formal name with punctuation and a ticker, the short name written in lowercase',
+    should: 'resolve the same way',
+    actual: resolve(['Acme, Inc. (NASDAQ:ACMG)'], 'Acme, Inc. (NASDAQ:ACMG) reported earnings. good quarter for acme'),
+    expected: { refs: ['Acme'], dropped: 0 },
+  })
+  assert({
+    given: 'a formal name whose leading two words spell another name a profile lists',
+    should: 'resolve to that profile under the name it writes',
+    actual: resolve(['Atlas Labs Holdings'], 'Atlas Labs Holdings filed today. Atlas Labs declined to comment.'),
+    expected: { refs: ['Atlas Studio'], dropped: 0 },
+  })
+  assert({
+    given: 'a different company whose name only begins with a profile name',
+    should: 'abstain',
+    actual: resolve(['Acme Bank'], 'Acme Bank opened a branch. Acme Bank is hiring.'),
+    expected: { refs: [], dropped: 1 },
+  })
+  assert({
+    given: 'a formal company name and no text to check it against',
+    should: 'abstain',
+    actual: resolve(['Acme Global']),
+    expected: { refs: [], dropped: 1 },
   })
 })

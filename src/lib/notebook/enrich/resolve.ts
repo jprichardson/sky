@@ -284,16 +284,54 @@ export function resolveMention(name: string, kind: EntityKind, opts: ResolveOpti
 
 export type SubjectLists = { people: string[]; orgs: string[]; projects: string[]; places?: PlaceMention[] }
 
+/** A name or a text as its words: runs of letters and digits, lowercased, punctuation dropped. */
+function wordsOf(value: string): string[] {
+  return value.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []
+}
+
+/**
+ * A company written under its formal name ("Acme Global", "Acme Holdings,
+ * Inc.") while its profile carries the everyday one ("Acme"). Trailing words
+ * come off until the rest spells a profile's name, and that profile counts
+ * only when the text also writes the shorter name by itself, not followed by
+ * the rest of the formal one. That use is the evidence that both name one
+ * company; leading words alone are not ("Acme Bank" is no "Acme").
+ *
+ * Fuzzy matching rates such a pair far below its bar, so an extraction that
+ * copied only the formal name cost the link: the company never reached
+ * selection (2026-12-14).
+ */
+function resolveShortForm(name: string, textWords: string[], opts: ResolveOptions): string | undefined {
+  const mention = wordsOf(name)
+  const orgs = opts.index.candidates.filter((c) => c.kind === 'org')
+  for (let length = mention.length - 1; length >= 1; length--) {
+    const short = mention.slice(0, length)
+    const named = orgs.filter((c) => spellings(c).some((spelling) => wordsOf(spelling).join(' ') === short.join(' ')))
+    if (named.length === 0) continue
+    const usedAlone = textWords.some(
+      (_, at) => short.every((word, i) => textWords[at + i] === word) && textWords[at + length] !== mention[length],
+    )
+    if (usedAlone) return disambiguate(named, opts)?.ref
+  }
+  return undefined
+}
+
 /**
  * Resolve extracted subjects to canonical refs, deduped by normalized form.
  * A project's short name is often extracted as an org ("Beacon") — when org
- * resolution fails, the same mention retries as a project.
+ * resolution fails, the same mention retries as a project, and last as the
+ * shorter name the text itself uses for that company.
  */
 export function resolveSubjects(
   subjects: SubjectLists,
   index: EntityIndex,
   scores: Map<string, number> | undefined,
-  opts: { projectStatuses?: string[]; contextNames?: Set<string> } = {},
+  opts: {
+    projectStatuses?: string[]
+    contextNames?: Set<string>
+    /** The text the subjects were extracted from, its summary included. Absent, a formal company name gets no retry. */
+    text?: string
+  } = {},
 ): { refs: string[]; dropped: number; unresolvedPlaces: PlaceMatch[] } {
   const attempts: [string, EntityKind][] = [
     ...subjects.people.map((n): [string, EntityKind] => [n, 'person']),
@@ -303,9 +341,12 @@ export function resolveSubjects(
   const refs: string[] = []
   let dropped = 0
   const unresolvedPlaces: PlaceMatch[] = []
+  const textWords = wordsOf(opts.text ?? '')
   for (const [name, kind] of attempts) {
     const base = { index, scores, projectStatuses: opts.projectStatuses, contextNames: opts.contextNames }
-    const ref = resolveMention(name, kind, base) ?? (kind === 'org' ? resolveMention(name, 'project', base) : undefined)
+    const ref =
+      resolveMention(name, kind, base) ??
+      (kind === 'org' ? (resolveMention(name, 'project', base) ?? resolveShortForm(name, textWords, base)) : undefined)
     if (!ref) {
       dropped++
       continue
