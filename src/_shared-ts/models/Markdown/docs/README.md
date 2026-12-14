@@ -1,16 +1,37 @@
 ---
 created: 2026-08-29
-updated: 2026-09-10
+updated: 2026-12-13
 ---
 
 # Markdown models
 
-Design notes for `src/_shared-ts/models/Markdown/`. Only reference links are
-written up so far. Extend this file as other parts of the family need a
-mental model.
+Design notes for `src/_shared-ts/models/Markdown/`.
 
 The frontmatter splitter's whitespace performance constraint is explained in
 [chat recovery](../../../../service/handler/chat/docs/2026-09-10-chat-recovery-blocked-server.md).
+
+## Notebook relationships
+
+`rel` accepts plain references and objects with a `ref` and an optional `reason` in the same list.
+Older semicolon-separated strings still work.
+
+```yaml
+rel:
+  - Jane Doe
+  - ref: projects/Atlas
+    reason: The team approved the launch budget.
+```
+
+Only the reference identifies the target.
+`Document.rel` supplies strings to resolution, backlinks and existing callers.
+`Document.relationships` keeps the first position and first nonblank explanation for each exact reference.
+When editing links, preserve reasons on retained references with `setRel` or `relWithReasons`.
+Use `setRelationships` to explicitly replace the explanations too.
+
+GraphQL exposes both views as `rel` and `relationships { ref reason }`.
+`relContains` matches references and `relReasonContains` searches explanations.
+Together they must match the same link, so a discussion of two projects cannot put one's rationale on the other.
+Chat can use the explanation to locate evidence and follow the reference back to its target.
 
 ## Reference links: two maps, one key
 

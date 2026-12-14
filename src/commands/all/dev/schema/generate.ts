@@ -32,6 +32,13 @@ interface FilterDef {
 
 // Shared value types (not documents in their own right)
 const VALUE_TYPES: Record<string, TypeDef> = {
+  Relationship: {
+    description: 'A linked notebook record or external resource and why it is relevant',
+    fields: {
+      ref: { type: 'String!', description: 'Reference as stored in rel' },
+      reason: { type: 'String', description: 'Explanation when recorded', nullable: true },
+    },
+  },
   TrackingColumn: {
     description: 'One column of a tracking record schema (everything after the implicit date)',
     fields: {
@@ -56,6 +63,16 @@ const VALUE_TYPES: Record<string, TypeDef> = {
   },
 }
 
+const relationshipFields = {
+  rel: { type: '[String!]!', description: 'Related entities' },
+  relationships: { type: '[Relationship!]!', description: 'The same links with optional reasons' },
+}
+
+const relationshipFilters = {
+  relContains: 'String',
+  relReasonContains: 'String',
+}
+
 // Document types derived from _shared-ts/models/*/document/mod.ts
 const DOCUMENT_TYPES: Record<string, TypeDef> = {
   Meeting: {
@@ -70,7 +87,7 @@ const DOCUMENT_TYPES: Record<string, TypeDef> = {
       date: { type: 'String!', description: 'Date (YYYY-MM-DD)' },
       day: { type: 'Day', description: 'The day this meeting occurred on', nullable: true },
       tags: { type: '[String!]!', description: 'Tags' },
-      rel: { type: '[String!]!', description: 'Related entities' },
+      ...relationshipFields,
       markdown: { type: 'String!', description: 'Full document content' },
       path: { type: 'String!', description: 'File path' },
     },
@@ -91,7 +108,7 @@ const DOCUMENT_TYPES: Record<string, TypeDef> = {
       date: { type: 'String!', description: 'Date (YYYY-MM-DD)' },
       day: { type: 'Day', description: 'The day this video was recorded on', nullable: true },
       tags: { type: '[String!]!', description: 'Tags' },
-      rel: { type: '[String!]!', description: 'Related entities' },
+      ...relationshipFields,
       markdown: { type: 'String!', description: 'Full document content' },
       path: { type: 'String!', description: 'File path' },
     },
@@ -105,7 +122,7 @@ const DOCUMENT_TYPES: Record<string, TypeDef> = {
       date: { type: 'String!', description: 'Date (YYYY-MM-DD)' },
       day: { type: 'Day', description: 'The day this recap belongs to', nullable: true },
       tags: { type: '[String!]!', description: 'Tags' },
-      rel: { type: '[String!]!', description: 'Related entities' },
+      ...relationshipFields,
       markdown: { type: 'String!', description: 'Full document content' },
       path: { type: 'String!', description: 'File path' },
     },
@@ -125,7 +142,7 @@ const DOCUMENT_TYPES: Record<string, TypeDef> = {
       date: { type: 'String!', description: 'Date (YYYY-MM-DD)' },
       day: { type: 'Day', description: 'The day this message was sent on', nullable: true },
       tags: { type: '[String!]!', description: 'Tags' },
-      rel: { type: '[String!]!', description: 'Related entities' },
+      ...relationshipFields,
       markdown: { type: 'String!', description: 'Full document content' },
       path: { type: 'String!', description: 'File path' },
     },
@@ -141,7 +158,7 @@ const DOCUMENT_TYPES: Record<string, TypeDef> = {
       location: { type: 'String', description: 'Location', nullable: true },
       met: { type: 'String', description: 'When first met (date or year)', nullable: true },
       tags: { type: '[String!]!', description: 'Tags' },
-      rel: { type: '[String!]!', description: 'Related entities' },
+      ...relationshipFields,
       markdown: { type: 'String!', description: 'Full document content' },
       path: { type: 'String!', description: 'File path' },
     },
@@ -158,7 +175,7 @@ const DOCUMENT_TYPES: Record<string, TypeDef> = {
       description: { type: 'String', description: 'Brief description', nullable: true },
       kind: { type: 'String', description: 'Type: company, government, nonprofit' },
       tags: { type: '[String!]!', description: 'Tags' },
-      rel: { type: '[String!]!', description: 'Related entities' },
+      ...relationshipFields,
       markdown: { type: 'String!', description: 'Full document content' },
       path: { type: 'String!', description: 'File path' },
     },
@@ -170,7 +187,7 @@ const DOCUMENT_TYPES: Record<string, TypeDef> = {
       status: { type: 'String!', description: 'Status: open, hold, completed, canceled, whiteboard' },
       closedReason: { type: 'String', description: 'Reason for closure', nullable: true },
       tags: { type: '[String!]!', description: 'Tags' },
-      rel: { type: '[String!]!', description: 'Related entities' },
+      ...relationshipFields,
       markdown: { type: 'String!', description: 'Full document content' },
       path: { type: 'String!', description: 'File path' },
       files: { type: '[String!]!', description: 'Paths of other markdown files in the project folder' },
@@ -190,7 +207,7 @@ const DOCUMENT_TYPES: Record<string, TypeDef> = {
         description: 'True while a made decision still binds what the person does (the inForce flag)',
       },
       tags: { type: '[String!]!', description: 'Tags' },
-      rel: { type: '[String!]!', description: 'Related entities' },
+      ...relationshipFields,
       markdown: { type: 'String!', description: 'Full document content' },
       path: { type: 'String!', description: 'File path' },
     },
@@ -206,7 +223,7 @@ const DOCUMENT_TYPES: Record<string, TypeDef> = {
       },
       category: { type: 'String!', description: 'Personal or Professional' },
       tags: { type: '[String!]!', description: 'Tags' },
-      rel: { type: '[String!]!', description: 'Related entities' },
+      ...relationshipFields,
       markdown: { type: 'String!', description: 'Full document content' },
       path: { type: 'String!', description: 'File path' },
     },
@@ -222,7 +239,7 @@ const DOCUMENT_TYPES: Record<string, TypeDef> = {
       country: { type: 'String', description: 'Country code', nullable: true },
       city: { type: 'String', description: 'City name', nullable: true },
       tags: { type: '[String!]!', description: 'Tags' },
-      rel: { type: '[String!]!', description: 'Related entities' },
+      ...relationshipFields,
       markdown: { type: 'String!', description: 'Full document content' },
       path: { type: 'String!', description: 'File path' },
     },
@@ -233,7 +250,7 @@ const DOCUMENT_TYPES: Record<string, TypeDef> = {
       name: { type: 'String!', description: 'Idea identifier/slug' },
       status: { type: 'String!', description: 'Status: draft, exploring, actioned, archived (derived from path)' },
       tags: { type: '[String!]!', description: 'Tags' },
-      rel: { type: '[String!]!', description: 'Related entities' },
+      ...relationshipFields,
       markdown: { type: 'String!', description: 'Full document content' },
       path: { type: 'String!', description: 'File path' },
     },
@@ -259,7 +276,7 @@ const DOCUMENT_TYPES: Record<string, TypeDef> = {
       monthTracked: { type: 'Int!', description: 'Tracked days this month — the consistency denominator' },
       lastDone: { type: 'String', description: 'Most recent completed day (YYYY-MM-DD)', nullable: true },
       tags: { type: '[String!]!', description: 'Tags' },
-      rel: { type: '[String!]!', description: 'Related entities' },
+      ...relationshipFields,
       markdown: { type: 'String!', description: 'Full document content (the why)' },
       path: { type: 'String!', description: 'File path' },
     },
@@ -289,7 +306,7 @@ const DOCUMENT_TYPES: Record<string, TypeDef> = {
         nullable: true,
       },
       tags: { type: '[String!]!', description: 'Tags' },
-      rel: { type: '[String!]!', description: 'Related entities' },
+      ...relationshipFields,
       markdown: { type: 'String!', description: 'Full document content (the why)' },
       path: { type: 'String!', description: 'File path' },
     },
@@ -307,6 +324,7 @@ const DOCUMENT_TYPES: Record<string, TypeDef> = {
       streaksCompleted: { type: '[String!]!', description: 'Streak slugs struck done on this day' },
       streaksMissed: { type: '[String!]!', description: 'Streak slugs tracked this day but not struck' },
       tags: { type: '[String!]!', description: 'Tags' },
+      ...relationshipFields,
       markdown: { type: 'String!', description: 'Full document content' },
       path: { type: 'String!', description: 'File path' },
     },
@@ -318,7 +336,7 @@ const DOCUMENT_TYPES: Record<string, TypeDef> = {
       day: { type: 'Day', description: 'The day this journal entry was written on', nullable: true },
       time: { type: 'String', description: 'Time (HH:MM)', nullable: true },
       tags: { type: '[String!]!', description: 'Tags' },
-      rel: { type: '[String!]!', description: 'Related entities' },
+      ...relationshipFields,
       markdown: { type: 'String!', description: 'Full document content' },
       path: { type: 'String!', description: 'File path' },
     },
@@ -334,7 +352,7 @@ const DOCUMENT_TYPES: Record<string, TypeDef> = {
       model: { type: 'String', description: 'Model name', nullable: true },
       turns: { type: 'Int!', description: 'Number of conversation turns the file itself holds' },
       tags: { type: '[String!]!', description: 'Tags' },
-      rel: { type: '[String!]!', description: 'Related entities' },
+      ...relationshipFields,
       markdown: { type: 'String!', description: "The file as written — a branch's own turns only" },
       path: { type: 'String!', description: 'File path' },
       parent: {
@@ -369,7 +387,7 @@ const DOCUMENT_TYPES: Record<string, TypeDef> = {
       summary: { type: 'String', description: 'Note header/summary', nullable: true },
       context: { type: 'String', description: 'Context or purpose', nullable: true },
       tags: { type: '[String!]!', description: 'Tags' },
-      rel: { type: '[String!]!', description: 'Related entities' },
+      ...relationshipFields,
       markdown: { type: 'String!', description: 'Full document content' },
       path: { type: 'String!', description: 'File path' },
     },
@@ -417,7 +435,7 @@ const FILTER_TYPES: Record<string, FilterDef> = {
       involves: 'String',
       involvesAny: '[String!]',
       involvesAll: '[String!]',
-      relContains: 'String',
+      ...relationshipFilters,
     },
   },
   VideoFilter: {
@@ -443,7 +461,7 @@ const FILTER_TYPES: Record<string, FilterDef> = {
       involves: 'String',
       involvesAny: '[String!]',
       involvesAll: '[String!]',
-      relContains: 'String',
+      ...relationshipFilters,
     },
   },
   RecapFilter: {
@@ -460,7 +478,7 @@ const FILTER_TYPES: Record<string, FilterDef> = {
       tagsContainsAll: '[String!]',
       tagsStartsWith: 'String',
       bodyContains: 'String',
-      relContains: 'String',
+      ...relationshipFilters,
     },
   },
   MessageFilter: {
@@ -482,7 +500,7 @@ const FILTER_TYPES: Record<string, FilterDef> = {
       involves: 'String',
       involvesAny: '[String!]',
       involvesAll: '[String!]',
-      relContains: 'String',
+      ...relationshipFilters,
     },
   },
   PersonFilter: {
@@ -497,7 +515,7 @@ const FILTER_TYPES: Record<string, FilterDef> = {
       tagsContainsAny: '[String!]',
       tagsContainsAll: '[String!]',
       tagsStartsWith: 'String',
-      relContains: 'String',
+      ...relationshipFilters,
       bodyContains: 'String',
       recent: 'String',
       createdRecently: 'String',
@@ -514,7 +532,7 @@ const FILTER_TYPES: Record<string, FilterDef> = {
       tagsContainsAny: '[String!]',
       tagsContainsAll: '[String!]',
       tagsStartsWith: 'String',
-      relContains: 'String',
+      ...relationshipFilters,
       bodyContains: 'String',
       recent: 'String',
       createdRecently: 'String',
@@ -533,7 +551,7 @@ const FILTER_TYPES: Record<string, FilterDef> = {
       involves: 'String',
       involvesAny: '[String!]',
       involvesAll: '[String!]',
-      relContains: 'String',
+      ...relationshipFilters,
       bodyContains: 'String',
       recent: 'String',
       createdRecently: 'String',
@@ -557,7 +575,7 @@ const FILTER_TYPES: Record<string, FilterDef> = {
       involves: 'String',
       involvesAny: '[String!]',
       involvesAll: '[String!]',
-      relContains: 'String',
+      ...relationshipFilters,
       bodyContains: 'String',
       recent: 'String',
       createdRecently: 'String',
@@ -577,7 +595,7 @@ const FILTER_TYPES: Record<string, FilterDef> = {
       involves: 'String',
       involvesAny: '[String!]',
       involvesAll: '[String!]',
-      relContains: 'String',
+      ...relationshipFilters,
       bodyContains: 'String',
       recent: 'String',
       createdRecently: 'String',
@@ -595,7 +613,7 @@ const FILTER_TYPES: Record<string, FilterDef> = {
       involves: 'String',
       involvesAny: '[String!]',
       involvesAll: '[String!]',
-      relContains: 'String',
+      ...relationshipFilters,
       bodyContains: 'String',
       recent: 'String',
       createdRecently: 'String',
@@ -613,7 +631,7 @@ const FILTER_TYPES: Record<string, FilterDef> = {
       tagsContainsAny: '[String!]',
       tagsContainsAll: '[String!]',
       tagsStartsWith: 'String',
-      relContains: 'String',
+      ...relationshipFilters,
       bodyContains: 'String',
     },
   },
@@ -629,7 +647,7 @@ const FILTER_TYPES: Record<string, FilterDef> = {
       tagsContainsAny: '[String!]',
       tagsContainsAll: '[String!]',
       tagsStartsWith: 'String',
-      relContains: 'String',
+      ...relationshipFilters,
       bodyContains: 'String',
     },
   },
@@ -643,7 +661,7 @@ const FILTER_TYPES: Record<string, FilterDef> = {
       tagsContainsAny: '[String!]',
       tagsContainsAll: '[String!]',
       tagsStartsWith: 'String',
-      relContains: 'String',
+      ...relationshipFilters,
       bodyContains: 'String',
       recent: 'String',
       createdRecently: 'String',
@@ -652,6 +670,7 @@ const FILTER_TYPES: Record<string, FilterDef> = {
   },
   DayFilter: {
     fields: {
+      ...relationshipFilters,
       date: 'String',
       dateGte: 'String',
       dateLte: 'String',
@@ -678,7 +697,7 @@ const FILTER_TYPES: Record<string, FilterDef> = {
       involves: 'String',
       involvesAny: '[String!]',
       involvesAll: '[String!]',
-      relContains: 'String',
+      ...relationshipFilters,
     },
   },
   ChatFilter: {
@@ -696,7 +715,7 @@ const FILTER_TYPES: Record<string, FilterDef> = {
       involves: 'String',
       involvesAny: '[String!]',
       involvesAll: '[String!]',
-      relContains: 'String',
+      ...relationshipFilters,
     },
   },
   NoteFilter: {
@@ -714,7 +733,7 @@ const FILTER_TYPES: Record<string, FilterDef> = {
       involves: 'String',
       involvesAny: '[String!]',
       involvesAll: '[String!]',
-      relContains: 'String',
+      ...relationshipFilters,
     },
   },
   DocumentFilter: {
@@ -734,7 +753,7 @@ const FILTER_TYPES: Record<string, FilterDef> = {
       tagsStartsWith: 'String',
       bodyContains: 'String',
       recent: 'String',
-      relContains: 'String',
+      ...relationshipFilters,
     },
   },
 }
@@ -756,7 +775,6 @@ function generateSchema(): string {
   lines.push('#')
   lines.push('# To modify the schema, edit generate.ts and re-run the generator.')
   lines.push('#')
-  lines.push(`# Generated at: ${new Date().toISOString()}`)
   lines.push('# ' + '='.repeat(77))
   lines.push('')
 
@@ -775,7 +793,9 @@ function generateSchema(): string {
   lines.push('')
   lines.push('"""')
   lines.push('How a root field orders its matches before `limit` applies. DATE is newest first.')
-  lines.push('RELEVANCE orders a text search (bodyContains, summaryContains, nameContains, titleContains)')
+  lines.push(
+    'RELEVANCE orders a text search (bodyContains, summaryContains, nameContains, titleContains, relReasonContains)',
+  )
   lines.push('by recency with a lift for matches in the title, summary, tags or links, so the limit')
   lines.push('keeps the best matches rather than the newest; without a text filter it is DATE.')
   lines.push('"""')
@@ -813,6 +833,9 @@ function generateSchema(): string {
   lines.push('"""', 'Generic document for cross-type queries', '"""')
   lines.push('type Document {')
   lines.push('  type: String! # Document type: meeting, message, person, etc.')
+  for (const [name, field] of Object.entries(relationshipFields)) {
+    lines.push(`  ${name}: ${field.type} # ${field.description}`)
+  }
   lines.push('  markdown: String! # Full document content')
   lines.push('  path: String! # File path')
   lines.push('}')

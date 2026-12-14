@@ -95,7 +95,7 @@ function properties(doc: Document): SearchResult['properties'] {
   ] as const
   return labels
     .flatMap(([key, label]) => {
-      const value = strings(doc.yaml[key]).join(', ')
+      const value = (key === 'rel' ? [...doc.rel] : strings(doc.yaml[key])).join(', ')
       return value ? [{ label, value }] : []
     })
     .slice(0, 7)

@@ -48,4 +48,4 @@ export { matchesContains, matchesExact, matchesNull, matchesPrefix, matchesSubst
 export { matchesBodyContains, matchesBodyMatches } from './body.ts'
 
 // Rel (relationship) filters
-export { matchesRelContains, matchesRelPrefix } from './rel.ts'
+export { matchesRelContains, matchesRelPrefix, matchesRelReasonContains } from './rel.ts'

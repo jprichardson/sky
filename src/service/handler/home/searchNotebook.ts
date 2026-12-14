@@ -165,7 +165,7 @@ function collectDocumentMatches(
     const title = docTitle(doc, filePath)
     const titleLower = title.toLowerCase()
     const tagsLower = Array.from(doc.tags).join(' ').toLowerCase()
-    const relsLower = Array.from(doc.rel).join(' ').toLowerCase()
+    const relsLower = doc.relationshipText.toLowerCase()
 
     let score = 0
     let matchedMeta = true

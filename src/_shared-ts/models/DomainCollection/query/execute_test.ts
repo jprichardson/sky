@@ -167,6 +167,42 @@ for (const { input, expected, desc } of isGraphQLFixtures) {
 // executeQuery Tests
 // =============================================================================
 
+test('executeQuery - annotated links are searchable and project and reason match on the same link', async () => {
+  const store = createMockStore()
+  const links = [
+    { ref: 'Jane Doe', reason: null },
+    { ref: 'projects/Atlas', reason: 'Approved the launch budget' },
+    { ref: 'projects/Widget', reason: 'Discussed packaging' },
+  ]
+  const doc = new Document({ rel: ['Jane Doe', ...links.slice(1)] }, 'Review')
+  const path = '/test/time/2026/W06/02-04/actions/meetings/10-00_Review.md'
+  const result = await executeQuery(
+    `{
+    meetings(where: { relContains: "atlas", relReasonContains: "BUDGET" }) { rel relationships { ref reason } }
+    documents(where: { relReasonContains: "launch" }, orderBy: RELEVANCE) { path relationships { ref reason } }
+    mismatch: meetings(where: { relContains: "atlas", relReasonContains: "packaging" }) { path }
+    targets: documents(where: { relContains: "budget" }) { path }
+    legacy: meetings(where: { relContains: "jane" }) { path }
+  }`,
+    { ...store, time: createMockCollection([{ doc, path }]) } as unknown as MarkdownStore,
+  )
+  assert({
+    given: 'a meeting with a plain name and two links that explain different project contributions',
+    should: 'keep legacy strings, nullable reasons and precise case-insensitive filters on typed and generic queries',
+    actual: { errors: result.errors, data: structuredClone(result.data) },
+    expected: {
+      errors: undefined,
+      data: {
+        meetings: [{ rel: links.map(({ ref }) => ref), relationships: links }],
+        documents: [{ path, relationships: links }],
+        mismatch: [],
+        targets: [],
+        legacy: [{ path }],
+      },
+    },
+  })
+})
+
 test('executeQuery - returns people with requested fields', async () => {
   const store = createMockStore()
   const query = '{ people { name org path } }'

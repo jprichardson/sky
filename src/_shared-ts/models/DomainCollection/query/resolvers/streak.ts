@@ -9,7 +9,14 @@ import parseDateFromDayPath from '#shared/nbfs/parseDateFromDayPath.ts'
 import PlainDate from '#universal/dates/nbdt/PlainDate/mod.ts'
 import type DomainCollection from '../../mod.ts'
 import { matchesContains, matchesExact } from '../filters/mod.ts'
-import { type EntitySpec, type TagFilter, type TextFilter, matchesTagFilter, matchesTextFilter } from './shared.ts'
+import {
+  docBase,
+  type EntitySpec,
+  type TagFilter,
+  type TextFilter,
+  matchesTagFilter,
+  matchesTextFilter,
+} from './shared.ts'
 
 export interface StreakFilter extends TagFilter, TextFilter {
   name?: string
@@ -80,10 +87,7 @@ export function docToStreak(streak: StreakDocument, path: string, stats: ReturnT
     monthDone: stats.monthDone,
     monthTracked: stats.monthTracked,
     lastDone: stats.lastDone?.ymd ?? null,
-    tags: Array.from(streak.tags),
-    rel: Array.from(streak.rel),
-    markdown: streak.markdown,
-    path,
+    ...docBase(streak, path),
   }
 }
 

@@ -25,6 +25,7 @@ import {
   matchesRecent,
   matchesRecentActivity,
   matchesRelContains,
+  matchesRelReasonContains,
   matchesTagContains,
   matchesTagContainsAll,
   matchesTagContainsAny,
@@ -56,6 +57,7 @@ export interface TagFilter {
 export interface TextFilter {
   bodyContains?: string
   relContains?: string
+  relReasonContains?: string
 }
 
 /** Person-mention predicates, matched through name aliases. */
@@ -97,6 +99,7 @@ export function matchesTagFilter(doc: Document, filter: TagFilter): boolean {
 
 export function matchesTextFilter(doc: Document, filter: TextFilter): boolean {
   if (filter.bodyContains && !matchesBodyContains(doc, filter.bodyContains)) return false
+  if (filter.relReasonContains) return matchesRelReasonContains(doc, filter.relReasonContains, filter.relContains)
   if (filter.relContains && !matchesRelContains(doc, filter.relContains)) return false
   return true
 }
@@ -173,11 +176,16 @@ export function getOptionalStringField(doc: Document, field: string): string | n
   return typeof val === 'string' ? val : null
 }
 
-/** The `tags`/`rel`/`markdown`/`path` tail that closes almost every entity row. */
+export function relationshipFields(doc: Document) {
+  const relationships = doc.relationships
+  return { rel: relationships.map(({ ref }) => ref), relationships }
+}
+
+/** Common fields on typed document rows. */
 export function docBase(doc: Document, path: string) {
   return {
     tags: Array.from(doc.tags),
-    rel: Array.from(doc.rel),
+    ...relationshipFields(doc),
     markdown: doc.markdown,
     path,
   }
@@ -188,7 +196,7 @@ export function docBase(doc: Document, path: string) {
 // =============================================================================
 
 /** Mapped Day type for GraphQL */
-export interface MappedDay {
+export interface MappedDay extends ReturnType<typeof relationshipFields> {
   date: string
   year: number
   month: number
@@ -235,6 +243,7 @@ export function createDayLookup(domain: DomainCollection): (dateStr: string) => 
         location: typeof doc.yaml['location'] === 'string' ? doc.yaml['location'] : null,
         tz: typeof doc.yaml['tz'] === 'string' ? doc.yaml['tz'] : null,
         tags: Array.from(doc.tags),
+        ...relationshipFields(doc),
         markdown: doc.markdown,
         path,
       })

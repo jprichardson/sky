@@ -12,6 +12,7 @@ import {
   matchesTagFilter,
   matchesTextFilter,
   perRow,
+  relationshipFields,
 } from './shared.ts'
 
 export interface DocumentFilter extends DatedFilter, TagFilter, TextFilter, InvolvesFilter {
@@ -37,6 +38,7 @@ export function matchesDocumentFilter(
 export function docToDocument(doc: Document, path: string) {
   return {
     type: detectTypeFromPath(path),
+    ...relationshipFields(doc),
     markdown: doc.markdown,
     path,
   }

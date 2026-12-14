@@ -320,6 +320,7 @@ function autoAliasConflictingFields(query: string): string {
  */
 const DEFAULT_SUBFIELDS: Record<string, readonly string[]> = {
   When: ['datetime'],
+  Relationship: ['ref', 'reason'],
 }
 
 /**

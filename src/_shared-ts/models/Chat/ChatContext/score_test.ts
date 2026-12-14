@@ -252,6 +252,32 @@ test('createChatScorer - an accented card is found by its unaccented spelling', 
   })
 })
 
+test('createChatScorer - terms found only in the reason contribute to retrieval', () => {
+  const doc = new Document({ rel: [{ ref: 'projects/Atlas', reason: 'Discussed packaging' }] }, 'Review')
+  const collection = DomainCollection.fromDocuments(
+    [
+      { doc, path: FIX.meeting },
+      { doc: new Document(), path: FIX.goal },
+    ],
+    null,
+    { depth: 0 },
+  )
+  const { scorer, lexicalByPath } = createChatScorer({
+    today: TODAY,
+    collection,
+    terms: ['packaging'],
+    provenance: new Map(),
+    turn: 1,
+  })
+  collection.allItems.forEach((item) => scorer(item))
+  assert({
+    given: 'a matching term absent from the reference, filename and meeting body',
+    should: 'score the explanation as relationship metadata',
+    actual: lexicalByPath.get(FIX.meeting),
+    expected: 8,
+  })
+})
+
 test('createChatScorer - rel channel matches bare entity names', async () => {
   // Real notebooks carry rel: both as paths ('orgs/Nimbus.md') and as
   // bare names ('Nimbus') — the channel must serve both spellings.

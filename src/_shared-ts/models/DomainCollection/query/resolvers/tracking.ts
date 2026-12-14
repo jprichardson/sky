@@ -5,6 +5,7 @@ import {
   type EntitySpec,
   type TagFilter,
   type TextFilter,
+  docBase,
   matchesTagFilter,
   matchesTextFilter,
   perRow,
@@ -63,10 +64,7 @@ export function docToTracking(tracking: TrackingDocument, path: string) {
     })),
     start: tracking.start?.ymd ?? null,
     end: tracking.end?.ymd ?? null,
-    tags: Array.from(tracking.tags),
-    rel: Array.from(tracking.rel),
-    markdown: tracking.markdown,
-    path,
+    ...docBase(tracking, path),
   }
 }
 

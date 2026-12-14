@@ -424,6 +424,16 @@ test('graphQLValidationErrors', async (t) => {
 })
 
 test('expandMissingSubfields', async (t) => {
+  await t.step('expands bare relationships without changing rel', async () => {
+    const expanded = await expandMissingSubfields('{ documents { rel relationships path } }')
+    assert({
+      given: 'an AI query selecting the relationship objects without subfields',
+      should: 'request each reference and reason alongside the existing string list',
+      actual: [/rel\s+relationships\s*\{\s*ref\s+reason\s*\}/.test(expanded), await graphQLValidationErrors(expanded)],
+      expected: [true, null],
+    })
+  })
+
   await t.step('expands a bare when into its datetime subselection', async () => {
     // The recurring live defect: models treat `when` as the scalar it used
     // to be, and one bare selection voids the whole context query.

@@ -17,6 +17,38 @@ async function buildStore(): Promise<MarkdownStore> {
 // Basic query tests
 // =============================================================================
 
+test('resolveContext - a reason-only match retrieves the source and follows the annotated project link', async () => {
+  const store = await buildStore()
+  const project = `${FIXTURE_PATHS.projects}/open/Atlas/_project/overview.md`
+  const meeting = `${FIXTURE_PATHS.time}/2026/W06/02-04/actions/meetings/10-00_Review.md`
+  store.set(project, '---\nname: Atlas\nstatus: open\n---\n# Atlas')
+  store.set(
+    meeting,
+    `---
+rel:
+  - ref: projects/Atlas
+    reason: Packaging costs affect the launch.
+---
+Agreed to get a new quote.`,
+  )
+  const result = await resolveContext(
+    '{ documents(where: { relReasonContains: "packaging costs" }) { path } }',
+    1,
+    store,
+  )
+  const markdown = result.documents.find((d) => d.path === meeting)?.markdown
+  assert({
+    given: 'a project referenced only through a structured relationship',
+    should: 'supply the meeting, its explanation and the linked project to chat',
+    actual: [
+      result.documents.some((d) => d.path === project),
+      markdown?.includes('Packaging costs affect the launch.'),
+      markdown?.includes('Agreed to get a new quote.'),
+    ],
+    expected: [true, true, true],
+  })
+})
+
 test('resolveContext - returns documents matching query', async () => {
   const store = await buildStore()
 

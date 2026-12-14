@@ -22,6 +22,16 @@ export function matchesRelContains(doc: Document, ref: string): boolean {
   return false
 }
 
+/** When a query supplies both predicates a single link must satisfy both. */
+export function matchesRelReasonContains(doc: Document, reason: string, ref?: string): boolean {
+  if (!reason) return false
+  const text = reason.toLowerCase()
+  const target = ref?.toLowerCase()
+  return doc.relationships.some(
+    (link) => (!target || link.ref.toLowerCase().includes(target)) && link.reason?.toLowerCase().includes(text),
+  )
+}
+
 /**
  * Check if rel field contains a reference with a specific prefix.
  * Useful for finding all documents that reference any project, decision, etc.

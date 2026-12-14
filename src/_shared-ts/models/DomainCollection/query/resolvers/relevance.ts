@@ -40,7 +40,7 @@ export const RELEVANCE = {
   maxPhrases: 5,
 } as const
 
-const TEXT_FILTER = /^(?:body|summary|name|title)Contains$/
+const TEXT_FILTER = /^(?:body|summary|name|title|relReason)Contains$/
 const MS_PER_DAY = 86_400_000
 
 /** The text filters' phrases in a `where`, lowercased — what the search was for. */
@@ -70,7 +70,7 @@ function headerText(doc: Document, path: string): string {
     String(yaml['summary'] ?? ''),
     String(yaml['title'] ?? ''),
     String(doc.tags),
-    [...doc.rel].join(' '),
+    doc.relationshipText,
   ]
     .join(' ')
     .toLowerCase()

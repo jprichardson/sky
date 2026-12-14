@@ -9,14 +9,17 @@ import {
   type DatedFilter,
   type EntitySpec,
   type TagFilter,
+  type TextFilter,
+  docBase,
   getDateForDocument,
   getOptionalStringField,
   matchesDatedFilter,
   matchesTagFilter,
+  matchesTextFilter,
 } from './shared.ts'
 import { toStreakDocument } from './streak.ts'
 
-export interface DayFilter extends DatedFilter, TagFilter {
+export interface DayFilter extends DatedFilter, TagFilter, Pick<TextFilter, 'relContains' | 'relReasonContains'> {
   year?: number
   month?: number
 }
@@ -26,6 +29,7 @@ export function matchesDayFilter(doc: Document, filter: DayFilter, path?: string
   if (filter.year !== undefined && !matchesExact(doc, 'year', filter.year)) return false
   if (filter.month !== undefined && !matchesExact(doc, 'month', filter.month)) return false
   if (!matchesTagFilter(doc, filter)) return false
+  if (!matchesTextFilter(doc, filter)) return false
   return true
 }
 
@@ -41,9 +45,7 @@ export function docToDay(doc: Document, path: string) {
     ended: getOptionalStringField(doc, 'ended'),
     location: getOptionalStringField(doc, 'location'),
     tz: getOptionalStringField(doc, 'tz'),
-    tags: Array.from(doc.tags),
-    markdown: doc.markdown,
-    path,
+    ...docBase(doc, path),
   }
 }
 

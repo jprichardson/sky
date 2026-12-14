@@ -419,7 +419,7 @@ function createLexicalScorer(collection: DomainCollection, terms: string[]): (pa
     const body = fold(item.doc.toMarkdown({ yaml: false }))
     texts.set(item.path, {
       header: {
-        rel: fold([...item.doc.rel].join('\n')),
+        rel: fold(item.doc.relationshipText),
         tags: fold(String(item.doc.tags)),
         summary: fold(String(item.doc.yaml['summary'] ?? '')),
       },

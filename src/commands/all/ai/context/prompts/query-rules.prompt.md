@@ -2,7 +2,7 @@
 name: query-rules
 schema: 0.2.0
 created: 2026-10-05
-updated: 2026-11-04
+updated: 2026-12-13
 description: The notebook query-writing rules shared by the chat's query writer, its evolve step, and the research agent — filters by entity, tags, past chats, text search ordering, and time
 ---
 
@@ -11,8 +11,15 @@ description: The notebook query-writing rules shared by the chat's query writer,
 Use the correct filter for each entity type. Do NOT guess — only use filters that exist in the schema.
 
 **Projects and decisions** → `relContains: "<exact-name>"`
-- Works on: meetings, messages, journals, documents
-- The `rel` field links documents to projects/decisions by name
+- Every document type supports `relContains`. It searches reference names and paths, including links with reasons.
+- Select `rel` for reference strings or `relationships { ref reason }` to see why records are linked. A reason may be null.
+- To find all work linked to a project, use `relContains` alone. Older links may have no explanation.
+- For a specific topic within a project, search the explanation and the body separately. Both relationship filters
+  on one root must match the same link. For a budget question, use two aliases such as
+  `byReason: documents(where: { relContains: "projects/Atlas", relReasonContains: "budget" }, orderBy: RELEVANCE, limit: 10) { path relationships { ref reason } markdown }`
+  and `byBody: documents(where: { relContains: "projects/Atlas", bodyContains: "budget" }, orderBy: RELEVANCE, limit: 10) { path markdown }`.
+  You can also use `relReasonContains` alone to search explanations across projects.
+- Use link reasons as clues for finding the original evidence. Check the source before attributing a statement or decision.
 - Files inside a project folder (notes, logs, drafts) are documents carrying the project rel: `documents(where: { relContains: "<project-name>" })` returns them, and `projects { files }` lists a folder's file paths
 - Do NOT use `involves` for projects — `involves` is for people only
 
@@ -61,14 +68,17 @@ Use the correct filter for each entity type. Do NOT guess — only use filters t
 - Saved ai:chat conversations — brainstorms, analysis, and drafting sessions with the AI
 - ALWAYS query chats when the question or conversation references a previous AI conversation: "our last chat", "what did you tell me", "we discussed", "you suggested", "that analysis you did"
 - Also useful for topic recall — past chats often hold deep context on decisions and ideas
-- Filters: `summaryContains`, `bodyContains`, `involves`, `recent`, `date`, plus tag filters
+- Use `summaryContains`, `bodyContains`, `relContains`, `relReasonContains`, `involves`, `recent`, `date` and tag filters.
 - One `chats` block is usually enough: `bodyContains` searches the full transcript, which includes the summary title. Remember: querying the same root field twice requires aliases.
 - Example: `chats(where: { bodyContains: "runway" }, limit: 5) { date summary markdown path }`
 
 **Text search** → `bodyContains: "<text>"` (last resort)
 - Only use when no structured filter applies
 - Works on: meetings, messages, journals, chats, documents
-- Add `orderBy: RELEVANCE` on every text search. It is a ROOT-FIELD ARGUMENT like `limit`, written outside the `where` braces: `messages(where: { bodyContains: "<text>" }, orderBy: RELEVANCE, limit: 10) { ... }`. Never put it inside `where` — `where: { bodyContains: "<text>", orderBy: RELEVANCE }` is invalid and fails the whole query. Matches are then ordered by recency with a lift for the text appearing in a title, summary or tag, so the limit keeps the best matches instead of the newest mentions. Keep the usual limit; do not raise it. Only text searches take it — person, tag, link and date filters stay as they are.
+- Add `orderBy: RELEVANCE` on every text search, including `relReasonContains`. It is a ROOT-FIELD ARGUMENT like
+  `limit`, written outside the `where` braces. Use `messages(where: { bodyContains: "<text>" }, orderBy: RELEVANCE, limit: 10) { ... }`.
+  Putting `orderBy` inside `where` fails the whole query. Ranking combines recency with stronger matches in titles,
+  summaries, tags and link explanations. Keep the usual limit. Omit ordering for a person, tag, date or `relContains` filter alone.
 
 **Time** → `recent: "<period>"` (e.g., "7d", "30d", "90d", "1y")
 - Works on every document type, always inside `where: { ... }` — never as a top-level argument
