@@ -1,6 +1,6 @@
 ---
 created: 2026-09-11
-updated: 2026-12-09
+updated: 2026-12-13
 ---
 
 # Research context limits
@@ -81,9 +81,25 @@ Before every SDK request, a research-only model middleware measures the whole
 serialized prompt and tool definitions against the fitted input budget, and
 accumulated tool evidence against the agent's share of the reading budget. This
 uses the shared token estimate and model-window headroom, not a provider token
-counter. If needed, older tool results become labeled excerpts. Instructions,
-the mission, and tool call/result pairs are preserved. If those cannot fit,
-the request fails locally instead of sending an oversized prompt.
+counter. Instructions, the mission, and tool call/result pairs are preserved.
+If those cannot fit, the request fails locally instead of sending an oversized
+prompt.
+
+A result is fitted once, when it arrives, and is sent the same way on every later step.
+A result that does not fit what is left of the agent's share is cut there, and one that arrives after the share is
+used up is withheld.
+Either notice tells the agent to write its report and to name in its Coverage line what it could not read.
+A withheld result's notice does not count as reading.
+
+Providers bill the unchanged opening of a request at a fraction of the price, and everything after the first change
+in full.
+Research used to make room by shortening its oldest results again on every step, so each step changed the start of
+the agent's conversation and its whole reading was billed again.
+That also dropped what the agent found first, which is usually what matched its question best.
+Earlier results now give way only when the request would not fit the model at all, and then far enough below the
+model's limit that the next steps fit as sent.
+The chat follows the same rule: see
+[what a request may change](../../../../../_shared-ts/models/Chat/docs/README.md#what-a-request-may-change).
 
 ContextAssembler is a relevance selector with a **soft** budget: it keeps one
 eligible document even if that document alone exceeds the budget. Research

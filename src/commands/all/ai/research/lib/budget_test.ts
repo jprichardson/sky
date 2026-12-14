@@ -69,6 +69,11 @@ function step(parts: unknown[], unified: 'tool-calls' | 'stop') {
   }
 }
 
+/** The tool messages of a request, as the provider would receive them. */
+function evidence(call: { prompt: LanguageModelV4CallOptions['prompt'] }) {
+  return call.prompt.filter((message) => message.role === 'tool')
+}
+
 test('research bounds every accumulated SDK request while preserving the mission and tool exchanges', async () => {
   const model = new MockLanguageModelV3({
     doStream: [
@@ -116,7 +121,8 @@ test('research bounds every accumulated SDK request while preserving the mission
   const final = JSON.stringify(calls.at(-1)?.prompt)
   assert({
     given: 'one huge result followed by another result in a real SDK tool loop',
-    should: 'bound every request, keep the newest evidence, preserve call/result pairs and disclose shortening',
+    should:
+      'bound every request, keep the first evidence, withhold what arrives when the reading is full, preserve call/result pairs and disclose the shortening',
     actual: {
       reply: result.text,
       calls: calls.length,
@@ -124,8 +130,10 @@ test('research bounds every accumulated SDK request while preserving the mission
       reading: calls.every((call) => researchEvidenceTokens(call as LanguageModelV4CallOptions) <= 3500),
       instructions: final.includes('Standing rule: distinguish facts from inferences.'),
       mission: final.includes('Find the Atlas demo decision.'),
-      recent: final.includes('Recent evidence. '.repeat(750)),
+      first: final.includes('First evidence. First evidence. '),
+      recent: final.includes('Recent evidence. '),
       shortened: final.includes('Research result shortened'),
+      withheld: final.includes('Research result not shown'),
       ids: calls
         .at(-1)
         ?.prompt.filter((message) => message.role === 'tool')
@@ -141,10 +149,137 @@ test('research bounds every accumulated SDK request while preserving the mission
       reading: true,
       instructions: true,
       mission: true,
-      recent: true,
+      first: true,
+      recent: false,
       shortened: true,
+      withheld: true,
       ids: ['c1', 'c2'],
       retained: true,
+    },
+  })
+})
+
+/** An agent's request after `count` reads: the mission, then one call and its result per read. */
+function conversation(
+  count: number,
+  textOf: (read: number) => string,
+  {
+    mission = 'Find the Atlas demo decision.',
+    inputOf = () => 'x',
+  }: { mission?: string; inputOf?: (read: number) => string } = {},
+): LanguageModelV4CallOptions {
+  const prompt: LanguageModelV4CallOptions['prompt'] = [
+    { role: 'system', content: 'Standing rules' },
+    { role: 'user', content: [{ type: 'text', text: mission }] },
+  ]
+  for (let read = 1; read <= count; read++) {
+    const call = { toolCallId: `c${read}`, toolName: 'notebook_read' }
+    prompt.push(
+      { role: 'assistant', content: [{ type: 'tool-call', ...call, input: { path: inputOf(read) } }] },
+      { role: 'tool', content: [{ type: 'tool-result', ...call, output: { type: 'text', value: textOf(read) } }] },
+    )
+  }
+  return { prompt }
+}
+
+type Middleware = ReturnType<typeof researchBudgetMiddleware>
+
+async function sentBy(middleware: Middleware, params: LanguageModelV4CallOptions) {
+  return (await middleware.transformParams!({
+    type: 'stream',
+    params,
+    model: {} as never,
+  })) as LanguageModelV4CallOptions
+}
+
+/** How each result of a request went out. */
+function shapes(request: LanguageModelV4CallOptions): string[] {
+  return evidence(request).map((message) => {
+    const text = JSON.stringify(message)
+    if (text.includes('Research result not shown')) return 'withheld'
+    return text.includes('Research result shortened') ? 'shortened' : 'whole'
+  })
+}
+
+test('research never changes a result it has already sent', async () => {
+  const middleware = researchBudgetMiddleware(100_000, 3000)
+  // Each read returns about 1,100 tokens of evidence, so the third passes the reading budget.
+  const read = (n: number) => `Evidence ${n}. `.repeat(366)
+  const requests: LanguageModelV4CallOptions[] = []
+  for (let reads = 1; reads <= 5; reads++) requests.push(await sentBy(middleware, conversation(reads, read)))
+  assert({
+    given: 'five steps of one agent, each adding a read, with room for less than three of them',
+    should:
+      'send each step as the step before it plus what is new, cutting the read that passes the budget and withholding the ones after it',
+    actual: {
+      appendOnly: requests.every(
+        (request, i) =>
+          i === 0 ||
+          JSON.stringify(request.prompt.slice(0, requests[i - 1]!.prompt.length)) ===
+            JSON.stringify(requests[i - 1]!.prompt),
+      ),
+      shapes: shapes(requests.at(-1)!),
+      reading: requests.every((request) => researchEvidenceTokens(request) <= 3000),
+      filled: researchEvidenceTokens(requests.at(-1)!) > 2900,
+    },
+    expected: {
+      appendOnly: true,
+      shapes: ['whole', 'whole', 'shortened', 'withheld', 'withheld'],
+      reading: true,
+      filled: true,
+    },
+  })
+})
+
+test('research agents that share a budget keep their own results under the same call id', async () => {
+  const middleware = researchBudgetMiddleware(100_000, 1000)
+  const long = (n: number) => `Meeting notes ${n}. `.repeat(400)
+  const short = () => 'Journal entry about the Atlas launch.'
+  const meetings = { mission: 'Your part of the notebook: meetings.' }
+  const journal = { mission: 'Your part of the notebook: journals.' }
+  const first = await sentBy(middleware, conversation(1, long, meetings))
+  const other = await sentBy(middleware, conversation(1, short, journal))
+  const again = await sentBy(middleware, conversation(2, long, meetings))
+  assert({
+    given: 'two agents on one budget whose first calls carry the same id, one result long and one short',
+    should: "cut only the long one, and repeat that cut on the same agent's next step",
+    actual: {
+      first: shapes(first),
+      other: shapes(other),
+      otherText: JSON.stringify(evidence(other)).includes(short()),
+      again: shapes(again),
+      unchanged: JSON.stringify(evidence(again)[0]) === JSON.stringify(evidence(first)[0]),
+    },
+    expected: {
+      first: ['shortened'],
+      other: ['whole'],
+      otherText: true,
+      again: ['shortened', 'withheld'],
+      unchanged: true,
+    },
+  })
+})
+
+test('research cuts an earlier result only when the request would not fit the model at all', async () => {
+  const middleware = researchBudgetMiddleware(2000, 1500)
+  const read = (n: number) => (n === 1 ? 'Evidence one. '.repeat(380) : 'Short.')
+  // The second call's own arguments, not its result, take the request past the model's limit.
+  const inputOf = (n: number) => (n === 2 ? 'q'.repeat(2400) : 'x')
+  const requests: LanguageModelV4CallOptions[] = []
+  for (let reads = 1; reads <= 3; reads++)
+    requests.push(await sentBy(middleware, conversation(reads, read, { inputOf })))
+  assert({
+    given: 'a result sent whole, then a call whose arguments alone push the request past the model limit',
+    should: 'cut the earlier result once so the request can be sent, and keep that cut on the step after',
+    actual: {
+      shapes: requests.map(shapes),
+      bounded: requests.every((request) => researchInputTokens(request) <= 2000),
+      kept: JSON.stringify(evidence(requests[2]!)[0]) === JSON.stringify(evidence(requests[1]!)[0]),
+    },
+    expected: {
+      shapes: [['whole'], ['shortened', 'whole'], ['shortened', 'whole', 'whole']],
+      bounded: true,
+      kept: true,
     },
   })
 })
