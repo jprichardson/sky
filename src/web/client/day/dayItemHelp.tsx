@@ -73,7 +73,9 @@ function responseHelpMessage(item: NeedsResponseItem): string {
   return [
     `Help me draft a reply to ${item.sender} on ${item.source}${conversation}.`,
     'Use the original conversation for context where available. Draft the reply here for me to review and ask me for any details or decisions you need.',
-    item.summary ? `Message preview from ${item.receivedLocal}\n\n${quoteMarkdown(item.summary)}` : '',
+    item.summary
+      ? `Message preview from ${item.requestLocal ?? item.receivedLocal}\n\n${quoteMarkdown(item.summary)}`
+      : '',
     item.href ? `[Original conversation](${markdownHref(item.href)})` : '',
     item.savedPath ? `[Saved conversation](${markdownHref(fileHref(item.savedPath))})` : '',
   ]

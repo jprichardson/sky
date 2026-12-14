@@ -1,4 +1,5 @@
 import type { GmailMessage } from '#lib/google/gmail.ts'
+import { hash } from '#lib/outbox/files.ts'
 import { assert, test } from '#test'
 import { Instant } from '#universal/dates/nbdt/mod.ts'
 import { type GmailInboxClient, scanGmailInbox } from './gmailInbox.ts'
@@ -16,6 +17,75 @@ function mockGmailMessage(
     ...rest,
   }
 }
+
+test('Gmail rebuilds older active threads once and keeps a request together with its timing follow-up', async () => {
+  const account = 'sam@example.com'
+  const threadId = 'atlas'
+  const key = `Email:${account}:${threadId}`
+  const messages = [
+    mockGmailMessage({
+      id: 'one',
+      threadId,
+      isoDate: '2025-03-15T09:00:00Z',
+      labelIds: ['SENT'],
+      from: { name: 'Sam Owner', address: account },
+      bodyText: 'Thanks for the update.',
+    }),
+    mockGmailMessage({
+      id: 'two',
+      threadId,
+      isoDate: '2025-03-15T09:30:00Z',
+      from: { name: 'Jane Doe' },
+      subject: 'Atlas',
+      bodyText: 'Could you review the schedule?',
+    }),
+    mockGmailMessage({
+      id: 'three',
+      threadId,
+      isoDate: '2025-03-15T10:00:00Z',
+      from: { name: 'Jane Doe' },
+      subject: 'Re: Atlas',
+      bodyText: 'Next month is fine.',
+    }),
+  ]
+  let historyId = 'history'
+  const options = {
+    now: Instant.from('2025-03-15T12:00:00Z'),
+    client: {
+      listAccounts: async () => [account],
+      listThreads: async () => [{ id: threadId, historyId }],
+      getThread: async () => messages,
+    },
+    timezone: 'UTC',
+    ownerNames: ['Sam Owner'],
+    ownerAddresses: [account],
+    senderLookup: {},
+  }
+  const first = await scanGmailInbox({ ...options, previousCache: {} })
+  const original = first.nextCache[key]
+  const oldVersion = hash(JSON.stringify({ id: 'three', historyId })).slice(0, 16)
+  original.cacheVersion = 2
+  original.candidate!.version = oldVersion
+  const upgrade = await scanGmailInbox({ ...options, previousCache: first.nextCache })
+  historyId = 'new-label'
+  const afterLabel = await scanGmailInbox({ ...options, previousCache: upgrade.nextCache })
+  const cached = await scanGmailInbox({ ...options, previousCache: afterLabel.nextCache })
+  const [candidate] = cached.candidates
+  assert({
+    given: 'an existing thread that changes labels after a cache upgrade',
+    should: 'preserve the dismissal key, exclude the owner’s earlier turn, and serve both later messages from cache',
+    actual: {
+      reads: [upgrade.threadsChecked, afterLabel.threadsChecked, cached.threadsChecked],
+      version: candidate.version,
+      summaries: candidate.unanswered.map((message) => message.summary),
+    },
+    expected: {
+      reads: [1, 1, 0],
+      version: oldVersion,
+      summaries: ['Could you review the schedule?', 'Next month is fine.'],
+    },
+  })
+})
 
 test('scanGmailInbox scans unlabeled inbox threads, filters noise, caches by historyId, and auto-clears replies', async () => {
   const now = Instant.from('2025-03-15T16:00:00Z')

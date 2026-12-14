@@ -11,6 +11,7 @@ import { parseSlackConversation, parseSlackMessageId } from '#shared/models/Mess
 import { dayActionDir } from '#shared/nbfs/mod.ts'
 import { resolveTimeRef, toTimeRef } from '#shared/nbfs/timeRef.ts'
 import { Instant, PlainDate, PlainDateTime, ZonedDateTime } from '#universal/dates/nbdt/mod.ts'
+import { unansweredMessages } from './exchange.ts'
 import { NEEDS_RESPONSE_EXPIRY_DAYS } from './score.ts'
 import { isAutomatedSender, isOwnerAuthor } from './sender.ts'
 import type { AnsweredExchange, NeedsResponseCandidate, NeedsResponseKind, NeedsResponseTarget } from './types.ts'
@@ -54,8 +55,7 @@ interface LoadedCapture {
 type CaptureTurn = ParsedTurn & { capture: LoadedCapture }
 
 const HEADING_TURN = /^## (\d{4}-\d{2}-\d{2} \d{1,2}:\d{2})(?:[^\n]*?)\*\*(.+?)\*\*/gm
-const MAX_TRANSCRIPT_TURNS = 8
-const MAX_TRANSCRIPT_CHARS = 8_000
+const MAX_CONTEXT_CHARS = 2_000
 const MAX_SUMMARY_CHARS = 120
 const MAX_PREVIOUS_HOPS = 5
 
@@ -287,14 +287,6 @@ function formatSlackDisplayLabel(
   return undefined
 }
 
-function buildTranscript(turns: readonly ParsedTurn[]): string {
-  const recent = turns.slice(-MAX_TRANSCRIPT_TURNS)
-  const lines = recent.map((turn) => `[${turn.normalizedTime}] ${turn.author}: ${turn.body}`)
-  const joined = lines.join('\n\n')
-  if (joined.length <= MAX_TRANSCRIPT_CHARS) return joined
-  return joined.slice(joined.length - MAX_TRANSCRIPT_CHARS)
-}
-
 export interface CaptureScanResult {
   /** Conversations still waiting on the owner. */
   candidates: NeedsResponseCandidate[]
@@ -506,7 +498,7 @@ export async function scanCapturedConversations(options: CaptureScanOptions): Pr
     const oneToOne = latestDoc.beeper ? !latestDoc.beeper.group : slackDm && (dmRecord?.kind ?? 'dm') === 'dm'
 
     // Every stretch the owner answered. The reply's time comes from the conversation, not from this scan.
-    let inbound: ParsedTurn[] = []
+    let inbound: CaptureTurn[] = []
     for (const turn of allTurns) {
       if (!isOwner(turn)) {
         inbound.push(turn)
@@ -542,21 +534,24 @@ export async function scanCapturedConversations(options: CaptureScanOptions): Pr
     const sender = extractSenderParts(lastTurn.author)
     if (isAutomatedSender({ name: sender.name, email: sender.email })) continue
 
-    const lastOwnerIdx = allTurns.findLastIndex(isOwner)
-    const ownerParticipated = lastOwnerIdx >= 0
-    const unansweredTurns = allTurns.slice(lastOwnerIdx + 1)
+    const firstInbound = allTurns.length - inbound.length
+    const ownerParticipated = firstInbound > 0
+    const unansweredTurns = inbound.filter((turn) => {
+      const at = toInstant(turn.normalizedTime, turn.timezone)
+      return at && at.epochMilliseconds >= cutoffMs
+    })
     const ownerMentioned = unansweredTurns.some((turn) => mentionsOwner(turn.body, options.ownerNames))
     const hasPriorHistory = group.some((cap) => Boolean(cap.previousRelPath))
     const resolvedBeeperName = Boolean(latestDoc.beeper && sender.name && !sender.phone && !sender.email)
 
     // Determine the kind and the native app destination.
     let kind: NeedsResponseKind
-    let target: NeedsResponseTarget | null = null
+    let beeperTarget: NeedsResponseTarget | null = null
     let contextLabel: string | undefined
 
     if (latestDoc.beeper) {
       kind = latestDoc.beeper.group ? 'group' : 'dm'
-      target = {
+      beeperTarget = {
         medium: 'Beeper',
         account: latestDoc.beeper.account,
         chat: latestDoc.beeper.chat,
@@ -575,22 +570,41 @@ export async function scanCapturedConversations(options: CaptureScanOptions): Pr
         kind = ownerMentioned ? 'mention' : 'thread'
       }
 
-      const follow = activeFollows.get(lastTurn.capture.followName ?? latestDoc.followName ?? '')
-      target = slackTarget(lastTurn, group, linkInfo, follow, slackDm)
       contextLabel = formatSlackDisplayLabel(latestDoc.doc, dmRecord, kind)
     }
 
-    const version = hash(
-      JSON.stringify({
-        time: lastTurn.normalizedTime,
-        author: lastTurn.author,
-        body: lastTurn.body.slice(0, 400),
-      }),
-    ).slice(0, 16)
+    const transcript = allTurns
+      .slice(Math.max(0, firstInbound - 2), firstInbound)
+      .map((turn) => `[${turn.normalizedTime}] ${turn.author}: ${turn.body}`)
+      .join('\n\n')
+      .slice(-MAX_CONTEXT_CHARS)
+    const unanswered = unansweredMessages(unansweredTurns, (turn) => {
+      const author = extractSenderParts(turn.author)
+      const follow = activeFollows.get(turn.capture.followName ?? latestDoc.followName ?? '')
+      const fallback = turn.capture.doc.yaml.what
+      return {
+        version: hash(
+          JSON.stringify({
+            time: turn.normalizedTime,
+            author: turn.author,
+            body: turn.body.slice(0, 400),
+          }),
+        ).slice(0, 16),
+        senderName: author.name,
+        senderEmail: author.email,
+        senderPhone: author.phone,
+        receivedLocal: turn.normalizedTime,
+        body: turn.body,
+        summary: summarizeBody(turn.body, typeof fallback === 'string' ? fallback : ''),
+        target: beeperTarget ?? slackTarget(turn, group, linkInfo, follow, slackDm),
+        savedPath: turn.capture.relPath,
+      }
+    })
+    const latest = unanswered.at(-1)!
 
     candidates.push({
       id: conversationId,
-      version,
+      version: latest.version,
       source: latestDoc.sourceLabel,
       medium: latestDoc.medium,
       kind,
@@ -598,15 +612,16 @@ export async function scanCapturedConversations(options: CaptureScanOptions): Pr
       ...(sender.email ? { senderEmail: sender.email } : {}),
       ...(sender.phone ? { senderPhone: sender.phone } : {}),
       ...(contextLabel ? { contextLabel } : {}),
-      summary: summarizeBody(lastTurn.body, typeof latestDoc.doc.yaml.what === 'string' ? latestDoc.doc.yaml.what : ''),
+      summary: latest.summary,
       receivedAt: receivedInstant.toString(),
       receivedLocal: lastTurn.normalizedTime,
       ownerParticipated,
       ...(hasPriorHistory ? { hasPriorHistory: true } : {}),
       ...(resolvedBeeperName ? { resolvedBeeperName: true } : {}),
-      transcript: buildTranscript(allTurns),
-      target,
-      savedPath: latestDoc.beeper ? latestDoc.relPath : lastTurn.capture.relPath,
+      transcript,
+      unanswered,
+      target: latest.target,
+      savedPath: latest.savedPath,
     })
   }
 

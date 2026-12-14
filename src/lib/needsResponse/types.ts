@@ -2,11 +2,26 @@ export type NeedsResponseMedium = 'Slack' | 'Email' | 'Beeper'
 
 export type NeedsResponseKind = 'dm' | 'group' | 'mention' | 'thread' | 'inbox'
 
+export type ResponseUrgency = 'low' | 'normal' | 'high'
+
 export type NeedsResponseTarget =
   // Null requests a live link for the message named by the saved link.
   | { medium: 'Slack'; link: string; permalink?: string | null }
   | { medium: 'Email'; account: string; thread: string; link: string }
   | { medium: 'Beeper'; account: string; chat: string; network: string }
+
+/** A source message for the card. Its links and identifiers stay local. */
+export interface UnansweredMessage {
+  version: string
+  receivedLocal: string
+  senderName: string
+  senderEmail?: string
+  senderPhone?: string
+  body: string
+  summary: string
+  target: NeedsResponseTarget | null
+  savedPath?: string
+}
 
 /** Unscreened inbound conversation waiting on a reply from the owner. */
 export interface NeedsResponseCandidate {
@@ -38,8 +53,9 @@ export interface NeedsResponseCandidate {
   hasPriorHistory?: boolean
   /** True when a Beeper capture arrived with a resolved human name (past Beeper's holdUnknown gate). */
   resolvedBeeperName?: boolean
-  /** Compact conversation transcript passed to Jev for response screening. */
+  /** Context up to and including the owner's last reply. */
   transcript: string
+  unanswered: UnansweredMessage[]
   /** Native app destination to open when clicked. */
   target: NeedsResponseTarget | null
   /** Saved notebook capture relative path, used as fallback when no native link exists. */
@@ -72,6 +88,7 @@ export interface StoredNeedsResponseEntry {
   summary: string
   receivedAt: string
   receivedLocal: string
+  requestLocal?: string
   ownerParticipated: boolean
   hasPriorHistory?: boolean
   resolvedBeeperName?: boolean
@@ -82,10 +99,7 @@ export interface StoredNeedsResponseEntry {
    * A follow-up from the sender moves `receivedAt` but not this. Absent in state written before the response score.
    */
   waitingSince?: string
-  screen: {
-    needsResponse: number
-    ownerAddressed: number
-  }
+  screen: NeedsResponseScreenVerdict
 }
 
 /** A conversation awaiting a reply, with current scores for the Today view. */
@@ -97,8 +111,11 @@ export interface NeedsResponseItem {
   sender: string
   contextLabel?: string
   summary: string
+  urgency?: ResponseUrgency
   receivedAt: string
   receivedLocal: string
+  /** Time of the quoted request when a later follow-up determines the conversation time. */
+  requestLocal?: string
   /** Hours the sender has waited since the message Sky first flagged; a follow-up does not restart it. */
   ageHours: number
   /** What a reply earns right now: 100, 80, 60, 40, 20 or 0. */
@@ -121,6 +138,9 @@ export interface NeedsResponseItem {
 export interface NeedsResponseScreenVerdict {
   needsResponse: number
   ownerAddressed: number
+  urgency?: ResponseUrgency
+  /** Which message contains the request. The latest message still identifies this version of the conversation. */
+  requestVersion?: string
 }
 
 export interface NeedsResponseScreen {
@@ -133,6 +153,7 @@ export interface NeedsResponseScreen {
     candidate: NeedsResponseCandidate
     ownerName: string
     today: string
+    examples?: string[]
   }) => Promise<NeedsResponseScreenVerdict | null>
 }
 
@@ -144,13 +165,13 @@ export interface CachedGmailThread {
   candidate?: NeedsResponseCandidate
 }
 
-export interface CachedScreenReceipt {
-  needsResponse: number
-  ownerAddressed: number
+export interface CachedScreenReceipt extends NeedsResponseScreenVerdict {
   checkedAt: string
 }
 
 export interface DismissedEntry {
+  /** Older Gmail versions were hashes of the message ID and thread history. */
+  through?: string
   version: string
   dismissedAt: string
 }

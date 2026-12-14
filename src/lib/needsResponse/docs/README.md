@@ -1,6 +1,6 @@
 ---
 created: 2026-11-25
-updated: 2026-12-08
+updated: 2026-12-13
 ---
 
 # Needs response and the response score
@@ -11,18 +11,25 @@ The routes live in `service/handler/day/needsResponse.ts`.
 
 ## Screening
 
-Every waiting conversation is put to the decision model before it can be listed (`screen.ts`).
-The model gives two probabilities: that the latest message needs a reply, and that it is addressed to the owner.
-A conversation is listed when both clear their bar (`NEEDS_RESPONSE_SCREEN_THRESHOLDS`).
+The decision model reads the unanswered messages together (`screen.ts`).
+An invitation followed by a note about flexible timing still calls for a reply.
+A withdrawal or an answer closes the request.
+The owner's last reply or manual clear bounds the exchange.
+Long exchanges share a text budget across the most recent 32 messages.
 
-- A one-to-one conversation is asked only the first question.
-  Its messages are written to the owner by definition, so the second answer is set in code.
+A conversation is listed when the probabilities of an expected reply and of the owner being addressed both clear
+their thresholds (`NEEDS_RESPONSE_SCREEN_THRESHOLDS`).
+Urgency is a separate judgment shown on Today. It affects neither admission nor points.
+When several messages are waiting, the model picks the message that states the request.
+Its author, preview and source belong together. The latest message still determines expiry and dismissal.
+
+- One-to-one messages are addressed to the owner by definition, so that answer is set in code.
 - The one-to-one question also says that a name written with `@` is a person being talked about.
   The model reads literally: without that sentence it takes the name for the person addressed.
   A direct message asking why two people, each named with `@`, keep missing a deadline scored 0.40 and 0.28, and was
   dropped.
   With the sentence it scores 0.75.
-- A verdict is saved per message and reused until the message changes or the screen's version for it does.
+- A verdict is reused until the unanswered exchange or its screen version changes.
   One-to-one conversations have their own version, so a change to their question asks again only about them.
 - Keep the versions apart when changing a question.
   The same question asked twice moves an answer by a few hundredths, enough to flip a message that sits near a bar:

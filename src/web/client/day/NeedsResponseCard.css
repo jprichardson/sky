@@ -49,6 +49,11 @@
   color: var(--sky-text-2, var(--sky-dim));
 }
 
+.sky-nr-urgent {
+  color: var(--sky-accent);
+  font-weight: 500;
+}
+
 .sky-nr-age {
   flex: none;
   align-self: flex-start;

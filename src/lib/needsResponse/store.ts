@@ -33,6 +33,7 @@ import type {
   NeedsResponseItem,
   NeedsResponseScanReport,
   NeedsResponseScreen,
+  NeedsResponseScreenVerdict,
   NeedsResponseStateFile,
   NeedsResponseTarget,
   StoredNeedsResponseEntry,
@@ -139,7 +140,10 @@ function waitingSinceOf(entry: StoredNeedsResponseEntry): string {
 }
 
 function screenCacheKey(candidate: NeedsResponseCandidate, screenVersion: string): string {
-  return hash(JSON.stringify([candidate.id, candidate.version, screenVersion])).slice(0, 24)
+  // An earlier message can arrive late, or disappear when the owner clears it during a scan.
+  // The version used for dismissal still belongs to the latest message.
+  const exchange = candidate.unanswered.map(({ version, body }) => [version, body])
+  return hash(JSON.stringify([candidate.id, candidate.version, screenVersion, exchange])).slice(0, 24)
 }
 
 function slackHref(link: string): string {
@@ -174,8 +178,10 @@ function toPublicItem(
     sender: resolved.displayName,
     ...(entry.contextLabel ? { contextLabel: entry.contextLabel } : {}),
     summary: entry.summary,
+    urgency: entry.screen.urgency ?? 'normal',
     receivedAt: entry.receivedAt,
     receivedLocal: entry.receivedLocal,
+    requestLocal: entry.requestLocal,
     ageHours: Math.round(ageHours * 10) / 10,
     points,
     dropsInMinutes: dropsAt === null ? null : Math.max(0, Math.round((dropsAt - nowMs) / 60_000)),
@@ -354,7 +360,13 @@ export function createNeedsResponseHost(options: NeedsResponseHostOptions): Need
       ) {
         continue
       }
-      candidateById.set(candidate.id, candidate)
+      const dismissed = initialState.dismissed[candidate.id]
+      let unanswered = candidate.unanswered
+      if (dismissed && dismissed.version !== candidate.version) {
+        const cleared = unanswered.findIndex((message) => message.version === (dismissed.through ?? dismissed.version))
+        if (cleared >= 0 && cleared < unanswered.length - 1) unanswered = unanswered.slice(cleared + 1)
+      }
+      candidateById.set(candidate.id, { ...candidate, unanswered })
     }
 
     // 4. Screen candidates with Jev, reusing cached verdicts for unchanged versions.
@@ -362,15 +374,16 @@ export function createNeedsResponseHost(options: NeedsResponseHostOptions): Need
     const ownerName = ownerNames[0] ?? 'Owner'
     const nowStr = now.toString()
     const pruneBeforeMs = now.epochMilliseconds - CACHE_RETENTION_DAYS * 24 * 3_600_000
-    const nextScreens: Record<string, { needsResponse: number; ownerAddressed: number; checkedAt: string }> = {}
-    for (const [key, receipt] of Object.entries(initialState.screens)) {
+    const recent = (timestamp: string) => {
       try {
-        if (Instant.from(receipt.checkedAt).epochMilliseconds >= pruneBeforeMs) {
-          nextScreens[key] = receipt
-        }
+        return Instant.from(timestamp).epochMilliseconds >= pruneBeforeMs
       } catch {
-        // Drop malformed entries
+        return false
       }
+    }
+    const nextScreens: NeedsResponseStateFile['screens'] = {}
+    for (const [key, receipt] of Object.entries(initialState.screens)) {
+      if (recent(receipt.checkedAt)) nextScreens[key] = receipt
     }
 
     // The first reply sent after a wait began ends that wait.
@@ -393,28 +406,29 @@ export function createNeedsResponseHost(options: NeedsResponseHostOptions): Need
     for (const candidate of candidateById.values()) {
       // Preserve an existing screened item if Jev is temporarily unreachable and the version didn't change.
       const priorItem = initialState.items[candidate.id]
-      let verdict: { needsResponse: number; ownerAddressed: number } | null = null
+      let verdict: NeedsResponseScreenVerdict | null = null
 
       if (screen) {
         const key = screenCacheKey(candidate, screen.version(candidate))
         const cached = nextScreens[key]
         if (cached) {
-          verdict = { needsResponse: cached.needsResponse, ownerAddressed: cached.ownerAddressed }
+          verdict = cached
         } else {
           screenedCount++
           const fresh = await screen.assess({ candidate, ownerName, today: today.ymd })
           if (fresh) {
             verdict = fresh
             nextScreens[key] = { ...fresh, checkedAt: nowStr }
-          } else if (priorItem && priorItem.version === candidate.version) {
-            verdict = priorItem.screen
           }
         }
-      } else if (priorItem && priorItem.version === candidate.version) {
-        verdict = priorItem.screen
+      }
+      if (!verdict && priorItem?.version === candidate.version) {
+        nextItems[candidate.id] = priorItem
+        continue
       }
 
       if (!verdict || !passesNeedsResponseScreen(verdict)) continue
+      const request = candidate.unanswered.find((message) => message.version === verdict.requestVersion) ?? candidate
 
       // The wait runs from the message Sky first flagged. A follow-up keeps it running;
       // a reply, or a clear followed by a new message, starts it over.
@@ -432,18 +446,19 @@ export function createNeedsResponseHost(options: NeedsResponseHostOptions): Need
         source: candidate.source,
         medium: candidate.medium,
         kind: candidate.kind,
-        senderName: candidate.senderName,
-        ...(candidate.senderEmail ? { senderEmail: candidate.senderEmail } : {}),
-        ...(candidate.senderPhone ? { senderPhone: candidate.senderPhone } : {}),
+        senderName: request.senderName,
+        senderEmail: request.senderEmail,
+        senderPhone: request.senderPhone,
         ...(candidate.contextLabel ? { contextLabel: candidate.contextLabel } : {}),
-        summary: candidate.summary,
+        summary: request.summary || candidate.summary,
         receivedAt: candidate.receivedAt,
         receivedLocal: candidate.receivedLocal,
+        requestLocal: request.receivedLocal !== candidate.receivedLocal ? request.receivedLocal : undefined,
         ownerParticipated: candidate.ownerParticipated,
         ...(candidate.hasPriorHistory ? { hasPriorHistory: true } : {}),
         ...(candidate.resolvedBeeperName ? { resolvedBeeperName: true } : {}),
-        target: await resolveTarget(candidate.target, priorItem?.target),
-        ...(candidate.savedPath ? { savedPath: candidate.savedPath } : {}),
+        target: await resolveTarget(request.target, priorItem?.target),
+        savedPath: request.savedPath,
         waitingSince,
         screen: verdict,
       }
@@ -454,13 +469,12 @@ export function createNeedsResponseHost(options: NeedsResponseHostOptions): Need
       const latest = await readStateSafely(statePath)
       const dismissed: NeedsResponseStateFile['dismissed'] = {}
       for (const [id, entry] of Object.entries(latest.dismissed)) {
-        try {
-          if (Instant.from(entry.dismissedAt).epochMilliseconds >= pruneBeforeMs) {
-            dismissed[id] = entry
-          }
-        } catch {
-          // Drop malformed entries
+        if (!recent(entry.dismissedAt)) continue
+        const email = nextGmailCache[id]?.candidate
+        if (email?.version === entry.version && email.unanswered?.at(-1)?.version !== entry.version) {
+          entry.through = email.unanswered?.at(-1)?.version
         }
+        dismissed[id] = entry
       }
       // What this scan learned about waits that ended.
       const timezone = options.getTimezone()
@@ -538,7 +552,9 @@ export function createNeedsResponseHost(options: NeedsResponseHostOptions): Need
     const state = await withProcessLock(lockPath, async () => {
       const current = await readStateSafely(statePath)
       const clearedAt = nowFn().toString()
-      current.dismissed[id] = { version, dismissedAt: clearedAt }
+      const email = current.gmailThreads[id]?.candidate
+      const through = email?.version === version ? email.unanswered?.at(-1)?.version : undefined
+      current.dismissed[id] = { version, dismissedAt: clearedAt, through }
       await writeJson(statePath, current, 2)
       const entry = current.items[id]
       if (how === 'responded' && entry && entry.version === version) {

@@ -1,13 +1,13 @@
 import type { GmailMessage, GmailThreadRef } from '#lib/google/gmail.ts'
 import { hash } from '#lib/outbox/files.ts'
 import { Instant } from '#universal/dates/nbdt/mod.ts'
+import { unansweredMessages } from './exchange.ts'
 import { NEEDS_RESPONSE_EXPIRY_DAYS } from './score.ts'
 import { isAutomatedSender, isOwnerAuthor, isSenderEligible, resolveSender, type SenderLookup } from './sender.ts'
 import type { AnsweredExchange, CachedGmailThread, NeedsResponseCandidate } from './types.ts'
 
 export const GMAIL_INBOX_THREAD_LIMIT = 50
-const GMAIL_CACHE_VERSION = 2
-const MAX_EMAIL_TRANSCRIPT_CHARS = 8_000
+const GMAIL_CACHE_VERSION = 3
 const MAX_EMAIL_SUMMARY_CHARS = 120
 
 export interface GmailInboxClient {
@@ -127,7 +127,7 @@ function emailSummary(subject: string | undefined, snippet: string | undefined):
 }
 
 function buildEmailTranscript(messages: readonly GmailMessage[], timezone: string): string {
-  const recent = messages.slice(-6)
+  const recent = messages.slice(-2)
   const parts = recent.map((msg) => {
     const instant = messageInstant(msg)
     const when = instant ? formatLocal(instant, timezone) : ''
@@ -135,9 +135,7 @@ function buildEmailTranscript(messages: readonly GmailMessage[], timezone: strin
     const subject = msg.subject ? `Subject: ${msg.subject}\n` : ''
     return `[${when}] ${from}:\n${subject}${cleanBody(msg)}`
   })
-  const joined = parts.join('\n\n---\n\n')
-  if (joined.length <= MAX_EMAIL_TRANSCRIPT_CHARS) return joined
-  return joined.slice(joined.length - MAX_EMAIL_TRANSCRIPT_CHARS)
+  return parts.join('\n\n---\n\n').slice(-2_000)
 }
 
 /**
@@ -210,7 +208,7 @@ export async function scanGmailInbox(options: ScanGmailInboxOptions): Promise<Sc
         cached &&
         ref.historyId &&
         cached.historyId === ref.historyId &&
-        cached.cacheVersion === GMAIL_CACHE_VERSION
+        (cached.cacheVersion === GMAIL_CACHE_VERSION || (cached.cacheVersion === 2 && cached.status !== 'active'))
       ) {
         if (cached.status === 'active' && cached.candidate) {
           const received = Instant.from(cached.candidate.receivedAt)
@@ -281,9 +279,42 @@ export async function scanGmailInbox(options: ScanGmailInboxOptions): Promise<Sc
         errors.push(`Gmail (${account}) thread ${ref.id}: ${error instanceof Error ? error.message : String(error)}`)
         continue
       }
-      const fullLast = fullMessages.at(-1) ?? lastMsg
+      if (!fullMessages.length) fullMessages = nonDrafts
+      const fullLast = fullMessages.at(-1)!
+      const lastOwner = fullMessages.findLastIndex((message) =>
+        isOwnerMessage(message, account, options.ownerNames, options.ownerAddresses),
+      )
+      // The owner may have answered between the metadata and full reads.
+      if (lastOwner === fullMessages.length - 1) {
+        noteReply(id, fullMessages, account)
+        nextCache[id] = { historyId, status: 'replied', checkedAt: nowStr, cacheVersion: GMAIL_CACHE_VERSION }
+        continue
+      }
       const subject = fullLast.subject || fullMessages[0]?.subject
-      const version = hash(JSON.stringify({ id: fullLast.id, historyId })).slice(0, 16)
+      const received = messageInstant(fullLast) ?? lastInstant
+      const target = { medium: 'Email' as const, account, thread: ref.id, link: gmailThreadUrl(account, ref.id) }
+      const incoming = fullMessages
+        .slice(lastOwner + 1)
+        .filter((message) => message === fullLast || (messageInstant(message)?.epochMilliseconds ?? 0) >= cutoffMs)
+      const unanswered = unansweredMessages(incoming, (message) => {
+        const body = cleanBody(message)
+        const at = messageInstant(message) ?? lastInstant
+        return {
+          version: message.id,
+          receivedLocal: formatLocal(at, options.timezone),
+          senderName: message.from?.name || message.from?.address || 'Unknown',
+          senderEmail: message.from?.address,
+          body: message.subject ? `Subject: ${message.subject}\n${body}` : body,
+          summary: emailSummary(undefined, body || message.subject),
+          target,
+        }
+      })
+      // A label change bumps historyId without creating a new message. Keep prior clears attached to it.
+      const prior = cached?.candidate
+      const sameMessage =
+        prior?.unanswered?.at(-1)?.version === fullLast.id ||
+        prior?.version === hash(JSON.stringify({ id: fullLast.id, historyId: cached?.historyId })).slice(0, 16)
+      const version = sameMessage && prior ? prior.version : fullLast.id
 
       const candidate: NeedsResponseCandidate = {
         id,
@@ -294,16 +325,12 @@ export async function scanGmailInbox(options: ScanGmailInboxOptions): Promise<Sc
         senderName: fullLast.from?.name || fullLast.from?.address || 'Unknown',
         ...(fullLast.from?.address ? { senderEmail: fullLast.from.address } : {}),
         summary: emailSummary(subject, fullLast.snippet ?? ref.snippet),
-        receivedAt: lastInstant.toString(),
-        receivedLocal: formatLocal(lastInstant, options.timezone),
-        ownerParticipated,
-        transcript: buildEmailTranscript(fullMessages, options.timezone),
-        target: {
-          medium: 'Email',
-          account,
-          thread: ref.id,
-          link: gmailThreadUrl(account, ref.id),
-        },
+        receivedAt: received.toString(),
+        receivedLocal: formatLocal(received, options.timezone),
+        ownerParticipated: lastOwner >= 0,
+        transcript: buildEmailTranscript(fullMessages.slice(0, lastOwner + 1), options.timezone),
+        unanswered,
+        target,
       }
 
       nextCache[id] = {

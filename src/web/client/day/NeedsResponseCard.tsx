@@ -81,6 +81,8 @@ function NeedsResponseRow({
     <>
       <span className="sky-nr-sender">{item.sender}</span>
       {contextLabel && <span className="sky-nr-context">{contextLabel}</span>}
+      {item.urgency === 'low' && <span className="sky-nr-context">Flexible</span>}
+      {item.urgency === 'high' && <span className="sky-nr-context sky-nr-urgent">Time-sensitive</span>}
       {item.summary && <span className="sky-nr-summary">{item.summary}</span>}
     </>
   )

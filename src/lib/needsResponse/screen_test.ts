@@ -18,26 +18,53 @@ const candidate = (kind: NeedsResponseKind): NeedsResponseCandidate => ({
   receivedAt: '2025-03-15T11:30:00Z',
   receivedLocal: '2025-03-15 11:30',
   ownerParticipated: true,
-  transcript:
-    '[2025-03-15 11:30] Jane Doe: Do we know why the Atlas leads keep missing the weekly update?\n\n@Alex Rivera\n\n- Late on Monday\n\n@Maya Lin\n\n- No post last week',
+  transcript: '',
+  unanswered: [
+    {
+      senderName: 'Jane Doe',
+      version: 'v1',
+      receivedLocal: '2025-03-15 11:30',
+      summary: 'Do we know why the Atlas leads keep missing the weekly update?',
+      body: 'Do we know why the Atlas leads keep missing the weekly update?\n\n@Alex Rivera\n\n- Late on Monday\n\n@Maya Lin\n\n- No post last week',
+      target: null,
+    },
+  ],
   target: null,
 })
 
 /** A screen whose model answers every question it is asked with the given probabilities. */
-function fixture(answers: { needs_response: number; owner_addressed: number }) {
-  const requests: { questions: Record<string, unknown> }[] = []
+function fixture(answers: {
+  needs_response: number
+  owner_addressed: number
+  urgency?: string
+  request_message?: string
+}) {
+  const requests: {
+    questions: Record<string, unknown>
+    state: { unanswered: { body: string }[]; examplesOwnerMarkedAsNeedingReply?: string[] }
+  }[] = []
   const model = decisionModel('default', {
     secrets: new TestSecretsProvider({ 'typesafe/main': createSecret('tsk-test-key') }),
     fetch: (async (_url, init) => {
-      const request = JSON.parse(String(init?.body)) as { questions: Record<string, unknown> }
+      const request = JSON.parse(String(init?.body)) as (typeof requests)[number]
       requests.push(request)
       return Response.json({
         model: 'jev-test',
         answers: Object.fromEntries(
-          Object.keys(request.questions).map((key) => [
-            key,
-            { type: 'noul', noul: answers[key as keyof typeof answers] },
-          ]),
+          Object.keys(request.questions).map((key) => {
+            const value = answers[key as keyof typeof answers] ?? 'normal'
+            return [
+              key,
+              typeof value === 'number'
+                ? { type: 'noul', noul: value }
+                : {
+                    type: 'choice',
+                    choice: value,
+                    confidence: 1,
+                    probabilities: { [value]: 1 },
+                  },
+            ]
+          }),
         ),
         usage: { input_tokens: 100, output_tokens: 0 },
       })
@@ -52,23 +79,23 @@ const asks = (request: { questions: Record<string, unknown> }) => ({
   saysNamesAreTalkedAbout: JSON.stringify(request.questions).includes(ONE_TO_ONE_NOTE),
 })
 
-test('the screen asks a one-to-one conversation only whether it needs a reply', async () => {
+test('the screen counts a one-to-one conversation as addressed to the owner', async () => {
   const f = fixture({ needs_response: 0.7, owner_addressed: 0.1 })
   const verdict = await f.screen.assess({ candidate: candidate('dm'), ownerName: 'Sam Owner', today: '2025-03-15' })
 
   assert({
     given: 'a one-to-one message that names two other people with @',
-    should: 'ask only whether it needs a reply, say the names are people being talked about, and count it as addressed',
+    should: 'ask about a reply and its urgency, treating @names as people being talked about',
     actual: { ...asks(f.requests[0]), verdict },
     expected: {
-      questions: ['needs_response'],
+      questions: ['needs_response', 'urgency'],
       saysNamesAreTalkedAbout: true,
-      verdict: { needsResponse: 0.7, ownerAddressed: 1 },
+      verdict: { needsResponse: 0.7, ownerAddressed: 1, urgency: 'normal' },
     },
   })
 })
 
-test('the screen asks every other conversation both questions', async () => {
+test('the screen asks every other conversation who is addressed', async () => {
   const kinds: NeedsResponseKind[] = ['group', 'mention', 'thread', 'inbox']
   const f = fixture({ needs_response: 0.7, owner_addressed: 0.1 })
   const verdicts: (NeedsResponseScreenVerdict | null)[] = []
@@ -78,11 +105,48 @@ test('the screen asks every other conversation both questions', async () => {
 
   assert({
     given: 'the same message in a group chat, an @mention, a channel thread, and an email',
-    should: 'ask both questions without the one-to-one note and return both answers',
+    should: 'ask who is addressed without the one-to-one note',
     actual: { asked: f.requests.map(asks), verdicts },
     expected: {
-      asked: kinds.map(() => ({ questions: ['needs_response', 'owner_addressed'], saysNamesAreTalkedAbout: false })),
-      verdicts: kinds.map(() => ({ needsResponse: 0.7, ownerAddressed: 0.1 })),
+      asked: kinds.map(() => ({
+        questions: ['needs_response', 'owner_addressed', 'urgency'],
+        saysNamesAreTalkedAbout: false,
+      })),
+      verdicts: kinds.map(() => ({ needsResponse: 0.7, ownerAddressed: 0.1, urgency: 'normal' })),
+    },
+  })
+})
+
+test('a flexible invitation and its follow-up are screened as one exchange', async () => {
+  const f = fixture({ needs_response: 0.85, owner_addressed: 0, urgency: 'low', request_message: 'm2' })
+  const chat = candidate('dm')
+  const bodies = ['How are things?', 'Let’s find a time to walk the trail next month.', 'No hurry at all.']
+  chat.unanswered = bodies.map((body, index) => ({
+    ...chat.unanswered[0],
+    version: `msg${index}`,
+    summary: body,
+    body,
+  }))
+  const examples = ['How about coffee in April?']
+  const verdict = await f.screen.assess({ candidate: chat, ownerName: 'Sam Owner', today: '2025-03-15', examples })
+  const [request] = f.requests
+  assert({
+    given: 'a casual question, an invitation and a timing qualifier in the same minute',
+    should:
+      'ask once about all three, keep a prior correction separate, and identify the invitation even at low urgency',
+    actual: {
+      calls: f.requests.length,
+      bodies: request.state.unanswered.map((message) => message.body),
+      examples: request.state.examplesOwnerMarkedAsNeedingReply,
+      considersExchange: JSON.stringify(request.questions.needs_response).includes('whole unanswered exchange'),
+      verdict,
+    },
+    expected: {
+      calls: 1,
+      bodies,
+      examples,
+      considersExchange: true,
+      verdict: { needsResponse: 0.85, ownerAddressed: 1, urgency: 'low', requestVersion: 'msg1' },
     },
   })
 })

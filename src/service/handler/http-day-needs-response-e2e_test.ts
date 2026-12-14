@@ -86,6 +86,7 @@ test(
         kind: 'dm',
         sender: 'Jane Doe',
         contextLabel: 'Atlas team',
+        urgency: 'high',
         summary: 'Can you approve the Atlas scope?',
         receivedAt: '2031-03-15T12:00:00Z',
         receivedLocal: '2031-03-15 12:00',
@@ -137,6 +138,7 @@ test(
         await page.goto(`${origin}/?view=record`)
         const card = page.locator('.sky-needs-response')
         await card.waitFor()
+        await card.getByText('Time-sensitive').waitFor()
 
         await page.context().route(`${SLACK_WORKSPACE}/**`, (route) => route.fulfill({ body: 'Slack message' }))
         const [slackTab] = await Promise.all([

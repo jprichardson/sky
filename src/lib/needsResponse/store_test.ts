@@ -112,6 +112,7 @@ Hello are you looking to sell your property?
     )
 
     const screenedSenders: string[] = []
+    const alexExchanges: string[][] = []
     const slackRequests: { method: string; params: Record<string, unknown> }[] = []
     let slackMessages: { ts: string; thread_ts: string }[] = []
     const scores = new Map<string, number>([
@@ -144,6 +145,7 @@ Hello are you looking to sell your property?
         version: () => 'test-screen-v1',
         assess: async ({ candidate }) => {
           screenedSenders.push(candidate.senderName)
+          if (candidate.senderName === 'Alex Rivera') alexExchanges.push(candidate.unanswered.map((turn) => turn.body))
           if (candidate.senderName === 'Maya Lin') {
             return { needsResponse: 0.05, ownerAddressed: 0.9 }
           }
@@ -221,6 +223,13 @@ Bumping this — need an answer before 5pm!
     const report2 = await host.scan()
     const list2 = await host.list()
     const replyLink = `${grid}/messages/D2/p1742052600000200`
+
+    assert({
+      given: 'the owner dismissed the original request before a follow-up',
+      should: 'keep the cleared request outside the new exchange',
+      actual: alexExchanges.at(-1),
+      expected: ['Bumping this — need an answer before 5pm!'],
+    })
 
     assert({
       given: 'a previously dismissed sender follows up with a new message',
