@@ -9,7 +9,7 @@ import type MarkdownStore from '#shared/models/Markdown/Store/mod.ts'
 import { assert, test } from '#test'
 import { PlainDate } from '#universal/dates/nbdt/mod.ts'
 import { researchEvidenceTokens } from './budget.ts'
-import { type ResearchOutcome, type ResearchRunOptions, runResearch } from './fanOut.ts'
+import { type ResearchOutcome, type ResearchRunOptions, runResearch, unreadOf } from './fanOut.ts'
 import { queryRoots, RESEARCH_SOURCES, type ResearchSource } from './sources.ts'
 
 // -----------------------------------------------------------------------------
@@ -94,12 +94,16 @@ function partOf(prompt: unknown[]): ResearchSource {
 interface ModelScript {
   /** Agents whose provider call fails. */
   fail?: (source: ResearchSource) => boolean
+  /** Agents that search on every step they are given, and report only when the engine closes their turn. */
+  busy?: (source: ResearchSource) => boolean
+  /** Reports that differ from REPORTS, by part id. */
+  reports?: Record<string, string>
   /** The merge call; by default it writes MERGED. */
   merge?: MockLanguageModelV3['doGenerate']
 }
 
 /** One model for every agent and the merge, as research runs both on one profile. */
-function researchModel({ fail = () => false, merge }: ModelScript = {}) {
+function researchModel({ fail = () => false, busy = () => false, reports = {}, merge }: ModelScript = {}) {
   const turns = new Map<string, number>()
   return new MockLanguageModelV3({
     doStream: async ({ prompt }) => {
@@ -107,12 +111,19 @@ function researchModel({ fail = () => false, merge }: ModelScript = {}) {
       if (fail(source)) throw new Error(`Synthetic provider outage in ${source.id}`)
       const turn = turns.get(source.id) ?? 0
       turns.set(source.id, turn + 1)
+      const report = reports[source.id] ?? REPORTS[source.id]!
+      if (busy(source)) {
+        if (JSON.stringify(prompt).includes('Do not call any tool now')) return step(written(report), 'stop')
+        const graphql = `{ ${source.roots[0]}(where: { recent: "${turn + 1}d" }) { path markdown } }`
+        const toolCall = { toolCallId: `${source.id}-${turn + 1}`, toolName: 'notebook_query' }
+        return step([{ type: 'tool-call', ...toolCall, input: JSON.stringify({ graphql }) }], 'tool-calls')
+      }
       const call = FIRST_CALLS[source.id]
       if (turn === 0 && call) {
         const toolCall = { type: 'tool-call', toolCallId: `${source.id}-1`, ...call, input: JSON.stringify(call.input) }
         return step([toolCall], 'tool-calls')
       }
-      return step(written(REPORTS[source.id]!), 'stop')
+      return step(written(report), 'stop')
     },
     doGenerate:
       merge ??
@@ -184,6 +195,12 @@ function agentCalls(model: MockLanguageModelV3, id: string) {
   return model.doStreamCalls.filter((call) => partOf(call.prompt).id === id)
 }
 
+/** How the merge was told a part's report ended, or null when the merge was not given that part. */
+function statusIn(input: string, source: ResearchSource): string | null {
+  const statuses = ['complete', 'out of room', 'cut short', 'stopped', 'failed']
+  return statuses.find((status) => input.includes(`<report part="${source.label}" status="${status}">\n`)) ?? null
+}
+
 function failuresOf(outcome: ResearchOutcome) {
   return 'failures' in outcome ? outcome.failures.map(({ source, message }) => ({ id: source.id, message })) : null
 }
@@ -221,18 +238,18 @@ test('research searches every part at once into one trace and one store, then me
   })
   assert({
     given: 'the merge call',
-    should: 'read the question and every report under its part, with its own system prompt and no tools',
+    should:
+      'read the question and every report under its part and how it ended, with its own system prompt and no tools',
     actual: {
       question: input.startsWith('Research question: Who is Jane Doe and how have we worked with her?'),
-      reports: RESEARCH_SOURCES.filter((source) =>
-        input.includes(`<report part="${source.label}" status="complete">\n${REPORTS[source.id]}\n</report>`),
-      ).length,
+      reports: RESEARCH_SOURCES.map((source) => statusIn(input, source)),
       system: model.doGenerateCalls[0]?.prompt[0],
       tools: model.doGenerateCalls[0]?.tools,
     },
     expected: {
       question: true,
-      reports: RESEARCH_SOURCES.length,
+      // The messages agent read a document longer than its share.
+      reports: ['complete', 'complete', 'out of room', 'complete', 'complete'],
       system: { role: 'system', content: 'Standing rule: distinguish facts from inferences.\n\nMerge rules.' },
       tools: undefined,
     },
@@ -464,5 +481,132 @@ test('a stop during the merge ends the merge and returns no report', async () =>
     should: 'end the merge call and return stopped',
     actual: { outcome, aborted: mergeSignal?.aborted },
     expected: { outcome: { status: 'stopped' }, aborted: true },
+  })
+})
+
+test('a part whose reading did not all fit is handed back as unfinished', async () => {
+  const model = researchModel()
+  const { options } = fixture(model)
+  const outcome = await runResearch(options)
+  const failed = await runResearch(fixture(researchModel({ fail: (source) => source.id === 'journal' })).options)
+  assert({
+    given: 'a run whose messages agent read more than its share, and one whose journal agent also failed',
+    should: 'name each unfinished part by its id with how it ended, for the caller to ask about again',
+    actual: {
+      unfinished: outcome.status === 'done' ? outcome.unfinished : null,
+      withFailure: failed.status === 'done' ? failed.unfinished : null,
+    },
+    expected: {
+      unfinished: [{ part: 'messages', status: 'out of room' }],
+      withFailure: [
+        { part: 'messages', status: 'out of room' },
+        { part: 'journal', status: 'failed' },
+      ],
+    },
+  })
+})
+
+test('research aimed at one part runs that part alone, on the share a part always gets', async () => {
+  const model = researchModel()
+  const messages = RESEARCH_SOURCES.filter((source) => source.id === 'messages')
+  const { options, executed } = fixture(model, { sources: messages })
+  const outcome = await runResearch(options)
+  const mission = JSON.stringify(agentCalls(model, 'messages')[0]!.prompt.find((message) => message.role === 'user'))
+  const input = mergeInput(model)
+  assert({
+    given: 'a follow-up run that names only the messages part',
+    should:
+      'run one agent that knows no other part is searched, give it a fifth of the reading as before, and merge its one report',
+    actual: {
+      status: outcome.status,
+      agents: [...new Set(model.doStreamCalls.map((call) => partOf(call.prompt).id))],
+      alone: mission.includes('This run searches only your part: no one searches the rest of the notebook'),
+      reading: model.doStreamCalls.every((call) => researchEvidenceTokens(call as LanguageModelV4CallOptions) <= 1000),
+      reports: RESEARCH_SOURCES.map((source) => statusIn(input, source)),
+      sources: outcome.status === 'done' ? outcome.sources : null,
+      unfinished: outcome.status === 'done' ? outcome.unfinished : null,
+      queries: executed,
+    },
+    expected: {
+      status: 'done',
+      agents: ['messages'],
+      alone: true,
+      reading: true,
+      reports: [null, null, 'out of room', null, null],
+      sources: [MESSAGE],
+      unfinished: [{ part: 'messages', status: 'out of room' }],
+      queries: [],
+    },
+  })
+})
+
+test('a report says what its agent was stopped before reading', () => {
+  assert({
+    given:
+      'reports ending with an Unread line that names something, says nothing, is styled, comes twice, or is missing',
+    should: 'read the last line, treat nothing as nothing, and tell a missing line from an empty one',
+    actual: [
+      unreadOf('Answer.\n\nCoverage: meetings.\n\nUnread: the March planning notes with Jane Doe'),
+      unreadOf('Answer.\n\nCoverage: meetings.\n\nUnread: nothing'),
+      unreadOf('Answer.\n\nCoverage: meetings.\n\n**Unread:** Nothing worth reading was left.'),
+      unreadOf('Unread: the first draft\n\nAnswer.\n\n- Unread: `the Atlas pricing thread`'),
+      unreadOf('Answer.\n\nCoverage: meetings, nothing left unread.'),
+    ],
+    expected: ['the March planning notes with Jane Doe', null, null, 'the Atlas pricing thread', undefined],
+  })
+})
+
+test('an agent that used all its steps is handed back only when it names something left', async () => {
+  const model = researchModel({
+    busy: (source) => source.id === 'people' || source.id === 'meetings',
+    reports: {
+      people: `Jane Doe is Atlas Corp's CFO (${PERSON}).\n\nCoverage: person files.\n\nUnread: nothing`,
+      meetings: `Jane Doe joined the Atlas kickoff (${MEETING}).\n\nCoverage: January meetings.\n\nUnread: the February meeting notes with Jane Doe`,
+    },
+  })
+  const { options } = fixture(model)
+  const outcome = await runResearch(options)
+  const input = mergeInput(model)
+  assert({
+    given: 'two agents that search until the engine closes their turn, one with nothing left and one naming what is',
+    should: 'count the first as finished, and hand the second back with its own words for what is left',
+    actual: {
+      steps: ['people', 'meetings'].map((id) => agentCalls(model, id).length),
+      reports: RESEARCH_SOURCES.map((source) => statusIn(input, source)),
+      unfinished: outcome.status === 'done' ? outcome.unfinished : null,
+    },
+    expected: {
+      // Six tool steps, then the closing step that writes the report.
+      steps: [7, 7],
+      reports: ['complete', 'cut short', 'out of room', 'complete', 'complete'],
+      unfinished: [
+        { part: 'meetings', status: 'cut short', left: 'the February meeting notes with Jane Doe' },
+        { part: 'messages', status: 'out of room' },
+      ],
+    },
+  })
+})
+
+test('an agent out of reading room is handed back unless it says nothing was left', async () => {
+  const report = (unread: string) =>
+    `Jane Doe sent the Atlas pricing notes (${MESSAGE}).\n\nCoverage: messages.\n\nUnread: ${unread}`
+  const named = await runResearch(
+    fixture(researchModel({ reports: { messages: report('the rest of the pricing notes') } })).options,
+  )
+  const quiet = researchModel({ reports: { messages: report('nothing') } })
+  const none = await runResearch(fixture(quiet).options)
+  assert({
+    given: 'a messages agent whose reading was cut, naming what it could not read and then saying nothing was left',
+    should: 'hand the part back with what is left the first time, and count it as finished the second',
+    actual: {
+      named: named.status === 'done' ? named.unfinished : null,
+      none: none.status === 'done' ? none.unfinished : null,
+      merged: statusIn(mergeInput(quiet), RESEARCH_SOURCES[2]!),
+    },
+    expected: {
+      named: [{ part: 'messages', status: 'out of room', left: 'the rest of the pricing notes' }],
+      none: [],
+      merged: 'complete',
+    },
   })
 })

@@ -68,6 +68,8 @@ export interface ResearchToolsOptions {
   question?: string
   /** The GraphQL root fields notebook_query may read (one part of a research run); absent, every root. */
   roots?: readonly string[]
+  /** The root fields the run's other parts search; absent, every other root. A run of some parts leaves roots unsearched. */
+  elsewhere?: readonly string[]
   /** Injected store for an isolated notebook; production builds it lazily. */
   loadStore?: () => Promise<MarkdownStore>
   /** Pages of document text; production asks the running service. */
@@ -113,7 +115,7 @@ export async function prepareQuery(graphql: string): Promise<{ query: string; er
 }
 
 export function createResearchTools(opts: ResearchToolsOptions) {
-  const { tasks, baseDir, today, trace, contextTokens, question, roots } = opts
+  const { tasks, baseDir, today, trace, contextTokens, question, roots, elsewhere } = opts
   const fetchPages = opts.fetchPages ?? ((requests) => fetchDocumentPages(requests, 'ai:research'))
   const maxChars = Math.floor(Math.min(QUERY_RESULT_MAX_TOKENS, contextTokens) * 4)
   const closed = { success: false, error: 'The parent chat has disabled notebook reading.' }
@@ -163,10 +165,13 @@ export function createResearchTools(opts: ResearchToolsOptions) {
             errors: [`${named} outside your part of the notebook. Query only these root fields: ${roots.join(', ')}.`],
           }
         }
+        const it = dropped.length === 1 ? 'it' : 'them'
+        // In a run of some parts, a dropped root may be one nobody searches: saying so keeps it out of the report.
+        const searched = dropped.every((root) => !elsewhere || elsewhere.includes(root))
         const scope =
           roots && dropped.length
             ? {
-                scope: `Left out ${dropped.join(', ')}: another part of the research searches ${dropped.length === 1 ? 'it' : 'them'}. Your root fields: ${roots.join(', ')}.`,
+                scope: `Left out ${dropped.join(', ')}: ${searched ? `another part of the research searches ${it}` : `this run does not search ${it}`}. Your root fields: ${roots.join(', ')}.`,
               }
             : {}
 

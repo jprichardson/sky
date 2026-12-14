@@ -283,3 +283,17 @@ test('research cuts an earlier result only when the request would not fit the mo
     },
   })
 })
+
+test('research hears when an agent could not read all it found', async () => {
+  const read = (n: number) => `Evidence ${n}. `.repeat(366)
+  const heard: number[] = []
+  let reads = 0
+  const middleware = researchBudgetMiddleware(100_000, 3000, () => heard.push(reads))
+  for (reads = 1; reads <= 4; reads++) await sentBy(middleware, conversation(reads, read))
+  assert({
+    given: 'four steps of one agent, the third of which passes the reading budget',
+    should: 'stay quiet while everything fits, and say so on every step from the one that cut a result',
+    actual: heard,
+    expected: [3, 4],
+  })
+})

@@ -115,3 +115,28 @@ lookup lists files locally but pages their text the same way. Counts and
 truncation flags describe partial coverage. Only emitted documents enter the
 run's source list. Changing the assembler's global admission rule would affect
 other callers and would not bound accumulated tool history.
+
+## A part that is stopped with something left hands back
+
+An agent's share of the reading and its six steps are fixed, so a part with a great deal to say is stopped before it
+has read everything it found.
+The caller is the one who can tell whether the rest matters, so the run hands the question back instead of reading on.
+
+- Every agent's report ends with an `Unread:` line: what it was stopped before reading, or `nothing`.
+  The research prompt asks for it, and the notice on a result the agent did not get asks for it again.
+- A part is handed back when its agent was stopped and names something left, when it ran out of room and wrote no
+  `Unread:` line, and when it failed.
+  The result lists it under `unfinished` by part id, with how it ended and the agent's own words for what is left.
+- `parts` runs research on the named parts only (`--parts messages,journal` from the terminal).
+  The tool description tells a chat to ask about what is left and to name those parts.
+
+An agent that used all its steps and names nothing left counts as finished, and reaches the merge as `complete`.
+Nearly every agent uses all its steps, so listing each of those as unfinished marked every part of every run:
+the caller learned nothing from the list, started no follow-up, and each run read as a failure.
+The agent is the one that knows whether it was stopped mid-search or was only looking further because it could.
+
+A follow-up agent gets the share a part always gets, a fifth of the reading budget, and starts with it empty.
+A larger share for a single part would let one agent's conversation grow toward the model's whole window, and the
+question about what is left is what moves the search on: the same question would read the same top results again.
+A run of some parts tells its agents which parts are searched, and a stray root nobody searches is named as
+unsearched, so a report never counts the rest of the notebook as covered.

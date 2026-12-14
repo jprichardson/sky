@@ -15,10 +15,10 @@ import {
 const DEFAULT_CONTEXT_TOKENS = 300_000
 /** Ends a result cut where the reading budget ran out. */
 const SHORTENED =
-  '\n[Research result shortened: your reading budget is used up, so this is partial evidence and later results will not be shown. Write your report from what you have read, and say in its Coverage line what you could not read.]'
+  '\n[Research result shortened: your reading budget is used up, so this is partial evidence and later results will not be shown. Write your report from what you have read, and name what you could not read in its Unread line.]'
 /** Stands in for a result that arrived after the reading budget ran out. */
 const WITHHELD =
-  '[Research result not shown: your reading budget is used up. Write your report from what you have read, and say in its Coverage line what you could not read.]'
+  '[Research result not shown: your reading budget is used up. Write your report from what you have read, and name what you could not read in its Unread line.]'
 /** Earlier results that must give way do so this far below the model's limit, so the next steps fit as sent. */
 const LAST_RESORT_ROOM = 0.75
 
@@ -112,8 +112,14 @@ function cutToFit(results: ToolResult[], fits: () => boolean): boolean {
  * reading budget is used up, the newest result gives way and its notice tells the agent to report. Earlier results
  * give way only when the request would otherwise not fit the model at all.
  * See [what a request may change](../../../../../_shared-ts/models/Chat/docs/README.md#what-a-request-may-change).
+ *
+ * `onUsedUp` hears of every request that carries a cut or withheld result: the agent could not read all it found.
  */
-export function researchBudgetMiddleware(inputTokens: number, readingTokens = inputTokens): LanguageModelMiddleware {
+export function researchBudgetMiddleware(
+  inputTokens: number,
+  readingTokens = inputTokens,
+  onUsedUp?: () => void,
+): LanguageModelMiddleware {
   const fitsModel = (params: LanguageModelV4CallOptions, room = 1) => researchInputTokens(params) <= inputTokens * room
   const fits = (params: LanguageModelV4CallOptions) =>
     fitsModel(params) && researchEvidenceTokens(params) <= readingTokens
@@ -147,6 +153,7 @@ export function researchBudgetMiddleware(inputTokens: number, readingTokens = in
           )
       }
       results.forEach((part, i) => sent.set(keys[i]!, part.output === whole[i] ? null : textOf(part.output)))
+      if (results.some((part, i) => part.output !== whole[i])) onUsedUp?.()
       return fitted
     },
   }

@@ -61,18 +61,48 @@ export const RESEARCH_SOURCES: readonly ResearchSource[] = [
 ]
 
 /**
+ * The parts a run searches: every part, or the ones named by id, in the roster's order. A follow-up names the parts
+ * an earlier report left unfinished. Throws on an id that names no part, listing the ones that do.
+ */
+export function researchSources(ids?: readonly string[]): readonly ResearchSource[] {
+  const wanted = new Set((ids ?? []).map((id) => id.trim().toLowerCase()).filter(Boolean))
+  if (wanted.size === 0) return RESEARCH_SOURCES
+  const unknown = [...wanted].filter((id) => !RESEARCH_SOURCES.some((source) => source.id === id))
+  if (unknown.length > 0)
+    throw new Error(
+      `No part of the notebook is called ${unknown.map((id) => `"${id}"`).join(' or ')}. The parts are: ${RESEARCH_SOURCES.map((source) => source.id).join(', ')}.`,
+    )
+  return RESEARCH_SOURCES.filter((source) => wanted.has(source.id))
+}
+
+/**
  * What one agent is asked: the question and the caller's purpose, as a single
  * agent was asked them, then its part of the notebook. Everything that differs
  * between agents is here, after the instructions and tools they share, so the
  * shared prefix stays one prompt-cache entry.
+ *
+ * `running` is every part this run searches. A run of some parts tells its agents so: an agent that believed the
+ * rest was being searched would report it as covered.
  */
-export function sourceMission(source: ResearchSource, question: string, purpose?: string): string {
+export function sourceMission(
+  source: ResearchSource,
+  question: string,
+  purpose?: string,
+  running: readonly ResearchSource[] = RESEARCH_SOURCES,
+): string {
+  const others = running.filter((other) => other.id !== source.id)
+  const rest =
+    running.length === RESEARCH_SOURCES.length
+      ? 'Other agents search the other parts at the same time'
+      : others.length > 0
+        ? `This run searches only your part and ${others.map((other) => other.label).join('; ')}: no one searches the rest of the notebook`
+        : 'This run searches only your part: no one searches the rest of the notebook'
   const part = [
     `Your part of the notebook: ${source.label}. ${source.focus}`,
-    `Query only these root fields: ${source.roots.join(', ')}. Other agents search the other parts at the same time, so a query on any other root is rejected.`,
+    `Query only these root fields: ${source.roots.join(', ')}. ${rest}, so a query on any other root is rejected.`,
   ]
   // Five agents opening on the same person file would each spend a step and a share of evidence on it.
-  if (!source.roots.includes('people'))
+  if (!source.roots.includes('people') && running.some((other) => other.roots.includes('people')))
     part.push(
       'Person files are read by the people part: use person_lookup only for a name the Active People list does not resolve.',
     )

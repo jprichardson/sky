@@ -4,17 +4,20 @@
  *
  * The merged report keeps the single agent's report rules (the merge prompt
  * restates them): a direct answer first, then bullets citing paths, then a
- * Coverage line, which now also names the parts that found nothing, were cut
- * short, or failed. Voice speaks only the first paragraph of the report, so
- * that paragraph has to be the answer.
+ * Coverage line, which now also names the parts that found nothing, ran out
+ * of reading room, were cut short, or failed. Voice speaks only the first
+ * paragraph of the report, so that paragraph has to be the answer.
  */
 
 import { generateText } from 'ai'
 import type { ResolvedModel } from '#shared/ai/models.ts'
 import type { ResearchSource } from './sources.ts'
 
-/** How an agent's turn ended: finished, ended by the engine at its step cap, stopped, or failed. */
-export type ReportStatus = 'complete' | 'cut short' | 'stopped' | 'failed'
+/**
+ * How an agent's turn ended: finished, out of reading room before it had read all it found, ended by the engine at
+ * its step cap, stopped, or failed.
+ */
+export type ReportStatus = 'complete' | 'out of room' | 'cut short' | 'stopped' | 'failed'
 
 export interface SourceReport {
   source: ResearchSource

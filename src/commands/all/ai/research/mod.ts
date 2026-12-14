@@ -13,10 +13,14 @@ import { formatEntityContext, gatherEntityContext } from '#commands/all/ai/conte
  * lib/sources.ts and lib/fanOut.ts), and one tool-less call merges their
  * reports into the report the caller reads (lib/merge.ts). Each agent is a
  * ChatEngine mission turn (lib/agent.ts).
+ *
+ * A part whose agent was stopped with something left to read comes back in
+ * `unfinished` with what is left, and the caller can run research again on
+ * just that part (`parts`).
  */
 import { AIChatTool } from '#commands/lib/AIChatTool.ts'
 import { Arg, Command, CommandResult, Flag } from '#commands/mod.ts'
-import type { CommandArgs, CommandDescription, InferParams } from '#commands/mod.ts'
+import type { CommandArgs, CommandDescription, InferParams, InferParamsInput } from '#commands/mod.ts'
 import { logAIError } from '#shared/ai/errorLog.ts'
 import { getProfile, resolveProfile, type ProfileName } from '#shared/ai/models.ts'
 import { ratioFor } from '#shared/ai/tokenRatio.ts'
@@ -30,13 +34,18 @@ import { renderPromptFile } from '#shared/prompts/mod.ts'
 import { timingLine, type TimingSummary } from '#shared/timing/summary.ts'
 import { REPLY_TOKENS } from '#universal/ai/readingBudget.ts'
 import { researchBudget } from './lib/budget.ts'
-import { runResearch } from './lib/fanOut.ts'
+import { runResearch, type UnfinishedPart } from './lib/fanOut.ts'
 import { describeCall } from './lib/narrate.ts'
-import { RESEARCH_SOURCES } from './lib/sources.ts'
+import { RESEARCH_SOURCES, researchSources } from './lib/sources.ts'
 
 // -----------------------------------------------------------------------------
 // Params
 // -----------------------------------------------------------------------------
+
+/** Each part by the id a caller names it with, and what it holds. */
+const PARTS = RESEARCH_SOURCES.map((source) =>
+  source.label === source.id ? source.id : `${source.id} (${source.label})`,
+).join('; ')
 
 const params = {
   question: Arg.string(
@@ -46,6 +55,10 @@ const params = {
     short: 'p',
     optional: true,
   }),
+  parts: Flag.stringArray(
+    `Search only these parts of the notebook instead of all of them, to follow up on parts an earlier report left unfinished. The parts: ${PARTS}`,
+    { optional: true, parse: (raw) => raw.split(',') },
+  ),
 }
 
 type Params = InferParams<typeof params>
@@ -56,11 +69,13 @@ interface Result {
   digest: string
   /** Notebook-relative paths of every document the run surfaced to the model. */
   sources: string[]
+  /** Parts stopped with something left to read, or failed, when there are any: what a follow-up call is about. */
+  unfinished?: UnfinishedPart[]
 }
 
 declare module '#commands/lib/core/CommandTypesRegistry.ts' {
   interface CommandTypesRegistry {
-    'ai:research': { params: Params; result: Result }
+    'ai:research': { params: Params; paramsIn: InferParamsInput<typeof params>; result: Result }
   }
 }
 
@@ -101,7 +116,7 @@ export default class AiResearchTask extends Command {
   static override description: CommandDescription = {
     name: 'ai:research',
     description:
-      'Research the notebook for something the provided context does not cover: a person, org, project, or event you cannot ground; a claim to verify; anything you would otherwise call "not in my context". A separate agent with NO view of this conversation searches the notebook (queries, document reads, person files) and returns a findings report with source paths. Write a self-contained question and put what the user is doing in `purpose`. Not for things already in context, general knowledge, or the web. Carry the report\'s key facts into your reply — the raw result does not survive a resumed session.',
+      'Research the notebook for something the provided context does not cover: a person, org, project, or event you cannot ground; a claim to verify; anything you would otherwise call "not in my context". A separate agent with NO view of this conversation searches the notebook (queries, document reads, person files) and returns a findings report with source paths. Write a self-contained question and put what the user is doing in `purpose`. Not for things already in context, general knowledge, or the web. Carry the report\'s key facts into your reply — the raw result does not survive a resumed session. When the result lists a part of the notebook under `unfinished`, its search was stopped with something left to read, named in `left`, or it failed. If what is left matters to the answer, call again with a question about what is left and that part in `parts`: each call reads with fresh room.',
     descriptionLong: [
       'Runs a fresh-context research agent over the notebook: it writes its',
       'own queries against the notebook schema, reads documents, and looks up',
@@ -111,6 +126,7 @@ export default class AiResearchTask extends Command {
     usage: [
       'sky ai:research "Who is Jane Doe and how have we worked with her?"',
       'sky ai:research "What is the history of the Atlas project?" -p "Preparing a status update"',
+      'sky ai:research "What did Jane Doe write about pricing in November?" --parts messages',
     ],
     params,
   }
@@ -123,6 +139,12 @@ export default class AiResearchTask extends Command {
     const budget = researchBudget(parent?.contextTokens, agents.contextWindow, tokenRatio)
     if (budget.readingTokens === 0) return CommandResult.fail('Notebook research is disabled by the reading budget.')
     if (typeof agents.model === 'string') return CommandResult.fail('Research requires a resolved model profile.')
+    let searched: ReturnType<typeof researchSources>
+    try {
+      searched = researchSources(args.parts)
+    } catch (err) {
+      return CommandResult.fail((err as Error).message)
+    }
 
     // The query rules the chat's writer follows — entity names, tags, the
     // learned vocabulary — render here too, so research searches the same way.
@@ -152,8 +174,14 @@ export default class AiResearchTask extends Command {
       },
     })
 
-    const parts = RESEARCH_SOURCES.map((source) => source.id)
-    output.log(colors.dim(`  Searching ${parts.slice(0, -1).join(', ')} and ${parts.at(-1)} at once`))
+    const parts = searched.map((source) => source.id)
+    output.log(
+      colors.dim(
+        parts.length === 1
+          ? `  Searching ${parts[0]}`
+          : `  Searching ${parts.slice(0, -1).join(', ')} and ${parts.at(-1)} at once`,
+      ),
+    )
     try {
       const outcome = await runResearch({
         question,
@@ -161,6 +189,7 @@ export default class AiResearchTask extends Command {
         model: { ...agents, model: agents.model },
         mergeModel: merge,
         budget,
+        sources: searched,
         instructions: [parent?.instructions ?? '', systemPrompt],
         mergeInstructions: mergePrompt,
         tools: { tasks, baseDir: config.DIR_BASE as string, today: context.notebookNow.plainDateTime.plainDate },
@@ -185,7 +214,7 @@ export default class AiResearchTask extends Command {
         return CommandResult.fail(outcome.message)
       }
 
-      const { digest, sources, timing } = outcome
+      const { digest, sources, timing, unfinished } = outcome
       output.log('')
       output.log(digest)
       if (sources.length > 0) {
@@ -193,8 +222,12 @@ export default class AiResearchTask extends Command {
         output.log(colors.dim(`Sources (${sources.length}):`))
         for (const s of sources) output.log(colors.dim(`  ${s}`))
       }
+      for (const { part, status, left } of unfinished)
+        output.log(colors.dim(`Left unread in ${part} (${status})${left ? `: ${left}` : ''}`))
+      if (unfinished.length > 0)
+        output.log(colors.dim(`Ask about what is left with --parts ${unfinished.map(({ part }) => part).join(',')}`))
       output.log(colors.dim(`Timing: ${timingLine(timing)}`))
-      return CommandResult.success({ digest, sources, timing })
+      return CommandResult.success({ digest, sources, timing, ...(unfinished.length > 0 ? { unfinished } : {}) })
     } catch (err) {
       if (context.signal?.aborted) return CommandResult.fail('Research stopped.')
       const message = (err as Error).message ?? String(err)

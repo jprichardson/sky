@@ -3,7 +3,7 @@ import { getSchema } from '#shared/models/DomainCollection/query/execute.ts'
 import type MarkdownStore from '#shared/models/Markdown/Store/mod.ts'
 import { assert, test } from '#test'
 import { PlainDate } from '#universal/dates/nbdt/mod.ts'
-import { queryRoots, RESEARCH_SOURCES, sourceMission } from './sources.ts'
+import { queryRoots, RESEARCH_SOURCES, researchSources, sourceMission } from './sources.ts'
 import { createResearchTools } from './tools.ts'
 
 test('queryRoots names the root fields a query reads', () => {
@@ -86,7 +86,7 @@ const NULL_STORE = {
   resolve: () => ({ type: 'unresolved', value: null, raw: '' }),
 } as unknown as MarkdownStore
 
-function scopedTools(roots?: readonly string[]) {
+function scopedTools(roots?: readonly string[], elsewhere?: readonly string[]) {
   const executed: string[] = []
   const tools = createResearchTools({
     tasks: {
@@ -101,6 +101,7 @@ function scopedTools(roots?: readonly string[]) {
     contextTokens: 1000,
     loadStore: async () => NULL_STORE,
     ...(roots ? { roots } : {}),
+    ...(elsewhere ? { elsewhere } : {}),
   })
   return { tools, executed }
 }
@@ -168,5 +169,77 @@ test('research tools without a part query every root, and every part shares one 
     should: 'run any root, and describe the same tools in the same bytes for every part',
     actual: { ran: executed.length, same: definitions(['people']) === definitions(['meetings']) },
     expected: { ran: 1, same: true },
+  })
+})
+
+test('a caller names the parts to search by id', () => {
+  const ids = (sources: readonly { id: string }[]) => sources.map((source) => source.id)
+  let refused = ''
+  try {
+    researchSources(['messages', 'slack'])
+  } catch (error) {
+    refused = (error as Error).message
+  }
+  assert({
+    given: 'no parts, an empty list, two ids out of order with stray case and spaces, and an id that names no part',
+    should: 'search every part by default, keep the roster order, and refuse the unknown id with the ones that exist',
+    actual: {
+      all: ids(researchSources()),
+      empty: ids(researchSources([])),
+      named: ids(researchSources([' Messages ', 'people'])),
+      refused,
+    },
+    expected: {
+      all: ['people', 'meetings', 'messages', 'journal', 'records'],
+      empty: ['people', 'meetings', 'messages', 'journal', 'records'],
+      named: ['people', 'messages'],
+      refused:
+        'No part of the notebook is called "slack". The parts are: people, meetings, messages, journal, records.',
+    },
+  })
+})
+
+test('an agent in a run of some parts is told what the run does not search', () => {
+  const [people, meetings, messages] = RESEARCH_SOURCES
+  const question = 'What did Jane Doe write about pricing?'
+  const alone = sourceMission(messages!, question, undefined, [messages!])
+  const paired = sourceMission(messages!, question, undefined, [meetings!, messages!])
+  const withPeople = sourceMission(messages!, question, undefined, [people!, messages!])
+  assert({
+    given: 'the messages part running alone, beside the meetings part, and beside the people part',
+    should:
+      'say which parts the run searches and that no one searches the rest, and leave person files to the people part only when it runs',
+    actual: {
+      alone: alone.split('\n').at(-1),
+      paired: paired.split('\n').at(-1),
+      personFilesAlone: alone.includes('Person files are read by the people part'),
+      personFilesWithPeople: withPeople.includes('Person files are read by the people part'),
+    },
+    expected: {
+      alone:
+        'Query only these root fields: messages. This run searches only your part: no one searches the rest of the notebook, so a query on any other root is rejected.',
+      paired:
+        'Query only these root fields: messages. This run searches only your part and meetings, videos and recaps: no one searches the rest of the notebook, so a query on any other root is rejected.',
+      personFilesAlone: false,
+      personFilesWithPeople: true,
+    },
+  })
+})
+
+test('a stray root in a run of some parts is named as unsearched unless another part of the run reads it', async () => {
+  const query = { graphql: '{ messages { path markdown } people { path markdown } }' }
+  const alone = await scopedTools(['messages'], []).tools.notebook_query.execute(query)
+  const withPeople = await scopedTools(
+    ['messages'],
+    ['people', 'orgs', 'projects', 'places'],
+  ).tools.notebook_query.execute(query)
+  assert({
+    given: 'a query that reaches into the people part, in a run without that part and in a run with it',
+    should: 'leave the stray root out both times, and only claim another part searches it when one does',
+    actual: [(alone as { scope?: string }).scope, (withPeople as { scope?: string }).scope],
+    expected: [
+      'Left out people: this run does not search it. Your root fields: messages.',
+      'Left out people: another part of the research searches it. Your root fields: messages.',
+    ],
   })
 })

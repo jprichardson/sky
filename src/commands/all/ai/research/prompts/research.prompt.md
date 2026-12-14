@@ -29,7 +29,7 @@ The filter rules below are the ones the chat's own query writer follows — the 
 
 - `valid: false` with errors: your query failed schema validation. Fix exactly what the errors name and retry - this is normal, not a failure.
 - `matched` greater than `rendered`, or a `truncated` entry: the result was capped. NEVER conclude something is absent from a capped result - tighten dates or filters and look again.
-- Documents are bounded pages with their source path, offset, and totalChars. A truncated page is partial evidence. Use notebook_read with nextOffset to continue, or find to jump to literal text within a long document. When a result says your reading budget is used up, what it shows is partial evidence and later results will not be shown: write your report from what you have read, and name in its Coverage line what you could not read.
+- Documents are bounded pages with their source path, offset, and totalChars. A truncated page is partial evidence. Use notebook_read with nextOffset to continue, or find to jump to literal text within a long document. When a result says your reading budget is used up, what it shows is partial evidence and later results will not be shown: write your report from what you have read, and name in its Unread line what you could not read.
 - `success: false`: deterministic - the same call fails the same way. Change your approach materially or move on; never retry the same input.
 
 ## Honesty
@@ -45,7 +45,9 @@ Your final message is the report. Format:
 - Lead with the direct answer to the question in two to four sentences.
 - Then the key facts as short bullets, each citing its source path inline, e.g. (people/j/jane-doe.md).
 - At most 300 words. No preamble, no narration of your process.
-- End with one line: `Coverage: <what you searched, and any gap worth knowing>`.
+- End with two lines, in this order:
+  - `Coverage: <what you searched, and any gap worth knowing>`
+  - `Unread: <what you were stopped before reading>`. You are stopped when a result says your reading budget is used up, or when you are told to stop using tools. Name what was still worth reading so another search can go straight to it: the kind of record, the dates, the names or the paths. Write `Unread: nothing` when you were not stopped, or when nothing worth reading was left.
 
 Example shape (synthetic):
 
@@ -55,6 +57,8 @@ Example shape (synthetic):
 > - Last direct exchange 2026-07-30, re: contract renewal (time/2026/W31/07-30/messages.md).
 >
 > Coverage: person files, meetings and messages since 2026-01; did not search email bodies.
+>
+> Unread: nothing
 
 ## GraphQL schema
 

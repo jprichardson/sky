@@ -38,3 +38,17 @@ test('the merged report opens with its answer, never a heading', () => {
     expected: [answer, answer, '## Findings'],
   })
 })
+
+test('the merge is told when a part ran out of reading room', () => {
+  assert({
+    given: 'a report from an agent that could not read all it found',
+    should: 'label it out of room, with what it did report',
+    actual: renderReports('Who is Jane Doe?', undefined, [
+      { source: messages!, status: 'out of room', text: 'Two pricing threads read; later ones were not shown.' },
+    ]),
+    expected: [
+      'Research question: Who is Jane Doe?',
+      '<report part="messages" status="out of room">\nTwo pricing threads read; later ones were not shown.\n</report>',
+    ].join('\n\n'),
+  })
+})
