@@ -240,6 +240,9 @@ test('saveChat - a resume adds newly referenced documents despite existing rel',
     autoRel: true,
     enricher: stubEnricher({ chooseRel: async () => ['projects/Atlas', meeting.slice(8)] }),
   })
+  const project = { ref: 'projects/Atlas', reason: 'Reviewed the rollout budget.' }
+  const original = ChatDocument.fromMarkdown(await readTextFile(first.path))
+  await writeTextFile(first.path, original.addRel(project).toMarkdown())
   const resume = await loadResumeSession(first.path, homeOf(timeDir))
   const report = await saveChat({
     turns: [...TURNS, msg('user', 'Compare the meeting with the budget note.', '2026-01-27 10:30')],
@@ -268,8 +271,8 @@ test('saveChat - a resume adds newly referenced documents despite existing rel',
   assert({
     given: 'an existing project rel and a hand-written short meeting ref',
     should: 'keep those entries and append the new note once',
-    actual: { rel: [...doc.rel], aborted: report.aborted },
-    expected: { rel: ['projects/Atlas', meeting.slice(8), later], aborted: undefined },
+    actual: { rel: doc.yaml.rel, aborted: report.aborted },
+    expected: { rel: [project, meeting.slice(8), later], aborted: undefined },
   })
 })
 

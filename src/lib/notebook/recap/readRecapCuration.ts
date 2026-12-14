@@ -1,12 +1,13 @@
 import * as path from 'node:path'
 import { DIR_TIME } from '#config'
 import { readDir, readTextFile } from '#shared/fs/mod.ts'
-import { Document } from '#shared/models/Markdown/mod.ts'
+import { relationshipsToYaml } from '#shared/models/Markdown/Document/relationships.ts'
+import { Document, type RelEntry } from '#shared/models/Markdown/mod.ts'
 import { dayActionDir } from '#shared/nbfs/mod.ts'
 import type { PlainDate } from '#universal/dates/nbdt/mod.ts'
 
 /** The two hand-curated slots on a recap, as the file on disk carries them. */
-export type RecapCuration = { rel?: string | string[]; tags?: string }
+export type RecapCuration = { rel?: string | RelEntry[]; tags?: string }
 
 async function findExisting(dir: string, app: string): Promise<string | null> {
   try {
@@ -39,7 +40,11 @@ export default async function readRecapCuration(
     const rel = doc.yaml['rel']
     const tags = doc.yaml['tags']
     return {
-      rel: Array.isArray(rel) ? (rel as string[]) : typeof rel === 'string' && rel ? rel : undefined,
+      rel: Array.isArray(rel)
+        ? relationshipsToYaml(doc.relationships)
+        : typeof rel === 'string' && rel
+          ? rel
+          : undefined,
       tags: typeof tags === 'string' && tags ? tags : undefined,
     }
   } catch {

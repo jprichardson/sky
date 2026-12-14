@@ -67,7 +67,7 @@ export function scanNames(raw: string, kind: ProfileType): { tokens: NameToken[]
   if (doc.errors.length || !isMap(doc.contents)) return { tokens, unreadable: ['frontmatter'] }
   const read = (node: unknown, field: string, separator?: string) => {
     if (isSeq(node)) {
-      for (const item of node.items) read(item, field)
+      for (const item of node.items) read(field === 'rel' && isMap(item) ? item.get('ref', true) : item, field)
       return
     }
     if (!isScalar(node) || typeof node.value !== 'string' || !node.range) return

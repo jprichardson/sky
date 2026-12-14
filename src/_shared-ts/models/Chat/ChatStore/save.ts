@@ -39,6 +39,7 @@ import { exists, readTextFile, writeTextFile } from '#shared/fs/mod.ts'
 import { unclosedFence } from '#shared/models/Markdown/Document/_stripHtmlComments.ts'
 import { type Attachment, mergeAttachments } from '#shared/models/Markdown/Document/attachment.ts'
 import Document from '#shared/models/Markdown/Document/mod.ts'
+import { relWithReasons } from '#shared/models/Markdown/Document/relationships.ts'
 import { loadMemories, type MemoryEntry } from '#shared/models/Memory/mod.ts'
 import { applyMemoryOps, type MemoryOp, type MemoryOpOutcome } from '#shared/models/Memory/write.ts'
 import {
@@ -573,20 +574,23 @@ export async function saveChat(input: SaveChatInput): Promise<SaveChatReport> {
     // Artifact links ride alongside whichever rel won (hand-written,
     // resumed, or auto) — a session that touched a Google file always
     // records it, deduped against entries already carrying the URL.
-    rel: mergeDocumentRel(
+    rel: relWithReasons(
       mergeDocumentRel(
-        mergeRel(mergeRel(priorRel, autoRel), artifactRelEntries(input.externalFiles ?? new Map(), priorRel)),
-        documentRel,
+        mergeDocumentRel(
+          mergeRel(mergeRel(priorRel, autoRel), artifactRelEntries(input.externalFiles ?? new Map(), priorRel)),
+          documentRel,
+          baseDir,
+          relDay,
+        ),
+        [
+          ...(createdRefs(input.createdPaths, baseDir) ?? []),
+          ...readRefs(input.readPaths, baseDir, savePath),
+          ...(input.aboutRefs ?? []),
+        ],
         baseDir,
         relDay,
       ),
-      [
-        ...(createdRefs(input.createdPaths, baseDir) ?? []),
-        ...readRefs(input.readPaths, baseDir, savePath),
-        ...(input.aboutRefs ?? []),
-      ],
-      baseDir,
-      relDay,
+      resume?.relationships,
     ),
     tags: priorTags ?? autoTags?.split('; '),
     // Files read into the session join whatever the resumed file already

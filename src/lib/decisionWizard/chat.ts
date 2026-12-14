@@ -132,6 +132,6 @@ export async function addRel(file: string, ref: string): Promise<boolean> {
   const before = [...document.rel]
   const after = mergeRel(before, [ref]) ?? []
   if (after.length === before.length) return false
-  await writeFile(file, document.updateYaml({ rel: after }).toMarkdown())
+  await writeFile(file, document.addRel({ ref }).toMarkdown())
   return true
 }

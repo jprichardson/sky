@@ -6,6 +6,7 @@ import { exists, readTextFile, writeTextFile } from '#shared/fs/mod.ts'
 import type Follow from '#shared/models/Follow/mod.ts'
 import type { FollowMessage } from '#shared/models/Follow/mod.ts'
 import { mergeAttachments } from '#shared/models/Markdown/Document/attachment.ts'
+import { parseRelationships, relationshipsToYaml } from '#shared/models/Markdown/Document/relationships.ts'
 import MessageDocument from '#shared/models/Message/mod.ts'
 import { mergeSlackConversations } from '#shared/models/Message/slack/merge.ts'
 import { parseSlackConversation, type SlackConversation } from '#shared/models/Message/slack/parse.ts'
@@ -76,7 +77,7 @@ export async function consolidateFusedDocs(
           .filter(Boolean),
       ),
     )
-    const rel = uniq(parsed.flatMap((p) => relList(p.doc.yaml['rel'])))
+    const rel = relationshipsToYaml(parseRelationships(parsed.flatMap((p) => p.doc.relationships)))
     const attachments = mergeAttachments(
       [],
       parsed.flatMap((p) => p.doc.attachments),
@@ -133,12 +134,6 @@ export async function consolidateFusedDocs(
 
 function uniq<T>(items: T[]): T[] {
   return [...new Set(items)]
-}
-
-function relList(value: unknown): string[] {
-  if (Array.isArray(value)) return value.map(String).filter(Boolean)
-  if (typeof value === 'string' && value.trim()) return [value.trim()]
-  return []
 }
 
 function stripExt(name: string): string {

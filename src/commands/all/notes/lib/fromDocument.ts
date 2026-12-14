@@ -11,6 +11,7 @@ import { copyFileDedup, copyToDayAttachments } from '#lib/notebook/attachments.t
 import { imageCreationStamp, imageFileName, imageSummary } from '#lib/notebook/imageName.ts'
 import { atomicWrite, readOptional, withLock } from '#lib/outbox/files.ts'
 import slugify from '#lib/string/slugify.ts'
+import { relWithReasons } from '#shared/models/Markdown/Document/relationships.ts'
 import { Document } from '#shared/models/Markdown/mod.ts'
 import TagSet from '#shared/models/TagSet/mod.ts'
 import { actionKindRel, dayDir, dayFile } from '#shared/nbfs/mod.ts'
@@ -247,7 +248,7 @@ export async function notesFromDocument(options: DocumentNoteOptions): Promise<C
                 ...current.yaml,
                 ...(named ? { attachments } : {}),
                 tags: [...new Set(tags)].join('; '),
-                rel: [...new Set(rel)],
+                rel: relWithReasons([...new Set(rel)], current.relationships) ?? [],
               },
               `${current.markdown.trimEnd()}\n\n${SUMMARY_MARKER}\n${summary}\n`,
             )

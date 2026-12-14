@@ -3,6 +3,7 @@ import * as path from 'node:path'
 import { parseDocument } from 'yaml'
 import { withMarkdownWrite } from '#lib/nbfs/withMarkdownWrite.ts'
 import { atomicWrite, missing, notebookFile } from '#lib/outbox/files.ts'
+import { relWithReasons } from '#shared/models/Markdown/Document/relationships.ts'
 import MessageDocument from '#shared/models/Message/mod.ts'
 import dayDir from '#shared/nbfs/dayDir.ts'
 import { PlainDate } from '#universal/dates/nbdt/mod.ts'
@@ -133,7 +134,8 @@ export async function appendAudioConversation(
       (name) => name !== current.doc.from,
     )
     if (others.length) yaml.set('to', others.join(', '))
-    if (rel.length) yaml.set('rel', [...new Set([...current.doc.rel, ...rel])])
+    if (rel.length)
+      yaml.set('rel', relWithReasons([...new Set([...current.doc.rel, ...rel])], current.doc.relationships))
     const body = current.content.slice(header[0].length)
     const separator = body.endsWith('\n\n') ? '' : body.endsWith('\n') ? '\n' : '\n\n'
     const content = `${header[1]}${yaml.toString().trimEnd()}${header[3]}${body}${separator}${fresh.map((turn) => turn.body).join('\n\n')}\n`

@@ -30,7 +30,7 @@ test('Review reads every skipped change and rehearses against a notebook copy', 
     await recordCheckpoint(install, base)
     await note(notebook, 'streaks/Atlas.md', '---\ncount: 5\n---\nPrivate journal text')
     const link =
-      '---\nrel: [streaks/Atlas]\n---\n[read](streaks/Atlas.md#today)\n[visit]: ./streaks/Atlas.md\n[[streaks/Atlas]]\n`[code](streaks/Atlas.md)`'
+      '---\nrel: [streaks/Atlas, { ref: streaks/Atlas.md, reason: Tracks the launch }]\n---\n[read](streaks/Atlas.md#today)\n[visit]: ./streaks/Atlas.md\n[[streaks/Atlas]]\n`[code](streaks/Atlas.md)`'
     await note(notebook, 'index.md', link)
     const original = fingerprint(await scan(notebook))
     const copy = await mkdtemp(path.join(home, 'copy-'))

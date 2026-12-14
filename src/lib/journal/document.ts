@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
 import { mergeRel } from '#lib/notebook/enrich/autoRel.ts'
 import JournalDocument from '#shared/models/Journal/document/mod.ts'
+import { relWithReasons } from '#shared/models/Markdown/Document/relationships.ts'
 import TagSet from '#shared/models/TagSet/mod.ts'
 import { stringify } from '#shared/yaml/mod.ts'
 import { PlainDate } from '#universal/dates/nbdt/mod.ts'
@@ -156,7 +157,7 @@ export function enrichedReflectionMarkdown(markdown: string, enrichment: Journal
     {
       ...doc.yaml,
       tags: String(TagSet.fromArray([...doc.tags, ...TagSet.fromString(enrichment.tags ?? '')])),
-      rel: mergeRel([...doc.rel], enrichment.rel),
+      rel: relWithReasons(mergeRel([...doc.rel], enrichment.rel), doc.relationships),
     },
     { keyOrder: JournalDocument.yamlKeyOrder },
   )

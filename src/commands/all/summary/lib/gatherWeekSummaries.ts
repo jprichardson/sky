@@ -72,12 +72,11 @@ export default async function gatherWeekSummaries(
       continue
     }
 
-    const rel = parsed.yaml['rel']
     days.push({
       date,
       path: filePath,
       body: parseSummaryContext(content).body,
-      rel: Array.isArray(rel) ? rel.filter((r): r is string => typeof r === 'string') : [],
+      rel: [...parsed.rel],
     })
   }
 

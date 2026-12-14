@@ -28,6 +28,7 @@ import * as path from 'node:path'
 import { mergeRel } from '#lib/notebook/enrich/autoRel.ts'
 import { exists, readDir, readTextFile, writeTextFile } from '#shared/fs/mod.ts'
 import { type Attachment, mergeAttachments } from '#shared/models/Markdown/Document/attachment.ts'
+import { relWithReasons } from '#shared/models/Markdown/Document/relationships.ts'
 import { type PlainDate, PlainDateTime } from '#universal/dates/nbdt/mod.ts'
 import { artifactRelEntries } from '../artifactRel.ts'
 import { type ContextTurnLog, serializeContextLog } from '../document/ContextLog/mod.ts'
@@ -132,7 +133,10 @@ export async function writeChatAutosave(filePath: string, input: ChatAutosaveInp
     // Turn stamps are notebook datetimes (`YYYY-MM-DD HH:MM`), so the
     // latest one's date is the last day this chat moved.
     updated: input.turns.at(-1)?.when?.slice(0, 10) ?? input.startTime.plainDate.ymd,
-    rel: mergeRel(priorRel, artifactRelEntries(input.externalFiles ?? new Map(), priorRel)),
+    rel: relWithReasons(
+      mergeRel(priorRel, artifactRelEntries(input.externalFiles ?? new Map(), priorRel)),
+      input.resume?.relationships,
+    ),
     tags: priorTags,
     attachments: mergeAttachments(input.resume?.attachments, input.attachments),
     // Union with the file's own keys so a host that never wires approvals

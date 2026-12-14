@@ -11,6 +11,7 @@ import { mergeRel } from '#lib/notebook/enrich/autoRel.ts'
 import type { WorkstreamStorageConfig } from '#lib/workstreams/storagePaths.ts'
 import { exists, outputFile, readTextFile } from '#shared/fs/mod.ts'
 import DecisionDocument from '#shared/models/Decision/mod.ts'
+import { relWithReasons } from '#shared/models/Markdown/Document/relationships.ts'
 import type TagSet from '#shared/models/TagSet/mod.ts'
 import { PlainDate, PlainDateTime, type ZonedDateTime } from '#universal/dates/nbdt/mod.ts'
 import { firstStepTodo } from './firstStep.ts'
@@ -152,7 +153,9 @@ export async function writeDecision(
     inForce,
     firstStep: madeCall ? input.firstStep?.trim() || undefined : undefined,
     tags: input.tags,
-    rel: input.rel,
+    rel: input.settles
+      ? relWithReasons(input.rel, DecisionDocument.fromMarkdown(input.settles.expected).relationships)
+      : input.rel,
   })
   if (input.recorded && input.recorded.ymd !== now.plainDateTime.plainDate.ymd) {
     doc = doc.updateYaml({ updated: input.recorded.ymd })
@@ -249,7 +252,7 @@ export async function updateOpenDecision(
     desiredOutcomes: input.desiredOutcomes,
     record: input.record,
     tags: open.tags.size ? open.tags : undefined,
-    rel: mergeRel([...open.rel], input.rel),
+    rel: relWithReasons(mergeRel([...open.rel], input.rel), open.relationships),
   })
     .updateYaml({ updated: input.today.ymd })
     .toMarkdown()

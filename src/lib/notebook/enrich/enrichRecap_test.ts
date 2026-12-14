@@ -5,9 +5,10 @@ test('comprehensive recap regeneration adds all topics and refs while retaining 
   const calls: boolean[] = []
   const tags = ['Work/Engineering', 'Work/Finance', 'Work/Support', 'Work/Planning']
   const rel = ['projects/Atlas', 'projects/Beacon', 'Acme Corp', 'Jane Doe']
+  const curated = { ref: 'projects/Curated', reason: 'Confirmed the launch date' }
   const actual = await enrichRecap(
     { app: 'slack', what: 'Channel activity', body: 'Synthetic channel summaries.', kind: 'daily Slack recap' },
-    { tags: 'Work/Curated', rel: ['projects/Curated'] },
+    { tags: 'Work/Curated', rel: [curated] },
     { comprehensive: true },
     {
       tag: async (_input, opts) => {
@@ -16,7 +17,7 @@ test('comprehensive recap regeneration adds all topics and refs while retaining 
       },
       rel: async (_input, opts) => {
         calls.push(opts.comprehensive === true)
-        return rel
+        return [curated.ref, ...rel]
       },
     },
   )
@@ -25,7 +26,7 @@ test('comprehensive recap regeneration adds all topics and refs while retaining 
     should: 'retain everything and request comprehensive classification for both slots',
     actual: { actual, calls },
     expected: {
-      actual: { tags: ['Work/Curated', ...tags].join('; '), rel: ['projects/Curated', ...rel] },
+      actual: { tags: ['Work/Curated', ...tags].join('; '), rel: [curated, ...rel] },
       calls: [true, true],
     },
   })

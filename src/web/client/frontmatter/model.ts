@@ -52,12 +52,12 @@ function shapeOf(node: unknown): Shape {
 export function splitChips(kind: RowKind, node: unknown): string[] {
   if (isSeq(node)) {
     return node.items
-      .map((item) => (isMap(item) ? scalarText(item.get('file', true)) : scalarText(item)))
+      .map((item) => (isMap(item) ? scalarText(item.get(kind === 'rel' ? 'ref' : 'file', true)) : scalarText(item)))
       .filter((s) => s.length > 0)
   }
   const text = scalarText(node)
   if (text.length === 0) return []
-  const separator = kind === 'tags' ? (text.includes(';') ? ';' : ',') : ','
+  const separator = (kind === 'tags' || kind === 'rel') && text.includes(';') ? ';' : ','
   return text
     .split(separator)
     .map((s) => s.trim())
@@ -108,6 +108,16 @@ function seqOf(items: string[]): YAMLSeq {
 /** Chips into the shape their key is written in, keeping the shape the document already had. */
 function chipsNode(kind: RowKind, chips: string[], existing: unknown): Scalar | YAMLSeq {
   if (kind === 'tags') return scalarOf(chips.join('; '))
+  if (kind === 'rel' && isSeq(existing)) {
+    // A chip names a reference. Retain its YAML node, including any reason and comments.
+    const kept = new Map<string, unknown>()
+    for (const item of existing.items) {
+      const ref = isMap(item) ? scalarText(item.get('ref', true)) : scalarText(item)
+      if (!kept.has(ref) || isMap(item)) kept.set(ref, item)
+    }
+    existing.items = chips.map((ref) => kept.get(ref) ?? new Scalar(ref))
+    return existing
+  }
   if (kind === 'rel' || kind === 'list' || kind === 'places') {
     if (isScalar(existing) && chips.length <= 1) return scalarOf(chips[0] ?? '')
     return seqOf(chips)

@@ -591,6 +591,10 @@ function namesOf(doc: Document): Array<{ via: string; name: string }> {
   const out: Array<{ via: string; name: string }> = []
   for (const key of LINK_KEYS) {
     const raw = doc.yaml[key]
+    if (key === 'rel' && (Array.isArray(raw) || (typeof raw === 'string' && raw.includes(';')))) {
+      for (const name of doc.rel) out.push({ via: key, name })
+      continue
+    }
     if (key === 'parent' && (typeof raw !== 'string' || !raw.startsWith('places/'))) continue
     const values = Array.isArray(raw)
       ? asStrings(raw)

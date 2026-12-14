@@ -3,6 +3,17 @@ import { pathOccurrences, renameNames, scanNames } from './references.ts'
 
 const doh = (token: { text: string }) => token.text.toLowerCase() === 'jane doh'
 
+test('renameNames edits the structured reference without rewriting its explanation', () => {
+  const raw = '---\nrel:\n  - ref: Jane Doh\n    reason: Jane Doh reviewed the budget.\n---\n'
+  const edit = renameNames(raw, 'person', doh, 'Jane Doe')
+  assert({
+    given: 'a name in the reference and the explanation',
+    should: 'edit only the target',
+    actual: edit.contents,
+    expected: raw.replace('ref: Jane Doh', 'ref: Jane Doe'),
+  })
+})
+
 test('renameNames changes only the names it picks, in every field shape, and leaves the text alone', () => {
   const raw = [
     '---',

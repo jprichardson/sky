@@ -1,8 +1,9 @@
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import * as path from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
-import { isScalar, isSeq, parseDocument } from 'yaml'
+import { isMap, isScalar, isSeq, parseDocument } from 'yaml'
 import Document from '#shared/models/Markdown/Document/mod.ts'
+import { isRelEntry } from '#shared/models/Markdown/Document/relationships.ts'
 import { location, relativeName, type Edit, type NotebookFile } from './notebook.ts'
 import type { Proposal } from './review.ts'
 import { digest } from './state.ts'
@@ -147,11 +148,16 @@ function rewriteRelationships(
             return changed === raw ? part : part.replace(raw, () => decodeURIComponent(changed))
           })
           .join(';')
-  const rel = Array.isArray(fields.rel) ? fields.rel.map(replace) : replace(fields.rel)
+  const rel = Array.isArray(fields.rel)
+    ? fields.rel.map((entry) =>
+        isRelEntry(entry) && typeof entry !== 'string' ? { ...entry, ref: replace(entry.ref) } : replace(entry),
+      )
+    : replace(fields.rel)
   if (isDeepStrictEqual(fields.rel, rel)) return header
   const yaml = header.replace(/(?:---|\.\.\.)\s*$/, '')
   const node = parseDocument(yaml).get('rel', true)
-  for (const item of (isSeq(node) ? [...node.items] : [node]).reverse()) {
+  for (const entry of (isSeq(node) ? [...node.items] : [node]).reverse()) {
+    const item = isMap(entry) ? entry.get('ref', true) : entry
     if (!isScalar(item) || !item.range || typeof item.value !== 'string') continue
     const [start, end] = item.range
     const original = header.slice(start, end)

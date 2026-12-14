@@ -157,7 +157,7 @@ export function createScanners(store: Store, entityChecker: EntityChecker, optio
 
     // Extract people from various fields
     const whoPeople = parsePeopleFromField(md.yaml.who)
-    const relPeople = parsePeopleFromField(md.yaml.rel)
+    const relPeople = Array.isArray(md.yaml.rel) ? [...md.rel] : parsePeopleFromField(md.yaml.rel)
     const toPeople = parsePeopleFromField(md.yaml.to)
     const fromPeople = parsePeopleFromField(md.yaml.from)
     const ccPeople = parsePeopleFromField(md.yaml.cc)
@@ -198,8 +198,7 @@ export function createScanners(store: Store, entityChecker: EntityChecker, optio
       typeof created === 'string' && REGEX_YMD_EXACT.test(created) ? created : (referenceDate ?? PlainDate.today()).ymd
 
     // Extract orgs from 'rel' field
-    const relValue = md.yaml.rel
-    const relItems = parsePeopleFromField(relValue)
+    const relItems = Array.isArray(md.yaml.rel) ? [...md.rel] : parsePeopleFromField(md.yaml.rel)
 
     for (const item of relItems) {
       if (item.includes('/')) continue

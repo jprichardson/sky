@@ -205,9 +205,8 @@ export function createPlacesStore(store: MarkdownStore, baseDir: string, dirs: s
         )
       if (!source) continue
       for (const key of ['rel', 'who', 'from', 'to', 'cc', 'org']) {
-        for (const raw of strings(source.doc.yaml[key]).flatMap((value) =>
-          value.split(',').map((value) => value.trim()),
-        )) {
+        const names = key === 'rel' ? [...source.doc.rel] : strings(source.doc.yaml[key])
+        for (const raw of names.flatMap((value) => value.split(',').map((value) => value.trim()))) {
           const resolved = store.resolve(raw, { sourceFilePath: file })
           if (
             (resolved.type === 'person' || resolved.type === 'org') &&

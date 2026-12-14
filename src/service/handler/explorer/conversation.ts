@@ -14,6 +14,7 @@ import { Marked, type Token } from 'marked'
 import { conversationKeys, isMessagePath, joinsDays, messageHref, messageSlug } from '#lib/notebook/messagePage.ts'
 import { parseAttachments } from '#shared/models/Markdown/Document/attachment.ts'
 import Document from '#shared/models/Markdown/Document/mod.ts'
+import { parseRelationships } from '#shared/models/Markdown/Document/relationships.ts'
 import type MarkdownStore from '#shared/models/Markdown/Store/mod.ts'
 import { parseSlackConversation, type SlackConversation } from '#shared/models/Message/slack/parse.ts'
 import dayDir from '#shared/nbfs/dayDir.ts'
@@ -831,9 +832,8 @@ export async function readConversationView(
   for (const day of days) {
     for (const key of ['from', 'to', 'cc']) for (const name of namesIn(day.yaml[key])) meet(name)
     for (const message of day.messages) meet(message.author)
-    const rel = day.yaml['rel']
-    for (const raw of Array.isArray(rel) ? rel : typeof rel === 'string' ? [rel] : []) {
-      if (typeof raw !== 'string' || about.has(raw)) continue
+    for (const { ref: raw } of parseRelationships(day.yaml['rel'])) {
+      if (about.has(raw)) continue
       const ref = store.resolve(raw)
       if (ref.type === 'org' || ref.type === 'person' || ref.type === 'project') {
         const target = toNotebookRelativePath(base, ref.path)

@@ -14,6 +14,21 @@ import {
   writeValue,
 } from './model.ts'
 
+test('editing rel chips keeps the YAML of retained links', () => {
+  const text = 'rel:\n  - Jane Doe\n  - ref: projects/Atlas\n    reason: Budget review # retain\n'
+  const edited = writeValue(text, 'rel', 'rel', ['projects/Atlas', 'Widget'])
+  assert({
+    given: 'a reasoned project link beside a plain name',
+    should: 'expose both references and retain the project explanation across chip changes',
+    actual: [
+      readFrontmatter(text).rows[0]?.value,
+      readFrontmatter(edited).rows[0]?.value,
+      edited.includes('reason: Budget review # retain'),
+    ],
+    expected: [['Jane Doe', 'projects/Atlas'], ['projects/Atlas', 'Widget'], true],
+  })
+})
+
 const CAPTURE = `when: 2026-08-05 10:15 - 11:25
 who: Jane Doe, Sam Park
 medium: meeting

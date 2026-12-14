@@ -276,9 +276,7 @@ export async function readMeetingView(
   }
 
   const about: MeetingRef[] = []
-  const rel = doc.yaml['rel']
-  for (const raw of Array.isArray(rel) ? rel : typeof rel === 'string' ? [rel] : []) {
-    if (typeof raw !== 'string') continue
+  for (const raw of doc.rel) {
     const ref = store.resolve(raw)
     if (ref.type === 'org' || ref.type === 'person' || ref.type === 'project') {
       const path = toNotebookRelativePath(base, ref.path)

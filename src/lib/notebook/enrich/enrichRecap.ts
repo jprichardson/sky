@@ -1,5 +1,6 @@
 import type { RecapCuration } from '#lib/notebook/recap/readRecapCuration.ts'
 import type { Role } from '#shared/ai/models.ts'
+import { parseRelationships, relWithReasons } from '#shared/models/Markdown/Document/relationships.ts'
 import { autoRelMessage, mergeRel } from './autoRel.ts'
 import { autoTagFromScores, autoTagMessage } from './autoTag.ts'
 
@@ -94,9 +95,18 @@ export default async function enrichRecap(
           .filter(Boolean),
       ),
     ].join('; ') || undefined
-  const existingRel = Array.isArray(curated.rel) ? curated.rel : curated.rel ? [curated.rel] : undefined
+  const existing = parseRelationships(curated.rel)
+  const merged = opts.comprehensive
+    ? relWithReasons(
+        mergeRel(
+          existing.map(({ ref }) => ref),
+          rel,
+        ),
+        existing,
+      )
+    : rel
   return {
     tags: slots.tags ? (opts.comprehensive ? combinedTags : tags) : curated.tags,
-    rel: slots.rel ? (opts.comprehensive ? mergeRel(existingRel, rel) : rel) : curated.rel,
+    rel: slots.rel ? merged : curated.rel,
   }
 }

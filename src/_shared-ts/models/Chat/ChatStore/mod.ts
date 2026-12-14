@@ -15,6 +15,7 @@
 import * as path from 'node:path'
 import { exists, readTextFile, walk } from '#shared/fs/mod.ts'
 import type { Attachment } from '#shared/models/Markdown/Document/attachment.ts'
+import type { Relationship } from '#shared/models/Markdown/Document/relationships.ts'
 import { conversationKey } from '../document/history.ts'
 import { inheritedMessages, joinLineage, prefixOf } from '../document/lineage.ts'
 import ChatDocument, { type ChatParent, type ChatSummary } from '../document/mod.ts'
@@ -47,6 +48,8 @@ export interface ResumeSession {
   /** The file's `## Summary` section — kept by a save that writes no new one */
   summarySection?: ChatSummary | null
   rel: string[]
+  /** A resumed transcript is rebuilt from its turns. Carry link explanations through that rewrite. */
+  relationships?: Relationship[]
   tags: string[]
   /** Files earlier sessions copied into the day's attachments — carried forward verbatim */
   attachments: Attachment[]
@@ -208,6 +211,7 @@ async function loadLineage(filePath: string, options: LoadResumeOptions, seen: S
     summary: doc.summary,
     summarySection: doc.summarySection,
     rel: Array.from(doc.rel),
+    relationships: doc.relationships,
     tags: Array.from(doc.tags),
     attachments: doc.attachments,
     approvals: doc.approvals,

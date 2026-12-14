@@ -221,6 +221,7 @@ test('writeChatAutosave - a resumed session keeps its file identity', async () =
     summary: 'Atlas Kickoff',
     summarySection: { text: 'Jane planned the Atlas kickoff.' },
     rel: ['projects/Atlas'],
+    relationships: [{ ref: 'projects/Atlas', reason: 'Planned the kickoff.' }],
     tags: ['planning'],
     attachments: [],
     approvals: [],
@@ -244,6 +245,7 @@ test('writeChatAutosave - a resumed session keeps its file identity', async () =
       created: session.created,
       tags: session.tags,
       rel: session.rel,
+      project: session.relationships?.[0],
     },
     expected: {
       summary: 'Atlas Kickoff',
@@ -251,6 +253,7 @@ test('writeChatAutosave - a resumed session keeps its file identity', async () =
       created: '2026-01-20',
       tags: ['planning'],
       rel: ['projects/Atlas', '[Launch Plan](https://example.com/doc/atlas-plan)'],
+      project: { ref: 'projects/Atlas', reason: 'Planned the kickoff.' },
     },
   })
 })

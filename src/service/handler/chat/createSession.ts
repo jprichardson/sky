@@ -692,7 +692,16 @@ export function createChatHost(config: typeof ConfigModule, env: Record<string, 
             title: typeof host?.title === 'string' ? host.title : null,
             parentId: typeof host?.parentId === 'string' ? host.parentId : null,
             ...(saved
-              ? { resume: { ...saved.resume, state, rel: loaded.rel, attachments: loaded.attachments, approvals } }
+              ? {
+                  resume: {
+                    ...saved.resume,
+                    state,
+                    rel: loaded.rel,
+                    relationships: loaded.relationships,
+                    attachments: loaded.attachments,
+                    approvals,
+                  },
+                }
               : {}),
           })
         }
