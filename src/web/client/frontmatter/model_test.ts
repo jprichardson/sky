@@ -27,6 +27,16 @@ test('editing rel chips keeps the YAML of retained links', () => {
     ],
     expected: [['Jane Doe', 'projects/Atlas'], ['projects/Atlas', 'Widget'], true],
   })
+  assert({
+    given: 'an empty or flow rel list edited with links, and a non-empty list cleared',
+    should: 'write non-empty rel as a block list and empty rel as []',
+    actual: [
+      writeValue('rel: []\n', 'rel', 'rel', ['Jane Doe']),
+      writeValue('rel: [Existing context]\n', 'rel', 'rel', ['Existing context', 'places/FR']),
+      writeValue('rel:\n  - Jane Doe\n', 'rel', 'rel', []),
+    ],
+    expected: ['rel:\n  - Jane Doe\n', 'rel:\n  - Existing context\n  - places/FR\n', 'rel: []\n'],
+  })
 })
 
 const CAPTURE = `when: 2026-08-05 10:15 - 11:25

@@ -115,6 +115,7 @@ function chipsNode(kind: RowKind, chips: string[], existing: unknown): Scalar | 
       const ref = isMap(item) ? scalarText(item.get('ref', true)) : scalarText(item)
       if (!kept.has(ref) || isMap(item)) kept.set(ref, item)
     }
+    existing.flow = chips.length === 0
     existing.items = chips.map((ref) => kept.get(ref) ?? new Scalar(ref))
     return existing
   }
