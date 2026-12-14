@@ -222,10 +222,17 @@ export default class AiResearchTask extends Command {
         output.log(colors.dim(`Sources (${sources.length}):`))
         for (const s of sources) output.log(colors.dim(`  ${s}`))
       }
+      // Plain words: the chat page's one-line summary of a run is written from these lines.
       for (const { part, status, left } of unfinished)
-        output.log(colors.dim(`Left unread in ${part} (${status})${left ? `: ${left}` : ''}`))
+        output.log(
+          colors.dim(
+            status === 'failed'
+              ? `${part} was not searched: its search failed`
+              : `More to read in ${part}: ${left ?? 'it ran out of reading room before saying what'}`,
+          ),
+        )
       if (unfinished.length > 0)
-        output.log(colors.dim(`Ask about what is left with --parts ${unfinished.map(({ part }) => part).join(',')}`))
+        output.log(colors.dim(`To read it, ask again with --parts ${unfinished.map(({ part }) => part).join(',')}`))
       output.log(colors.dim(`Timing: ${timingLine(timing)}`))
       return CommandResult.success({ digest, sources, timing, ...(unfinished.length > 0 ? { unfinished } : {}) })
     } catch (err) {
