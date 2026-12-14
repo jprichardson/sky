@@ -202,7 +202,17 @@ test(
               lastChance: true,
             })
           await sync()
-          const worker = context.serviceWorkers().find((w) => w.url() === root + OFFLINE_WORKER.path)
+          let worker: ReturnType<typeof context.serviceWorkers>[number] | undefined
+          for (const candidate of context.serviceWorkers()) {
+            if (candidate.url() !== root + OFFLINE_WORKER.path) continue
+            const candidateBuild = await candidate
+              .evaluate(() => (globalThis as { __SKY_BUILD__?: string }).__SKY_BUILD__)
+              .catch(() => null)
+            if (candidateBuild === last) {
+              worker = candidate
+              break
+            }
+          }
           if (!worker) throw new Error('Missing installed worker.')
           let queue = ''
           for (let attempt = 0; attempt < 100; attempt++) {
@@ -213,7 +223,23 @@ test(
             if (queue === '[]') break
             await delay(50)
           }
+          await worker.evaluate(async (tag) => {
+            await navigator.locks.request('sky-waiting-send', () => {})
+            const scope = globalThis as unknown as { __secondSync?: Promise<void> }
+            scope.__secondSync = new Promise<void>((resolve) => {
+              const onSync = (event: Event & { tag?: string }) => {
+                if (event.tag !== tag) return
+                self.removeEventListener('sync', onSync)
+                resolve()
+              }
+              self.addEventListener('sync', onSync)
+            })
+          }, SYNC_TAG)
           await sync()
+          await worker.evaluate(async () => {
+            await (globalThis as unknown as { __secondSync?: Promise<void> }).__secondSync
+            await navigator.locks.request('sky-waiting-send', () => {})
+          })
           assert({
             given: 'the host returns after the last Sky page has closed and the browser fires sync twice',
             should: 'replay the original queue once with the new worker and persist its confirmation',

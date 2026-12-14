@@ -2,7 +2,7 @@ import { assert, test } from '#test'
 import { ACK_HEADER } from '../../protocol.ts'
 import { createWaiting, type WaitingChange } from '../offline/waiting.ts'
 import type { DayData, DayItem } from './day.tsx'
-import { type Sending, sendWaiting } from './sendWaiting.ts'
+import { createSendQueue, type Sending, sendWaiting } from './sendWaiting.ts'
 
 const DAY = '2030-04-08'
 const LIST = 'Professional Todos'
@@ -321,5 +321,59 @@ test('a row ticked before it could be sent is added, then ticked', async () => {
       { list: LIST, raw: 'Book the hotel', occurrence: 1, revision: 'rev-new', done: true },
       [],
     ],
+  })
+})
+
+test('a send waits for another context holding the send lock and coalesces follow-up triggers', async () => {
+  let tail = Promise.resolve()
+  const sharedLock = <T>(work: () => Promise<T>): Promise<T> => {
+    const next = tail.then(work, work)
+    tail = next.then(
+      () => undefined,
+      () => undefined,
+    )
+    return next
+  }
+
+  const order: string[] = []
+  const tabFinished = Promise.withResolvers<void>()
+  const tabSend = createSendQueue(async () => {
+    order.push('tab:start')
+    await tabFinished.promise
+    order.push('tab:end')
+  }, sharedLock)
+
+  let workerRuns = 0
+  const workerSecondGate = Promise.withResolvers<void>()
+  const workerSend = createSendQueue(async () => {
+    const run = ++workerRuns
+    order.push(`worker:start:${run}`)
+    if (run === 1) {
+      await workerSecondGate.promise
+      throw new Error('transient')
+    }
+    order.push(`worker:end:${run}`)
+  }, sharedLock)
+
+  const tab = tabSend()
+  await Promise.resolve()
+  // Multiple triggers while the tab still holds the shared lock share one upcoming worker pass.
+  const firstWait = workerSend()
+  const sharedWait = workerSend()
+  tabFinished.resolve()
+  await tab
+  await Promise.resolve()
+  // Multiple triggers arriving once worker pass #1 has started coalesce into one follow-up pass.
+  const followUpA = workerSend()
+  const followUpB = workerSend()
+  workerSecondGate.resolve()
+  await Promise.all([firstWait, sharedWait, followUpA, followUpB])
+
+  assert({
+    given: 'a closing tab holding the shared send lock while background sync fires, then repeat triggers mid-send',
+    should:
+      'wait for the lock, run once after the tab releases it, and coalesce mid-send triggers into one follow-up pass',
+    actual: [workerRuns, order],
+    expected: [2, ['tab:start', 'tab:end', 'worker:start:1', 'worker:start:2', 'worker:end:2']],
   })
 })

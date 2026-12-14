@@ -154,12 +154,50 @@ export async function sendWaiting(to: Sending): Promise<void> {
 /** The pages that take a day the Mac answered a sent change with; the day's hook lists itself here. */
 export const showsDay = new Set<(view: DayData) => void>()
 
-let sending: Promise<void> | null = null
+/**
+ * Runs `send` one pass at a time in this context and across contexts that share `lock`.
+ * Triggers that arrive while waiting for the lock share the upcoming pass; triggers that
+ * arrive after a pass has started coalesce into one follow-up pass once it finishes.
+ */
+export function createSendQueue(
+  send: () => Promise<void>,
+  lock: <T>(work: () => Promise<T>) => Promise<T> = (work) => work(),
+): () => Promise<void> {
+  let current: Promise<void> | null = null
+  let queued: Promise<void> | null = null
+  let started = false
 
-/** Sends what is waiting on this device. One send runs at a time, in this tab and across this site's tabs. */
-export function sendWaitingNow(): Promise<void> {
-  if (!canKeepChanges()) return Promise.resolve()
-  const send = async () => {
+  const start = (): Promise<void> => {
+    started = false
+    const run = lock(async () => {
+      started = true
+      try {
+        await send()
+      } catch {
+        // A transient network or storage error leaves the queue on disk for the next trigger.
+      }
+    })
+      .catch(() => {})
+      .finally(() => {
+        if (current === run) current = null
+      })
+    current = run
+    return run
+  }
+
+  return () => {
+    if (!current) return queued ?? start()
+    if (!started) return current
+    queued ??= current.then(() => {
+      queued = null
+      return start()
+    })
+    return queued
+  }
+}
+
+const runWaitingSend = createSendQueue(
+  async () => {
     await waiting.load()
     if (!waiting.snapshot().some((item) => !item.problem)) return
     const check = await fetch('/service/compatibility', { cache: 'no-store', signal: AbortSignal.timeout(10000) })
@@ -205,15 +243,14 @@ export function sendWaitingNow(): Promise<void> {
         for (const show of showsDay) show(view)
       },
     })
-  }
-  sending ??= (
-    typeof navigator !== 'undefined' && navigator.locks
-      ? navigator.locks.request('sky-waiting-send', { ifAvailable: true }, (lock) => (lock ? send() : undefined))
-      : send()
-  )
-    .catch(() => {})
-    .finally(() => {
-      sending = null
-    })
-  return sending
+  },
+  // Wait for an in-flight sender (e.g. a closing tab or stale compatibility check) rather than dropping the trigger.
+  (work) =>
+    typeof navigator !== 'undefined' && navigator.locks ? navigator.locks.request('sky-waiting-send', work) : work(),
+)
+
+/** Sends what is waiting on this device. One send runs at a time, in this tab and across this site's tabs. */
+export function sendWaitingNow(): Promise<void> {
+  if (!canKeepChanges()) return Promise.resolve()
+  return runWaitingSend()
 }

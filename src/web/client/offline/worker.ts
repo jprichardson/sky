@@ -11,7 +11,7 @@
 import { clientBuild, SYNC_TAG } from '../../protocol.ts'
 import { sendWaitingNow } from '../day/sendWaiting.ts'
 import { answerName, createSavedApp, standInFor, toDrop } from './savedApp.ts'
-import { startWaiting, waiting } from './waiting.ts'
+import { canKeepChanges, startWaiting, waiting } from './waiting.ts'
 
 /** The few worker events used here; the page's type library does not describe a worker. */
 interface LastingEvent {
@@ -128,6 +128,7 @@ worker.addEventListener('sync', (event) => {
     (async () => {
       startWaiting()
       await sendWaitingNow()
+      if (canKeepChanges()) await waiting.load()
       if (waiting.snapshot().some((item) => !item.problem))
         throw new Error('Still waiting for Sky to confirm these changes.')
     })(),
