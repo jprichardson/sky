@@ -21,6 +21,7 @@ import type { CalendarSchedulerClient } from '#lib/calendarScheduler/client.ts'
 import type { CalendarPreparedDraft } from '#lib/calendarScheduler/types.ts'
 import type { LegalReviewStore } from '#lib/legalReview/store.ts'
 import type { MadeObserver } from '#lib/made/observe.ts'
+import type { MessageHost } from '#lib/messaging/send.ts'
 import type { WritingDraftStore } from '#lib/writingVoice/drafts.ts'
 import type { ModelProfile as ModelConfig, ResolvedModel } from '#shared/ai/models.ts'
 import type { TokenUsage } from '#shared/ai/usage.ts'
@@ -294,6 +295,7 @@ export interface ChatRoutesOptions {
   sourceLinks?: ChatSourceLinks
   selectionStarts?: SelectionStartOptions
   writingDrafts?: WritingDraftStore
+  sending?: MessageHost
   legalReviews?: LegalReviewStore
   createSession: ChatSessionFactory
   /** The console reader's attachment directory; uploads and their permanent download links use it too. */
@@ -1606,7 +1608,12 @@ export function createChatRoutes(
     })
 
   if (options.writingDrafts)
-    registerWritingDraftRoutes(app, options.writingDrafts, { ...replyHost, accepting, activeTurns, drain })
+    registerWritingDraftRoutes(
+      app,
+      options.writingDrafts,
+      { ...replyHost, accepting, activeTurns, drain },
+      options.sending,
+    )
 
   app.get('/source/:id', async (c) => {
     await restored

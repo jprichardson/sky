@@ -18,11 +18,13 @@ import {
 import { contextProducers } from '#commands/lib/chat/producers.ts'
 import { createReadChatTool } from '#commands/lib/chat/readChat.ts'
 import { CHAT_READING } from '#commands/lib/chat/readingDefaults.ts'
+import { createSendMessageTool, sendProblem } from '#commands/lib/chat/sendMessage.ts'
 import { renderChatSystemPrompt } from '#commands/lib/chat/systemPrompt.ts'
 import { createWebTools } from '#commands/lib/chat/webTools.ts'
 import { Command, CommandResult, Flag, whenNBTime } from '#commands/mod.ts'
 import type { CommandArgs, CommandDescription, InferParams } from '#commands/mod.ts'
 import { legalReviewBrief, legalReviewContext } from '#lib/legalReview/chat.ts'
+import { SendPermissions } from '#lib/messaging/permissions.ts'
 import { summarizeTranscript } from '#lib/notebook/enrich/summarize.ts'
 import { openEditor } from '#lib/shell/openEditor.ts'
 import { createWritingLessons } from '#lib/writingVoice/runtime.ts'
@@ -544,6 +546,7 @@ export default class AiChatTask extends Command {
 
     const { web_search, ...publicWebTools } = createWebTools()
     const webTools = { ...publicWebTools, ...(env.PERPLEXITY_API_KEY ? { web_search } : {}) }
+    let messageTool: ReturnType<typeof createSendMessageTool>
     const session = new ChatSession({
       today,
       startTime,
@@ -591,6 +594,10 @@ export default class AiChatTask extends Command {
           cwd: env.SKY_USER_CWD || process.cwd(),
           onAttachments,
           notebook: { dir: DIR_BASE, onRead: hooks.onReadDocuments, attachmentReads: hooks.attachmentReads },
+        })
+        messageTool = createSendMessageTool({
+          permissions: new SendPermissions(context.config.DIR_STATE),
+          secrets: context.secrets,
         })
         const notebookTools = await createNotebookTools(tasks, {
           notebookDir: DIR_BASE,
@@ -657,6 +664,7 @@ export default class AiChatTask extends Command {
                 context.notebookNow.date,
             }),
             ...notebookTools,
+            send_message: messageTool.tool,
             ...createWritingVoiceTools(createWritingLessons(context.config), {
               source: `chat:terminal:${startTime.toString()}`,
               onQuestion: async (edit) => {
@@ -676,19 +684,34 @@ export default class AiChatTask extends Command {
               },
             }),
           },
-          toolApproval: createToolApprovalConfig({
-            context: tasks.context,
-            isBlessed: (_toolName, key) => blessings.has(key),
-            onAutoApproved: (toolName, key) => {
-              closeStreamedLine()
-              output.log(colors.dim(`◦ ${toolDisplayName(toolName)} auto-approved — blessed file ${key}`))
-            },
-          }),
+          toolApproval: {
+            ...createToolApprovalConfig({
+              context: tasks.context,
+              isBlessed: (_toolName, key) => blessings.has(key),
+              onAutoApproved: (toolName, key) => {
+                closeStreamedLine()
+                output.log(colors.dim(`◦ ${toolDisplayName(toolName)} auto-approved — blessed file ${key}`))
+              },
+            }),
+            send_message: 'user-approval',
+          },
         }
       },
       // Everything interactive about approvals lives here — the engine
       // drives the protocol around it.
-      approvalHandler: async ({ toolName, input }) => {
+      approvalHandler: async ({ toolName, input, abortSignal }) => {
+        if (toolName === 'send_message') {
+          try {
+            const review = await messageTool.prepare(input, abortSignal)
+            output.log(review.lines.join('\n'))
+            const yes = await p.confirm({ message: 'Send this message now?', initialValue: false })
+            if (yes !== true) return { approved: false, reason: 'Send declined. Do not retry.' }
+            await review.approve()
+            return { approved: true, reason: 'User approved this message.' }
+          } catch (error) {
+            return { approved: false, reason: sendProblem(error) }
+          }
+        }
         // A tool may scope approval to a stable key (e.g. the targeted
         // file id); a key the user already blessed skips the prompt.
         // Blessed keys normally never reach here — the toolApproval config

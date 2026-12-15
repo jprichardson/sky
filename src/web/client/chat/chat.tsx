@@ -2040,7 +2040,9 @@ export function ApprovalCard({
     }
   }
   const text = approval.lines.join('\n')
-  const rich = raw ? null : renderMarkdown(approval.toolName.startsWith('slack') ? slackToMarkdown(text) : text)
+  const sendingMessage = approval.toolName === 'send_message'
+  const rich =
+    raw || sendingMessage ? null : renderMarkdown(approval.toolName.startsWith('slack') ? slackToMarkdown(text) : text)
   return (
     <div className="sky-ask" data-answered={answered === undefined ? undefined : answered}>
       <div className="sky-ask-head">
@@ -2048,14 +2050,16 @@ export function ApprovalCard({
           {toolDisplayName(approval.toolName)}
         </span>
         <span>{answered === undefined ? 'needs your go' : answered ? 'allowed' : 'declined'}</span>
-        <span className="sky-ask-view">
-          <button type="button" className="sky-ctl" data-open={!raw} onClick={() => setRaw(false)}>
-            Rich
-          </button>
-          <button type="button" className="sky-ctl" data-open={raw} onClick={() => setRaw(true)}>
-            Raw
-          </button>
-        </span>
+        {!sendingMessage && (
+          <span className="sky-ask-view">
+            <button type="button" className="sky-ctl" data-open={!raw} onClick={() => setRaw(false)}>
+              Rich
+            </button>
+            <button type="button" className="sky-ctl" data-open={raw} onClick={() => setRaw(true)}>
+              Raw
+            </button>
+          </span>
+        )}
       </div>
       {rich ? (
         <RenderedHtml className="sky-ask-body sky-rendered" html={rich} />
@@ -2065,7 +2069,7 @@ export function ApprovalCard({
       {onAnswer && answered === undefined && (
         <div className="sky-ask-acts">
           <Button variant="primary" size="sm" disabled={answering} onClick={() => void answer(true)}>
-            Allow
+            {sendingMessage ? 'Send now' : 'Allow'}
           </Button>
           <Button size="sm" disabled={answering} onClick={() => void answer(false)}>
             Not now

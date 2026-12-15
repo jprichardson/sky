@@ -58,7 +58,7 @@ export async function resolveGmailClientForNew(options: {
 }
 
 /** Stored accounts split by whether their grant can read mail. */
-async function gmailAccounts(secrets: SecretsProvider): Promise<{ stored: string[]; withGmail: string[] }> {
+export async function gmailAccounts(secrets: SecretsProvider): Promise<{ stored: string[]; withGmail: string[] }> {
   const stored = await listAccountEmails(secrets)
   const withGmail: string[] = []
   for (const email of stored) {

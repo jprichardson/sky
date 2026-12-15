@@ -35,6 +35,8 @@ export function writingDraftTestHost(
   root: string,
   calls: {
     inputs?: VoiceDraftInput[]
+    medium?: string
+    recipient?: string
     /** The drafts list each turn was given, empty while the conversation has no draft. */
     briefs?: string[]
     /** What each model request held: the system prompt's parts and the conversation. */
@@ -96,8 +98,8 @@ export function writingDraftTestHost(
       const direction = words
       const input = {
         action: 'draft',
-        medium: 'Email',
-        recipient: 'Jane Doe',
+        medium: calls.medium ?? 'Email',
+        recipient: calls.recipient ?? 'Jane Doe',
         instruction: direction,
         ...(currentId
           ? { draftId: currentId, draftRevision: currentRevision }

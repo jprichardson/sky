@@ -1,5 +1,7 @@
 import type { Hono } from 'hono'
 import { z } from 'zod'
+import { gmailAccounts } from '#commands/all/google/email/lib/resolveGmailClient.ts'
+import type { MessageHost } from '#lib/messaging/send.ts'
 import { hash } from '#lib/outbox/files.ts'
 import { changeDraft, DraftMutationSchema, mutateWritingDraft } from '#lib/writingVoice/draftActions.ts'
 import { reviseUnsaved } from '#lib/writingVoice/draftChanges.ts'
@@ -8,11 +10,15 @@ import { WritingDraftId } from '#lib/writingVoice/draftId.ts'
 import type { WritingDraftStore } from '#lib/writingVoice/drafts.ts'
 import { currentDraftVersion, unquotedDraft, type WritingDraftView } from '#lib/writingVoice/draftTypes.ts'
 import { MAX_WRITING_CHARS, WritingVoiceError } from '#lib/writingVoice/types.ts'
+import { decisionModel } from '#shared/ai/decisions.ts'
 import { runWithUsageSource } from '#shared/ai/usageLog.ts'
+import { readSkyConfigFile } from '#shared/config/loader.ts'
 import { hold } from '../../activity.ts'
 import { pendingDraftEdit } from './draftRetry.ts'
+import { suggestEmailAccount } from './emailAccount.ts'
 import type { Thread, ToolRun } from './mod.ts'
 import type { ReplyThreadHost } from './replyThreads.ts'
+import { registerMessageSend } from './sendMessage.ts'
 
 const Mutation = z.union([
   DraftMutationSchema,
@@ -20,6 +26,8 @@ const Mutation = z.union([
   z.object({ action: z.literal('focus') }),
   z.object({ action: z.literal('retry-edit'), callId: z.string().min(1), revision: z.number().int().positive() }),
 ])
+
+const EmailAccountRequest = z.strictObject({ revision: z.number().int().positive() })
 
 /**
  * Drafts the owner has not worked on yet. Their words live in the chat's recorded writer output,
@@ -126,6 +134,7 @@ export function registerWritingDraftRoutes(
     activeTurns: Map<string, AbortController>
     drain: (id: string) => void
   },
+  sending?: MessageHost,
 ): void {
   const read = async (id: string): Promise<Thread> => {
     await host.ready
@@ -133,19 +142,34 @@ export function registerWritingDraftRoutes(
     if (!thread) throw new WritingVoiceError('Reopen this conversation to edit its drafts.', 404)
     return thread
   }
-  const list = async (thread: Thread, id: string) => {
-    const drafts = await threadDrafts(
+  const readDrafts = (thread: Thread, id: string) =>
+    threadDrafts(
       { runs: thread.runs, started: thread.session.startTime.toString() },
       id,
       store,
       thread.session.writingDraftLinks,
     )
+  const list = async (thread: Thread, id: string) => {
+    const drafts = await readDrafts(thread, id)
     for (const draft of drafts) if (!draft.unsaved) store.learn(draft.id)
     return drafts
   }
   const status = (error: unknown) =>
     error instanceof WritingVoiceError ? error.status : error instanceof z.ZodError ? 400 : 500
   const message = (error: unknown) => (error instanceof Error ? error.message : 'Sky could not save this draft.')
+
+  if (sending)
+    registerMessageSend(
+      app,
+      read,
+      (thread, id) => ({
+        ...sending,
+        store,
+        find: async (draftId) => (await list(thread, id)).find((entry) => entry.id === draftId),
+        link: (draftId, turn) => thread.session.linkWritingDraft(draftId, turn),
+      }),
+      host,
+    )
 
   const discussions = new Map<string, Promise<string>>()
   app.post('/drafts/:draft/discuss', async (c) => {
@@ -199,6 +223,49 @@ export function registerWritingDraftRoutes(
       return c.json({ drafts, focused: thread.session.focusedWritingDraft })
     } catch (error) {
       return c.json({ message: message(error) }, status(error))
+    }
+  })
+
+  // The client supplies only the card identity. Read the conversation and eligible senders here.
+  app.post('/:id/drafts/:draft/email-account', async (c) => {
+    const origin = c.req.header('Origin')
+    if ((origin && origin !== new URL(c.req.url).origin) || c.req.header('Sec-Fetch-Site') === 'cross-site')
+      return c.json({ account: null }, 403)
+    if (!c.req.header('Content-Type')?.startsWith('application/json')) return c.json({ account: null }, 400)
+    if (!sending) return c.json({ account: null })
+    try {
+      const id = c.req.param('id')
+      const shownId = WritingDraftId.parse(c.req.param('draft'))
+      const { revision } = EmailAccountRequest.parse(await c.req.json())
+      const thread = await read(id)
+      const drafts = await readDrafts(thread, id)
+      const draft = drafts.find((entry) => entry.id === shownId)
+      if (
+        !draft ||
+        !draft.source.startsWith('chat:') ||
+        draft.revision !== revision ||
+        !/mail/i.test(draft.input.medium)
+      )
+        return c.json({ account: null })
+      const { withGmail } = await gmailAccounts(sending.secrets)
+      if (withGmail.length <= 1) return c.json({ account: withGmail[0] ?? null })
+      const account = await runWithUsageSource('me:voice', () =>
+        suggestEmailAccount(
+          decisionModel('default', { secrets: sending.secrets }),
+          {
+            accounts: withGmail,
+            categories: readSkyConfigFile()?.parsed.google?.accountCategories,
+            draft,
+            title: thread.title,
+            turns: thread.session.turns,
+          },
+          { signal: c.req.raw.signal },
+        ),
+      )
+      return c.json({ account })
+    } catch {
+      // A missing decision key or unavailable model must leave the ordinary account picker usable.
+      return c.json({ account: null })
     }
   })
 
@@ -257,18 +324,20 @@ export function registerWritingDraftRoutes(
       }
       let ref = thread.session.writingDraftLinks.find((entry) => entry.id === shownId)
       if (!ref) {
-        const shown = (await list(thread, id)).find((entry) => entry.id === shownId && entry.unsaved)
-        if (!shown) throw new WritingVoiceError('That draft is not part of this conversation.', 404)
-        const { turn, unsaved: _unsaved, ...record } = shown
-        // A change that cannot apply must leave no record behind: try it on the shown words first.
-        if (input.action === 'retry-learning')
-          throw new WritingVoiceError('This draft has nothing to learn from yet.', 409)
-        if (input.action !== 'adopt' && input.action !== 'focus')
-          changeDraft(structuredClone(record), input, store.clock())
-        // The owner's first use saves the record, under a readable name of its own.
-        const saved = await store.adopt(record)
-        await thread.session.linkWritingDraft(saved.id, turn)
-        ref = { id: saved.id, turn }
+        ref = await store.lock(shownId, async () => {
+          const shown = (await list(thread, id)).find((entry) => entry.id === shownId && entry.unsaved)
+          if (!shown) throw new WritingVoiceError('That draft is not part of this conversation.', 404)
+          const { turn, unsaved: _unsaved, ...record } = shown
+          // A change that cannot apply must leave no record behind: try it on the shown words first.
+          if (input.action === 'retry-learning')
+            throw new WritingVoiceError('This draft has nothing to learn from yet.', 409)
+          if (input.action !== 'adopt' && input.action !== 'focus')
+            changeDraft(structuredClone(record), input, store.clock())
+          // The owner's first use saves the record, under a readable name of its own.
+          const saved = await store.adopt(record)
+          await thread.session.linkWritingDraft(saved.id, turn)
+          return { id: saved.id, turn }
+        })
       }
       const draftId = ref.id
       let draft = await store.require(draftId)

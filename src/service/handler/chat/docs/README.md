@@ -1,6 +1,6 @@
 ---
 created: 2026-09-01
-updated: 2026-12-13
+updated: 2026-12-15
 ---
 
 # Chat over HTTP — a thread, its tuning, and the story of its context
@@ -355,8 +355,10 @@ a person can see and touch:
   message draft in one Markdown blockquote during review and revision,
   including drafts destined for Slack. Introductions and editing notes stay
   outside the quote; the enclosing review quote is removed for delivery.
-  Slack syntax and its decorative subject underline apply when
-  preparing the delivery payload. `web/client/chat/chatMarkdown.ts` also renders
+  Slack syntax and its decorative subject underline apply to native Slack drafts.
+  The Send to picker and the per-turn `send_message` tool share
+  [reviewed sending](../../../../lib/writingVoice/docs/README.md#reviewed-sending).
+  `web/client/chat/chatMarkdown.ts` also renders
   older fenced Slack drafts as quoted prose when a reply finishes or is read
   back: paragraphs, emphasis, lists, and links, with the underline removed.
   Drafts already inside a quote keep that single review container. It
@@ -556,8 +558,10 @@ a person can see and touch:
   with the full first message as the fallback. Existing saved titles stay
   fixed; a new file's `summary:` is chosen independently at save.
 - **A tool call that needs a go.** The page offers every tool the terminal
-  offers, gated the same way: the decorator's `needsApproval` is the source
-  of truth. When the model calls a gated tool — post to Slack, build a
+  offers. Command tools use the decorator's `needsApproval`.
+  The host registers `send_message` for explicit approval on every call.
+  The send review uses plain text so message content cannot format the card.
+  When the model calls a gated command tool — save a Slack draft, build a
   Google Doc, create a decision — the turn holds, a card appears in the
   thread with the call as the tool describes it (its own `formatApproval`,
   else the input's fields), and two buttons: Allow, Not now. The answer
@@ -567,8 +571,8 @@ a person can see and touch:
   in the thread once answered, settled (allowed or declined), before the
   reply it preceded: the thread keeps `answered` with each call's position,
   so a reload shows the record too. A Slack message reads on the card as
-  it will read in Slack (its marks rendered, `slackMarkdown.ts`); any other
-  call renders as markdown; Raw shows the text as sent. The stream
+  it will read in Slack (its marks rendered, `slackMarkdown.ts`).
+  Other rich previews render as Markdown, with Raw showing the text as sent. The stream
   carries `approval-request` and `approval-answered`; a page that opens
   while a call is held finds it in `GET /chat/:id` as `pending` (with
   `busy`) and follows the turn by re-reading the thread until it settles.

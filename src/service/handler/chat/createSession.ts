@@ -28,6 +28,7 @@ import {
 import { contextProducers } from '#commands/lib/chat/producers.ts'
 import { createReadChatTool } from '#commands/lib/chat/readChat.ts'
 import { CHAT_READING } from '#commands/lib/chat/readingDefaults.ts'
+import { createSendMessageTool, sendProblem } from '#commands/lib/chat/sendMessage.ts'
 import { renderChatSystemPrompt } from '#commands/lib/chat/systemPrompt.ts'
 import { createWebTools } from '#commands/lib/chat/webTools.ts'
 import CommandContext from '#commands/lib/core/CommandContext.ts'
@@ -41,6 +42,7 @@ import { createLegalReviewer } from '#lib/legalReview/runtime.ts'
 import { observeMade } from '#lib/made/observe.ts'
 import { madeFolder } from '#lib/made/place.ts'
 import { madeDir, MadeStore } from '#lib/made/store.ts'
+import { SendPermissions } from '#lib/messaging/permissions.ts'
 import { summarizeTranscript } from '#lib/notebook/enrich/summarize.ts'
 import type { SecretsProvider } from '#lib/secrets/SecretsProvider.ts'
 import { WRITING_DRAFT_CHAT_INSTRUCTIONS, writingDraftList, writingDraftTools } from '#lib/writingVoice/draftChat.ts'
@@ -392,6 +394,10 @@ export function createChatSettingsHost(): ChatSettingsHost {
 
 export function createChatHost(config: typeof ConfigModule, env: Record<string, string>): ChatRoutesOptions {
   const writingDrafts = createWritingDrafts(config)
+  const sending = {
+    permissions: new SendPermissions(config.DIR_STATE),
+    secrets: CommandContext.server(config, env).secrets,
+  }
   const sourceLinks = chatSourceLinks(path.join(config.DIR_STATE_AI_CHATS, 'source-links'))
   // A chat opened from the decision wizard is told the decision each turn, and its saved file points to it.
   const decisions = createDecisionChat(path.join(config.DIR_USER_DATA, 'future', 'decisions'))
@@ -452,8 +458,13 @@ export function createChatHost(config: typeof ConfigModule, env: Record<string, 
       systemTimezone: context.systemNow.timezone,
     }
 
+    let messageTool: ReturnType<typeof createSendMessageTool>
     // Both transports review persisted arguments and retain the same file grants.
     const prepareApproval = async (toolName: string, raw: Record<string, unknown>, signal?: AbortSignal) => {
+      if (toolName === 'send_message') {
+        const { lines, approve } = await messageTool.prepare(raw, signal)
+        return { card: { toolName, lines }, approve, revise: undefined }
+      }
       const input = withoutBlankStrings(raw)
       const sessionKey = getApprovalSessionKey(toolName)?.(input)
       const calendar =
@@ -542,6 +553,18 @@ export function createChatHost(config: typeof ConfigModule, env: Record<string, 
       tools: async (hooks) => {
         const { onExternalFiles, onAttachments, onImages } = hooks
         const unsaved = () => unsavedDrafts(hooks.writingDrafts?.list() ?? [])
+        const links = hooks.writingDrafts!
+        messageTool = createSendMessageTool({
+          ...sending,
+          store: writingDrafts,
+          link: links.link,
+          find: async (draftId) => {
+            const ref = links.list().find((entry) => entry.id === draftId)
+            if (!ref) return (await unsaved()).find((draft) => draft.id === draftId)
+            const saved = await writingDrafts.get(draftId)
+            return saved ? { ...saved, turn: ref.turn } : undefined
+          },
+        })
         const decision = await decisions.context(id, filedAt)
         return {
           prepareApproval: async (name, input, signal) => {
@@ -568,6 +591,7 @@ export function createChatHost(config: typeof ConfigModule, env: Record<string, 
                     (signal ? toolTasks.withSignal(signal) : toolTasks).run('browser:task', { objective }),
                 })
               : {}),
+            send_message: messageTool.tool,
             ...createWritingVoiceTools(writingDrafts, {
               source: `chat:${id}`,
               drafts: writingDraftTools(hooks, writingDrafts, unsaved),
@@ -621,17 +645,26 @@ export function createChatHost(config: typeof ConfigModule, env: Record<string, 
               },
             })),
           },
-          toolApproval: createToolApprovalConfig({
-            context: tasks.context,
-            isBlessed: (_toolName, key) => blessed.has(key),
-          }),
+          toolApproval: {
+            ...createToolApprovalConfig({
+              context: tasks.context,
+              isBlessed: (_toolName, key) => blessed.has(key),
+            }),
+            send_message: 'user-approval',
+          },
         }
       },
       // The card is the tool's own description of the call; the answer is the
       // person's, from the page. A go on a call scoped to a file stands for
       // the file, in every chat.
       approvalHandler: async ({ toolName, input: raw, abortSignal }) => {
-        const prepared = await prepareApproval(toolName, raw as Record<string, unknown>, abortSignal)
+        let prepared
+        try {
+          prepared = await prepareApproval(toolName, raw as Record<string, unknown>, abortSignal)
+        } catch (error) {
+          if (toolName !== 'send_message') throw error
+          return { approved: false, reason: sendProblem(error) }
+        }
         const decision = await ask(prepared.card, prepared.revise)
         if (decision.approved) await prepared.approve()
         return decision
@@ -739,6 +772,7 @@ export function createChatHost(config: typeof ConfigModule, env: Record<string, 
     sourceLinks,
     selectionStarts: { dir: path.join(config.DIR_STATE_AI_CHATS, 'selection-starts') },
     writingDrafts,
+    sending,
     legalReviews: createLegalReviewer(config).store,
     attachmentsRoot: config.DIR_DAY_ATTACHMENTS,
     // A pasted Google file reference is permission to work on that file —
