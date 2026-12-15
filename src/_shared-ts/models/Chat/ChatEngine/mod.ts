@@ -238,6 +238,8 @@ export interface ChatEngineOptions {
   maxSteps?: number
   /** Test seam — production streams via streamText. */
   invokeModel?: ModelInvoker
+  /** Test seam — overrides the stream retry backoff wait (defaults to real delay). */
+  retryWait?: (ms: number, signal?: AbortSignal) => Promise<void>
   /**
    * A stable key for the conversation, sent to OpenAI as its prompt cache
    * key. OpenAI routes a request to a cache by this key; without one, a
@@ -326,6 +328,7 @@ export default class ChatEngine {
   private readonly maxSteps: number
   private readonly adaptiveResearch: boolean
   private readonly invokeModel?: ModelInvoker
+  private readonly retryWait?: (ms: number, signal?: AbortSignal) => Promise<void>
   private readonly cacheKey?: string
 
   /** The model-facing conversation history, tool exchanges included. */
@@ -341,6 +344,7 @@ export default class ChatEngine {
     this.maxSteps = opts.maxSteps ?? 40
     this.adaptiveResearch = opts.maxSteps === undefined
     this.invokeModel = opts.invokeModel
+    this.retryWait = opts.retryWait
     this.cacheKey = opts.cacheKey
   }
 
@@ -659,7 +663,10 @@ export default class ChatEngine {
         : wrapLanguageModel({
             model: this.model.model,
             middleware: [
-              streamRetryMiddleware({ maxRetries: this.model.maxRetries }),
+              streamRetryMiddleware({
+                maxRetries: this.model.maxRetries,
+                ...(this.retryWait ? { wait: this.retryWait } : {}),
+              }),
               requestBudgetMiddleware({
                 contextWindow: this.model.contextWindow,
                 notebook: opts.notebook,

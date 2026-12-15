@@ -94,3 +94,14 @@ title: Eat clean
     actual: keys,
   })
 })
+
+test('Streak roundtrip', async () => {
+  const markdown = await readTextFile(path.join(DIR_FIXTURES, 'basic-streak.md'))
+  const streak = StreakDocument.fromMarkdown(markdown)
+  assert({
+    given: 'fromMarkdown -> toMarkdown',
+    should: 'produce identical markdown',
+    expected: markdown,
+    actual: streak.toMarkdown(),
+  })
+})

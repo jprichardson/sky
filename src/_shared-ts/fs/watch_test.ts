@@ -161,175 +161,97 @@ function matching(events: FsEvent[], pattern: RegExp, kinds?: FsEventKind[]): st
   return events.filter((e) => !kinds || kinds.includes(e.kind)).flatMap((e) => e.paths.filter((p) => pattern.test(p)))
 }
 
-test('watchFs detects file creation', { ignore }, async () => {
-  const tmpDir = await mkdtemp(path.join(tmpdir(), 'watch-test-'))
-  const created = /new-file-\d+\.txt$/
-
-  const events = await collectEvents(
-    tmpDir,
-    async (n) => {
-      await writeFile(path.join(tmpDir, `new-file-${n}.txt`), 'hello')
-    },
-    (seen) => matching(seen, created, ['create']).length > 0,
-  )
-
-  assert({
-    given: 'a new file created in watched directory',
-    should: 'emit a create event with the file path',
-    actual: matching(events, created, ['create']).length > 0,
-    expected: true,
-  })
-
-  await rm(tmpDir, { recursive: true })
-})
-
-test('watchFs detects file modification', { ignore }, async () => {
-  const tmpDir = await mkdtemp(path.join(tmpdir(), 'watch-test-'))
-  const filePath = path.join(tmpDir, 'existing.txt')
-  await writeFile(filePath, 'initial')
-
-  const events = await collectEvents(
-    tmpDir,
-    async (n) => {
-      await writeFile(filePath, `modified ${n}`)
-    },
-    (seen) => matching(seen, /existing\.txt$/, ['modify', 'create']).length > 0,
-  )
-
-  assert({
-    given: 'an existing file modified in watched directory',
-    should: 'emit a modify or create event with the file path',
-    actual: matching(events, /existing\.txt$/, ['modify', 'create']).length > 0,
-    expected: true,
-  })
-
-  await rm(tmpDir, { recursive: true })
-})
-
-test('watchFs detects file deletion', { ignore }, async () => {
-  const tmpDir = await mkdtemp(path.join(tmpdir(), 'watch-test-'))
-  await writeFile(path.join(tmpDir, 'to-delete.txt'), 'delete me')
-  const removed = /to-delete(-\d+)?\.txt$/
-
-  const events = await collectEvents(
-    tmpDir,
-    async (n) => {
-      // The file there from the start goes first; should its removal go unheard, another is made and removed.
-      const file = path.join(tmpDir, n === 1 ? 'to-delete.txt' : `to-delete-${n}.txt`)
-      if (n > 1) await writeFile(file, 'delete me')
-      await unlink(file)
-    },
-    (seen) => matching(seen, removed, ['remove']).length > 0,
-  )
-
-  assert({
-    given: 'a file deleted from watched directory',
-    should: 'emit a remove event with the file path',
-    actual: matching(events, removed, ['remove']).length > 0,
-    expected: true,
-  })
-
-  await rm(tmpDir, { recursive: true })
-})
-
-test('watchFs detects changes in subdirectories (recursive)', { ignore }, async () => {
-  const tmpDir = await mkdtemp(path.join(tmpdir(), 'watch-test-'))
-  const subDir = path.join(tmpDir, 'sub', 'deep')
-  await mkdir(subDir, { recursive: true })
-  const nested = /nested-\d+\.txt$/
-
-  const events = await collectEvents(
-    tmpDir,
-    async (n) => {
-      await writeFile(path.join(subDir, `nested-${n}.txt`), 'deep content')
-    },
-    (seen) => matching(seen, nested).length > 0,
-  )
-
-  assert({
-    given: 'a file created in a nested subdirectory',
-    should: 'detect the change recursively',
-    actual: matching(events, nested).length > 0,
-    expected: true,
-  })
-
-  await rm(tmpDir, { recursive: true })
-})
-
 test('watchFs close stops emitting events', async () => {
   const tmpDir = await mkdtemp(path.join(tmpdir(), 'watch-test-'))
-  const watcher = watchFs(tmpDir)
+  try {
+    const watcher = watchFs(tmpDir)
+    watcher.close()
+    await writeFile(path.join(tmpDir, 'after-close.txt'), 'should not be seen')
+    const iter = watcher[Symbol.asyncIterator]()
+    const result = await iter.next()
 
-  await delay(100)
-  watcher.close()
-
-  // Write a file after close
-  await writeFile(path.join(tmpDir, 'after-close.txt'), 'should not be seen')
-  await delay(200)
-
-  // The iterator should complete immediately since watcher is closed
-  const iter = watcher[Symbol.asyncIterator]()
-  const result = await iter.next()
-
-  assert({
-    given: 'a watcher that has been closed',
-    should: 'return done: true from the iterator',
-    actual: result.done,
-    expected: true,
-  })
-
-  await rm(tmpDir, { recursive: true })
+    assert({
+      given: 'a watcher that has been closed',
+      should: 'return done: true from the iterator',
+      actual: result.done,
+      expected: true,
+    })
+  } finally {
+    await rm(tmpDir, { recursive: true, force: true })
+  }
 })
 
-test('watchFs emits absolute paths', { ignore }, async () => {
-  const tmpDir = await mkdtemp(path.join(tmpdir(), 'watch-test-'))
-  const written = /abs-test-\d+\.txt$/
+test(
+  'watchFs live smoke detects create, modify, remove, and recursive changes with valid absolute paths',
+  { ignore },
+  async () => {
+    const tmpDir = await mkdtemp(path.join(tmpdir(), 'watch-test-'))
+    try {
+      const subDir = path.join(tmpDir, 'sub', 'deep')
+      await mkdir(subDir, { recursive: true })
+      const existingFile = path.join(tmpDir, 'existing.txt')
+      const deleteFile = path.join(tmpDir, 'to-delete.txt')
+      await writeFile(existingFile, 'initial')
+      await writeFile(deleteFile, 'delete me')
 
-  const events = await collectEvents(
-    tmpDir,
-    async (n) => {
-      await writeFile(path.join(tmpDir, `abs-test-${n}.txt`), 'check path')
-    },
-    (seen) => matching(seen, written).length > 0,
-  )
+      const createdRe = /new-file-\d+\.txt$/
+      const existingRe = /existing\.txt$/
+      const removedRe = /to-delete(-\d+)?\.txt$/
+      const nestedRe = /nested-\d+\.txt$/
+      const validKinds: FsEventKind[] = ['create', 'modify', 'remove', 'access', 'other']
 
-  const fileEvent = matching(events, written)[0]
+      const hasAll = (seen: FsEvent[]) =>
+        matching(seen, createdRe, ['create']).length > 0 &&
+        matching(seen, existingRe, ['modify', 'create']).length > 0 &&
+        matching(seen, removedRe, ['remove']).length > 0 &&
+        matching(seen, nestedRe).length > 0
 
-  assert({
-    given: 'a file event',
-    should: 'contain an absolute path',
-    actual: fileEvent !== undefined && path.isAbsolute(fileEvent),
-    expected: true,
-  })
+      let deletedInitial = false
+      const events = await collectEvents(
+        tmpDir,
+        async (n) => {
+          await writeFile(path.join(tmpDir, `new-file-${n}.txt`), 'hello')
+          await writeFile(existingFile, `modified ${n}`)
+          if (!deletedInitial) {
+            deletedInitial = true
+            await unlink(deleteFile)
+          } else {
+            const extra = path.join(tmpDir, `to-delete-${n}.txt`)
+            await writeFile(extra, 'delete me')
+            await unlink(extra)
+          }
+          await writeFile(path.join(subDir, `nested-${n}.txt`), 'deep content')
+        },
+        hasAll,
+      )
 
-  await rm(tmpDir, { recursive: true })
-})
+      const createdPaths = matching(events, createdRe, ['create'])
+      const modifiedPaths = matching(events, existingRe, ['modify', 'create'])
+      const removedPaths = matching(events, removedRe, ['remove'])
+      const nestedPaths = matching(events, nestedRe)
 
-test('watchFs event kinds are valid FsEventKind values', { ignore }, async () => {
-  const tmpDir = await mkdtemp(path.join(tmpdir(), 'watch-test-'))
-  const validKinds: FsEventKind[] = ['create', 'modify', 'remove', 'access', 'other']
-
-  const events = await collectEvents(
-    tmpDir,
-    async (n) => {
-      const f = path.join(tmpDir, `kinds-test-${n}.txt`)
-      await writeFile(f, 'first')
-      await delay(50)
-      await writeFile(f, 'second')
-      await delay(50)
-      await unlink(f)
-    },
-    (seen) => matching(seen, /kinds-test-\d+\.txt$/).length > 0,
-  )
-
-  const allKindsValid = events.every((e) => validKinds.includes(e.kind))
-
-  assert({
-    given: 'various file operations',
-    should: 'emit only valid FsEventKind values',
-    actual: allKindsValid,
-    expected: true,
-  })
-
-  await rm(tmpDir, { recursive: true })
-})
+      assert({
+        given: 'file create, modify, delete, and nested create inside a watched directory',
+        should: 'emit create, modify, remove, and recursive events with absolute paths and valid kinds',
+        actual: {
+          created: createdPaths.length > 0,
+          modified: modifiedPaths.length > 0,
+          removed: removedPaths.length > 0,
+          nested: nestedPaths.length > 0,
+          allAbsolute: events.every((e) => e.paths.every((p) => path.isAbsolute(p))),
+          allKindsValid: events.every((e) => validKinds.includes(e.kind)),
+        },
+        expected: {
+          created: true,
+          modified: true,
+          removed: true,
+          nested: true,
+          allAbsolute: true,
+          allKindsValid: true,
+        },
+      })
+    } finally {
+      await rm(tmpDir, { recursive: true, force: true })
+    }
+  },
+)

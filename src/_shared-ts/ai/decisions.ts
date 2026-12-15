@@ -186,12 +186,16 @@ export function resolveDecisionProfile(profile: DecisionProfile, options: Decisi
         baseURL: profile.baseUrl,
         fetch: options.fetch,
       })
+      const checkKey = () => hasKey(secrets, TYPESAFE_SECRET)
       return {
         profile,
         provider: profile.provider,
         model: profile.model,
-        hasKey: () => hasKey(secrets, TYPESAFE_SECRET),
-        ask: (request, callOptions) => askTypeSafe(client, request, callOptions),
+        hasKey: checkKey,
+        ask: async (request, callOptions) => {
+          if (!callOptions?.signal?.aborted && !(await checkKey())) throw missingDecisionKeyError('typesafe')
+          return askTypeSafe(client, request, callOptions)
+        },
       }
     }
     case 'subq': {
@@ -201,12 +205,16 @@ export function resolveDecisionProfile(profile: DecisionProfile, options: Decisi
         baseURL: profile.baseUrl,
         fetch: options.fetch,
       })
+      const checkKey = () => hasKey(secrets, SUBQ_SECRET)
       return {
         profile,
         provider: profile.provider,
         model: profile.model,
-        hasKey: () => hasKey(secrets, SUBQ_SECRET),
-        ask: (request, callOptions) => askSystemOne(client, 'subq', request, callOptions),
+        hasKey: checkKey,
+        ask: async (request, callOptions) => {
+          if (!callOptions?.signal?.aborted && !(await checkKey())) throw missingDecisionKeyError('subq')
+          return askSystemOne(client, 'subq', request, callOptions)
+        },
       }
     }
   }

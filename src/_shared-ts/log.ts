@@ -193,7 +193,7 @@ const LOG_FILE_RE = /^([a-z]+)\.(\d{4}-\d{2}-\d{2})\.jsonl$/
  * open. Never throws, and every unlink tolerates having lost a race with a
  * sweep from another process.
  */
-export function sweepLogs(dir: string, nowMs: number): void {
+export function sweepLogs(dir: string, nowMs: number, maxBytes = MAX_TOTAL_BYTES): void {
   let names: string[]
   try {
     names = readdirSync(dir)
@@ -225,10 +225,10 @@ export function sweepLogs(dir: string, nowMs: number): void {
   }
 
   let total = files.reduce((sum, f) => sum + f.size, 0)
-  if (total <= MAX_TOTAL_BYTES) return
+  if (total <= maxBytes) return
   files.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0))
   for (const f of files) {
-    if (total <= MAX_TOTAL_BYTES) break
+    if (total <= maxBytes) break
     if (f.date === today) continue
     try {
       unlinkSync(f.filePath)

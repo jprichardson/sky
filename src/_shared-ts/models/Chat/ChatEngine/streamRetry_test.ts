@@ -57,6 +57,7 @@ test('chat retries only the failed model step and keeps completed tools and succ
     model: { model },
     approvalHandler: async () => ({ approved: false, reason: 'Unused.' }),
     onEvent: (event) => events.push(event),
+    retryWait: async () => {},
   })
   engine.appendUserMessage('Save the example.')
   const result = await engine.runTurn({
@@ -118,6 +119,7 @@ test('an interrupted reply preserves completed tools and partial text without re
     model: { model },
     approvalHandler: async () => ({ approved: false, reason: 'Unused.' }),
     onEvent: (event) => events.push(event),
+    retryWait: async () => {},
   })
   engine.appendUserMessage('Save the example.')
   let error: unknown
@@ -323,6 +325,7 @@ test('OpenAI response.failed after reasoning starts recovers through the real pr
   const engine = new ChatEngine({
     model: { model: provider('test-model') },
     approvalHandler: async () => ({ approved: false, reason: 'Unused.' }),
+    retryWait: async () => {},
   })
   engine.appendUserMessage('Read the example.')
   const result = await engine.runTurn(options)

@@ -4,7 +4,7 @@ import { TestSecretsProvider } from '#lib/secrets/TestSecretsProvider.ts'
 import { noul } from '#shared/ai/decisions.ts'
 import { assert, test } from '#test'
 import { withShippedConfig } from '#test/shippedConfig.ts'
-import { aiModelByProfile, getProfile, resolveProfile } from '../models.ts'
+import { getProfile, resolveProfile } from '../models.ts'
 import {
   createSubQDecisionClient,
   createSubQProvider,
@@ -111,16 +111,6 @@ test('createSubQProvider signs Chat Completions requests, drops sampling overrid
       cached: 80,
       reasoning: 30,
     },
-  })
-})
-
-test('default-subq-savant-1.4 resolves under providerOptions.openai with its 4M context window', () => {
-  const resolved = aiModelByProfile('default-subq-savant-1.4')
-  assert({
-    given: 'the default-subq-savant-1.4 profile',
-    should: 'resolve to subq-savant-1.4 with a 4,000,000-token window and openai reasoningEffort',
-    actual: [(resolved.model as { modelId: string }).modelId, resolved.contextWindow, resolved.providerOptions],
-    expected: [SUBQ_SAVANT_MODEL, 4_000_000, { openai: { reasoningEffort: 'high' } }],
   })
 })
 

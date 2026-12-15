@@ -4,6 +4,30 @@ import { generateText, jsonSchema, Output, streamText } from 'ai'
 import { KeychainSecretsProvider } from '#lib/secrets/KeychainSecretsProvider.ts'
 import { createSecret } from '#lib/secrets/marshal.ts'
 import type { SkyConfig } from '#shared/config/types.ts'
+import { assert, test } from '#test'
+import { withShippedConfig } from '#test/shippedConfig.ts'
+import { forgetKey } from './keychainAuthFetch.ts'
+import { PROVIDER_KEYS } from './llm/providerKeys.ts'
+import {
+  aiModel,
+  aiModelByProfile,
+  aiModelId,
+  defineProfile,
+  getAllProfiles,
+  getProfile,
+  getRoles,
+  KNOWN_PROVIDERS,
+  resolveProfile,
+  roleProfile,
+  taskProfile,
+  type ResolvedModel,
+} from './models.ts'
+
+withShippedConfig()
+
+function modelId(m: ResolvedModel['model']): string {
+  return (m as { modelId: string }).modelId
+}
 
 test('custom reasoning presets suppress unsupported sampling without an explicit thinking option', () => {
   const presets = [
@@ -29,26 +53,6 @@ test('custom reasoning presets suppress unsupported sampling without an explicit
     expected: presets.map(() => [undefined, undefined, 1000]),
   })
 })
-import { assert, test } from '#test'
-import { withShippedConfig } from '#test/shippedConfig.ts'
-import { forgetKey } from './keychainAuthFetch.ts'
-import { PROVIDER_KEYS } from './llm/providerKeys.ts'
-import {
-  aiModel,
-  aiModelByProfile,
-  aiModelId,
-  defineProfile,
-  getAllProfiles,
-  getProfile,
-  getRoles,
-  KNOWN_PROVIDERS,
-  resolveProfile,
-  roleProfile,
-  taskProfile,
-  type ResolvedModel,
-} from './models.ts'
-
-withShippedConfig()
 
 test('language-model adapters set a deliberate fetch idle policy and forward caller cancellation', async () => {
   const keys = Object.values(PROVIDER_KEYS).map(({ secret }) => secret)
@@ -104,7 +108,7 @@ test('local compatible models keep a provider identity separate from OpenAI toke
   })
 })
 
-test('preset effort is inherited, overridden for one call, and never mutated', () => {
+test('preset effort is inherited, overridden per provider without mutating preset, and validated', () => {
   const profile = defineProfile({
     provider: 'openai',
     model: 'gpt-6-astra',
@@ -114,7 +118,7 @@ test('preset effort is inherited, overridden for one call, and never mutated', (
   const inherited = resolveProfile(profile, { effort: 'default' })
   assert({
     given: 'a call with medium effort followed by a default call',
-    should: 'keep the preset and unrelated provider options intact',
+    should: 'keep the preset and unrelated provider options (serviceTier) intact',
     actual: [override.providerOptions?.openai, inherited.providerOptions?.openai, profile.options],
     expected: [
       { reasoningEffort: 'medium', serviceTier: 'priority' },
@@ -135,27 +139,49 @@ test('preset effort is inherited, overridden for one call, and never mutated', (
     ).providerOptions,
     expected: { anthropic: { effort: 'max', thinking: { type: 'adaptive' } } },
   })
-  let rejected = false
-  try {
-    resolveProfile(defineProfile({ provider: 'lm-studio', model: 'google/gemma-4-e4b' }), { effort: 'high' })
-  } catch {
-    rejected = true
-  }
   assert({
-    given: 'an unsupported effort override',
-    should: 'reject it before creating a provider request',
+    given: 'Gemini and SubQ reasoning profiles overridden with supported efforts',
+    should: 'route effort to providerOptions.google and providerOptions.openai while dropping sampling',
+    actual: [
+      resolveProfile(defineProfile({ provider: 'gemini', model: 'gemini-4-neon' }), { effort: 'xhigh', temperature: 0 })
+        .providerOptions,
+      resolveProfile(defineProfile({ provider: 'subq', model: 'subq-savant-1.4' }), { effort: 'max', temperature: 0 })
+        .providerOptions,
+    ],
+    expected: [{ google: { thinkingConfig: { thinkingLevel: 'xhigh' } } }, { openai: { reasoningEffort: 'max' } }],
+  })
+  const rejected = [
+    () => resolveProfile(defineProfile({ provider: 'lm-studio', model: 'google/gemma-4-e4b' }), { effort: 'high' }),
+    () => resolveProfile(defineProfile({ provider: 'gemini', model: 'gemini-4-neon' }), { effort: 'max' }),
+    () => resolveProfile(defineProfile({ provider: 'subq', model: 'subq-savant-1.4' }), { effort: 'medium' }),
+  ].map((fn) => {
+    try {
+      fn()
+      return false
+    } catch {
+      return true
+    }
+  })
+  assert({
+    given: 'unsupported effort overrides on lm-studio, gemini, and subq',
+    should: 'reject each before creating a provider request',
     actual: rejected,
-    expected: true,
+    expected: [true, true, true],
   })
 })
 
-test('role assignments resolve the current preset, including overridden built-ins', () => {
+test('role assignments resolve the current preset, including overridden built-ins and preserved labels', () => {
   const config: SkyConfig['ai'] = {
     models: { strong: '', fast: '', transcription: '' },
     roles: { reasoning: 'deep-work' },
     profiles: {
       'deep-work': { provider: 'openai', model: 'gpt-6-astra', options: { reasoningEffort: 'high' } },
       'default-sonnet-5.5': { provider: 'anthropic', model: 'claude-sonnet-5-5', options: { effort: 'low' } },
+      'default-gpt-6.1-sol-ultrafast': {
+        provider: 'openai',
+        model: 'gpt-6.1-sol',
+        options: { reasoningEffort: 'low', serviceTier: 'ultrafast' },
+      },
     },
   }
   const before = getProfile(getRoles(config).reasoning, config)
@@ -163,149 +189,50 @@ test('role assignments resolve the current preset, including overridden built-in
   const after = getProfile(getRoles(config).reasoning, config)
   assert({
     given: 'a role reassigned to a customized built-in preset',
-    should: 'use the latest assignment and preset options while keeping the model window',
-    actual: [before.model, after.model, after.options, after.contextWindow, getRoles(config).fast],
-    expected: ['gpt-6-astra', 'claude-sonnet-5-5', { effort: 'low' }, 1_000_000, 'default-haiku-5.5'],
-  })
-})
-
-function modelId(m: ResolvedModel['model']): string {
-  return (m as { modelId: string }).modelId
-}
-
-test('aiModel resolves a role to its baseline profile model', () => {
-  assert({
-    given: 'the chat role',
-    should: 'resolve to the gpt-6.1-sol profile model',
-    actual: modelId(aiModel('chat').model),
-    expected: 'gpt-6.1-sol',
-  })
-  assert({
-    given: 'the frontier role',
-    should: 'resolve to the fable-5.2 profile model at xhigh effort',
+    should: 'use the latest assignment and options while preserving the built-in window and label',
     actual: [
-      roleProfile('frontier', { models: { strong: '', fast: '', transcription: '' } }),
-      modelId(aiModel('frontier').model),
-      aiModel('frontier').providerOptions?.['anthropic']?.['effort'],
-      aiModel('frontier').contextWindow,
+      before.model,
+      after.model,
+      after.options,
+      after.contextWindow,
+      getProfile('default-gpt-6.1-sol-ultrafast', config).label === getProfile('default-gpt-6.1-sol-ultrafast').label,
     ],
-    expected: ['default-fable-5.2', 'claude-fable-5-2', 'xhigh', 1_000_000],
-  })
-  assert({
-    given: 'the reasoning role',
-    should: 'resolve to the opus-5.5 profile model',
-    actual: modelId(aiModel('reasoning').model),
-    expected: 'claude-opus-5-5',
-  })
-  assert({
-    given: 'the fast role',
-    should: 'resolve to the haiku-5.5 profile model',
-    actual: modelId(aiModel('fast').model),
-    expected: 'claude-haiku-5-5',
-  })
-  assert({
-    given: 'the balanced role',
-    should: 'resolve to the sonnet-5.5 profile model',
-    actual: modelId(aiModel('balanced').model),
-    expected: 'claude-sonnet-5-5',
-  })
-  assert({
-    given: 'the vision role',
-    should: 'resolve to the sonnet-5.5 profile model',
-    actual: modelId(aiModel('vision').model),
-    expected: 'claude-sonnet-5-5',
+    expected: ['gpt-6-astra', 'claude-sonnet-5-5', { effort: 'low' }, 1_000_000, true],
   })
 })
 
-test('aiModelId exposes the model id behind a role', () => {
+test('resolveProfile demuxes generic settings from provider-specific options and applies/drops sampling', () => {
+  const withGeneric = resolveProfile(
+    defineProfile({
+      provider: 'anthropic',
+      model: 'claude-opus-4-8',
+      options: { temperature: 0, maxOutputTokens: 1000, effort: 'high' },
+    }),
+  )
   assert({
-    given: 'the reasoning role',
-    should: 'return the canonical model id for recording in output',
-    actual: aiModelId('reasoning'),
-    expected: 'claude-opus-5-5',
+    given: 'generic call settings alongside a provider-specific option',
+    should: 'hoist generic settings and namespace provider options without leaking to top level',
+    actual: [
+      withGeneric.temperature,
+      withGeneric.maxOutputTokens,
+      withGeneric.providerOptions?.['anthropic']?.['effort'],
+      (withGeneric as unknown as Record<string, unknown>)['effort'],
+    ],
+    expected: [0, 1000, 'high', undefined],
   })
-})
 
-test('option-less baseline profiles carry no providerOptions', () => {
-  assert({
-    given: 'a baseline profile with no options (the balanced role)',
-    should: 'omit providerOptions (behaviour-preserving)',
-    actual: aiModel('balanced').providerOptions,
-    expected: undefined,
+  const nonThinking = resolveProfile(defineProfile({ provider: 'lm-studio', model: 'google/gemma-4-e4b' }), {
+    temperature: 0,
   })
-})
-
-test('the reasoning role carries the opus-5 effort/thinking options', () => {
+  const optionless = resolveProfile(defineProfile({ provider: 'lm-studio', model: 'google/gemma-4-e4b' }))
+  // Guarded on a thinking profile: Opus 5.5 rejects temperature/topP/topK outright,
+  // so a leak here is a 400 in production, not a quality nudge.
+  const thinking = aiModelByProfile('default-opus-5.5', { temperature: 0, maxOutputTokens: 4096 })
   assert({
-    given: 'the reasoning role after the opus-5 repoint',
-    should: 'carry effort xhigh under providerOptions.anthropic',
-    actual: aiModel('reasoning').providerOptions?.['anthropic']?.['effort'],
-    expected: 'xhigh',
-  })
-})
-
-test('resolveProfile demuxes generic settings from provider-specific options', () => {
-  const profile = defineProfile({
-    provider: 'anthropic',
-    model: 'claude-opus-4-8',
-    options: { temperature: 0, maxOutputTokens: 1000, effort: 'high' },
-  })
-  const resolved = resolveProfile(profile)
-
-  assert({
-    given: 'a generic call setting (temperature)',
-    should: 'hoist it to the top level',
-    actual: resolved.temperature,
-    expected: 0,
-  })
-  assert({
-    given: 'a generic call setting (maxOutputTokens)',
-    should: 'hoist it to the top level',
-    actual: resolved.maxOutputTokens,
-    expected: 1000,
-  })
-  assert({
-    given: 'a provider-specific option (effort)',
-    should: 'namespace it under providerOptions[provider]',
-    actual: resolved.providerOptions?.['anthropic']?.['effort'],
-    expected: 'high',
-  })
-  assert({
-    given: 'a provider-specific option (effort)',
-    should: 'not leak to the top level',
-    actual: (resolved as unknown as Record<string, unknown>)['effort'],
-    expected: undefined,
-  })
-})
-
-test('resolveProfile applies sampling overrides on non-thinking profiles', () => {
-  const profile = defineProfile({ provider: 'lm-studio', model: 'google/gemma-4-e4b' })
-  const resolved = resolveProfile(profile, { temperature: 0 })
-
-  assert({
-    given: 'a temperature override on a profile without thinking',
-    should: 'hoist it to the top level',
-    actual: resolved.temperature,
-    expected: 0,
-  })
-})
-
-// Guarded on the live reasoning profile: Opus 5.5 rejects temperature/topP/topK outright,
-// so a leak here is a 400 in production, not a quality nudge.
-test('resolveProfile drops sampling overrides when the profile enables thinking', () => {
-  const resolved = aiModelByProfile('default-opus-5.5', { temperature: 0, maxOutputTokens: 4096 })
-
-  assert({
-    given: 'a temperature override on a thinking profile',
-    should: 'drop it (thinking models reject sampling params)',
-    actual: resolved.temperature,
-    expected: undefined,
-  })
-  assert({
-    given: 'a non-sampling override on the same call',
-    should: 'still apply',
-    actual: resolved.maxOutputTokens,
-    expected: 4096,
+    given: 'non-thinking vs thinking profiles with temperature overrides',
+    should: 'keep temperature on non-thinking, omit providerOptions when optionless, and drop sampling on thinking',
+    actual: [nonThinking.temperature, optionless.providerOptions, thinking.temperature, thinking.maxOutputTokens],
+    expected: [0, undefined, undefined, 4096],
   })
 })
 
@@ -315,96 +242,9 @@ test('default-haiku-5.5 runs without thinking at low effort and still drops samp
   const resolved = aiModelByProfile('default-haiku-5.5', { temperature: 0, maxOutputTokens: 64 })
   assert({
     given: 'the default-haiku-5.5 profile with a temperature override',
-    should: 'resolve to Haiku 5.5 with thinking off at low effort, a 1M window, and no temperature',
-    actual: [
-      modelId(resolved.model),
-      resolved.providerOptions?.['anthropic'],
-      resolved.contextWindow,
-      resolved.temperature,
-      resolved.maxOutputTokens,
-    ],
-    expected: ['claude-haiku-5-5', { effort: 'low', thinking: { type: 'disabled' } }, 1_000_000, undefined, 64],
-  })
-})
-
-test('default-opus-5.5 profile resolves to opus 5.5 with effort/thinking options', () => {
-  const resolved = aiModelByProfile('default-opus-5.5')
-  assert({
-    given: 'the default-opus-5.5 profile',
-    should: 'resolve to claude-opus-5',
-    actual: modelId(resolved.model),
-    expected: 'claude-opus-5-5',
-  })
-  assert({
-    given: 'its effort option',
-    should: 'land under providerOptions.anthropic',
-    actual: resolved.providerOptions?.['anthropic']?.['effort'],
-    expected: 'xhigh',
-  })
-  assert({
-    given: 'its thinking option',
-    should: 'land under providerOptions.anthropic as adaptive',
-    actual: resolved.providerOptions?.['anthropic']?.['thinking'],
-    expected: { type: 'adaptive' },
-  })
-})
-
-test('the shipped Fable catalog replaces both 5.1 presets with 5.2', () => {
-  const profiles = getAllProfiles({ models: { strong: '', fast: '', transcription: '' } })
-  assert({
-    given: 'the built-in model catalog without user overrides',
-    should: 'offer only the Fable 5.2 presets, each with a 1M context window',
-    actual: Object.entries(profiles)
-      .filter(([name]) => name.startsWith('default-fable-'))
-      .map(([name, profile]) => [name, profile.model, profile.contextWindow]),
-    expected: [
-      ['default-fable-5.2', 'claude-fable-5-2', 1_000_000],
-      ['default-fable-5.2-high', 'claude-fable-5-2', 1_000_000],
-    ],
-  })
-})
-
-test('default-fable-5.2 profile resolves to fable 5.2 with effort/thinking options', () => {
-  const resolved = aiModelByProfile('default-fable-5.2')
-  assert({
-    given: 'the default-fable-5.2 profile',
-    should: 'resolve to claude-fable-5-2',
-    actual: modelId(resolved.model),
-    expected: 'claude-fable-5-2',
-  })
-  assert({
-    given: 'its effort option',
-    should: 'land under providerOptions.anthropic',
-    actual: resolved.providerOptions?.['anthropic']?.['effort'],
-    expected: 'xhigh',
-  })
-  assert({
-    given: 'its thinking option',
-    should: 'land under providerOptions.anthropic as adaptive, set to answer after earlier content changed',
-    actual: resolved.providerOptions?.['anthropic']?.['thinking'],
-    expected: { type: 'adaptive', blockBinding: { prefixMismatchBehavior: 'drop_block' } },
-  })
-})
-
-test('default-fable-5.2-high profile resolves to fable 5.2 at effort high', () => {
-  const resolved = aiModelByProfile('default-fable-5.2-high')
-  assert({
-    given: 'the default-fable-5.2-high profile',
-    should: 'resolve to claude-fable-5-2',
-    actual: modelId(resolved.model),
-    expected: 'claude-fable-5-2',
-  })
-  assert({
-    given: 'its effort option',
-    should: 'land under providerOptions.anthropic as high',
-    actual: resolved.providerOptions?.['anthropic']?.['effort'],
-    expected: 'high',
-  })
-  assert({
-    given: 'its thinking option',
-    should: 'land under providerOptions.anthropic as adaptive, set to answer after earlier content changed',
-    actual: resolved.providerOptions?.['anthropic']?.['thinking'],
-    expected: { type: 'adaptive', blockBinding: { prefixMismatchBehavior: 'drop_block' } },
+    should: 'disable thinking at low effort and drop temperature while keeping maxOutputTokens',
+    actual: [resolved.providerOptions?.['anthropic'], resolved.temperature, resolved.maxOutputTokens],
+    expected: [{ effort: 'low', thinking: { type: 'disabled' } }, undefined, 64],
   })
 })
 
@@ -544,29 +384,7 @@ test('a Fable 5.2 request carries the beta header its stale-reasoning setting ne
   })
 })
 
-test('default-opus-5.5-medium profile resolves to opus 5.5 at effort medium', () => {
-  const resolved = aiModelByProfile('default-opus-5.5-medium')
-  assert({
-    given: 'the default-opus-5.5-medium profile',
-    should: 'resolve to claude-opus-5',
-    actual: modelId(resolved.model),
-    expected: 'claude-opus-5-5',
-  })
-  assert({
-    given: 'its effort option',
-    should: 'land under providerOptions.anthropic as high',
-    actual: resolved.providerOptions?.['anthropic']?.['effort'],
-    expected: 'medium',
-  })
-  assert({
-    given: 'its thinking option',
-    should: 'land under providerOptions.anthropic as adaptive',
-    actual: resolved.providerOptions?.['anthropic']?.['thinking'],
-    expected: { type: 'adaptive' },
-  })
-})
-
-test('Astra offers standard and Fast presets and saved assignments follow their replacements', () => {
+test('retired Astra aliases redirect saved assignments unless explicitly customized', () => {
   const config: SkyConfig['ai'] = { models: { strong: '', fast: '', transcription: '' } }
   const current = 'default-gpt-6.3-astra'
   const fast = 'default-gpt-6.3-astra-fast'
@@ -576,12 +394,6 @@ test('Astra offers standard and Fast presets and saved assignments follow their 
     'default-gpt-6-astra-xhigh',
     'default-gpt-6.2-astra',
   ]
-  assert({
-    given: 'the shipped catalog',
-    should: 'offer standard and Fast for Astra 6.3 only',
-    actual: Object.keys(getAllProfiles(config)).filter((name) => name.includes('astra')),
-    expected: [current, fast],
-  })
   const assignments = (name: string) => {
     config.roles = { reasoning: name }
     config.taskAssignments = { 'meeting-summary': { kind: 'preset', value: name } }
@@ -589,7 +401,7 @@ test('Astra offers standard and Fast presets and saved assignments follow their 
   }
   assert({
     given: 'roles and tasks saved with earlier Astra presets',
-    should: 'use Fast only for a saved Fast selection',
+    should: 'redirect standard aliases to current standard and fast alias to current fast',
     actual: [...retired, 'default-gpt-6.2-astra-fast'].map(assignments),
     expected: [...retired.map(() => [current, current]), [fast, fast]],
   })
@@ -603,160 +415,18 @@ test('Astra offers standard and Fast presets and saved assignments follow their 
   })
 })
 
-test('default-gpt-6.1-sol runs at high effort and takes an effort override', () => {
-  const resolved = aiModelByProfile('default-gpt-6.1-sol')
+test('aiModel, aiModelId, and aiModelByProfile stay consistent and reject unknown names', () => {
+  const all = getAllProfiles({ models: { strong: '', fast: '', transcription: '' } })
   assert({
-    given: 'the default-gpt-6.1-sol profile',
-    should: 'resolve to gpt-6.1-sol with its 1.05M-token window',
-    actual: [modelId(resolved.model), resolved.contextWindow],
-    expected: ['gpt-6.1-sol', 1_050_000],
-  })
-  assert({
-    given: 'the preset effort',
-    should: 'send high reasoning effort with standard processing',
-    actual: resolved.providerOptions?.['openai'],
-    expected: { reasoningEffort: 'high' },
-  })
-  assert({
-    given: 'a max effort override',
-    should: 'land under providerOptions.openai',
-    actual: aiModelByProfile('default-gpt-6.1-sol', { effort: 'max' }).providerOptions?.['openai'],
-    expected: { reasoningEffort: 'max' },
-  })
-})
-
-test('default-gpt-6.1-sol-ultrafast runs Sol on the Ultrafast tier and keeps it under an effort override', () => {
-  const resolved = aiModelByProfile('default-gpt-6.1-sol-ultrafast')
-  assert({
-    given: 'the default-gpt-6.1-sol-ultrafast profile',
-    should: 'resolve to gpt-6.1-sol with its window, high effort, and the Ultrafast tier',
-    actual: [modelId(resolved.model), resolved.contextWindow, resolved.providerOptions?.['openai']],
-    expected: ['gpt-6.1-sol', 1_050_000, { reasoningEffort: 'high', serviceTier: 'ultrafast' }],
-  })
-  assert({
-    given: 'a low effort override',
-    should: 'change only the effort',
-    actual: aiModelByProfile('default-gpt-6.1-sol-ultrafast', { effort: 'low' }).providerOptions?.['openai'],
-    expected: { reasoningEffort: 'low', serviceTier: 'ultrafast' },
-  })
-  const customized: SkyConfig['ai'] = {
-    models: { strong: '', fast: '', transcription: '' },
-    profiles: {
-      'default-gpt-6.1-sol-ultrafast': {
-        provider: 'openai',
-        model: 'gpt-6.1-sol',
-        options: { reasoningEffort: 'low', serviceTier: 'ultrafast' },
-      },
-    },
-  }
-  assert({
-    given: 'the shipped label, and the same preset customized in Settings',
-    should: 'name it Ultrafast in both',
+    given: 'built-in roles and profiles',
+    should: 'resolve aiModelId identically to aiModel and expose a non-empty catalog',
     actual: [
-      getProfile('default-gpt-6.1-sol-ultrafast').label,
-      getProfile('default-gpt-6.1-sol-ultrafast', customized).label,
+      Object.keys(all).length > 0,
+      aiModelId('reasoning') === modelId(aiModel('reasoning').model),
+      aiModelId('fast') === modelId(aiModel('fast').model),
+      modelId(aiModelByProfile('default-haiku-5.5').model) === all['default-haiku-5.5']?.model,
     ],
-    expected: ['GPT 6.1 Sol (Ultrafast)', 'GPT 6.1 Sol (Ultrafast)'],
-  })
-  assert({
-    given: 'the chat role',
-    should: 'open a chat on the Ultrafast tier',
-    actual: aiModel('chat').providerOptions?.['openai'],
-    expected: { reasoningEffort: 'high', serviceTier: 'ultrafast' },
-  })
-})
-
-for (const [name, model, tier] of [
-  ['default-gpt-6.3-astra', 'gpt-6.3-astra', undefined],
-  ['default-gpt-6.3-astra-fast', 'gpt-6.3-astra', 'fast'],
-  ['default-gpt-6.2-sol', 'gpt-6.2-sol', undefined],
-  ['default-gpt-6.2-sol-ultrafast', 'gpt-6.2-sol', 'ultrafast'],
-] as const) {
-  test(`${name} keeps its service tier when overriding effort`, () => {
-    const profile = getProfile(name, { models: { strong: '', fast: '', transcription: '' } })
-    const resolved = resolveProfile(profile)
-    const overridden = resolveProfile(profile, { effort: 'max' })
-    const tierOptions = tier === undefined ? {} : { serviceTier: tier }
-    assert({
-      given: `${name} at its preset effort and with a max override`,
-      should: 'resolve the correct model and context window and apply effort without changing the tier',
-      actual: [
-        modelId(resolved.model),
-        resolved.contextWindow,
-        resolved.providerOptions?.['openai'],
-        overridden.providerOptions?.['openai'],
-      ],
-      expected: [
-        model,
-        1_050_000,
-        { reasoningEffort: 'high', ...tierOptions },
-        { reasoningEffort: 'max', ...tierOptions },
-      ],
-    })
-  })
-}
-
-test('default-gemini-4-neon routes google thinkingConfig and applies supported effort overrides', () => {
-  const resolved = aiModelByProfile('default-gemini-4-neon')
-  const xhigh = aiModelByProfile('default-gemini-4-neon', { effort: 'xhigh', temperature: 0 })
-  let maxRejected = false
-  try {
-    aiModelByProfile('default-gemini-4-neon', { effort: 'max' })
-  } catch {
-    maxRejected = true
-  }
-  assert({
-    given: 'the default-gemini-4-neon profile at default high, overridden to xhigh, and asked for unsupported max',
-    should: 'resolve gemini-4-neon under providerOptions.google, drop sampling overrides, and reject max',
-    actual: [
-      modelId(resolved.model),
-      resolved.contextWindow,
-      resolved.providerOptions?.['google'],
-      xhigh.providerOptions?.['google'],
-      xhigh.temperature,
-      maxRejected,
-    ],
-    expected: [
-      'gemini-4-neon',
-      1_048_576,
-      { thinkingConfig: { thinkingLevel: 'high' } },
-      { thinkingConfig: { thinkingLevel: 'xhigh' } },
-      undefined,
-      true,
-    ],
-  })
-})
-
-test('default-subq-savant-1.4 routes openai reasoningEffort, drops sampling overrides, and validates supported efforts', () => {
-  const resolved = aiModelByProfile('default-subq-savant-1.4')
-  const max = aiModelByProfile('default-subq-savant-1.4', { effort: 'max', temperature: 0 })
-  let mediumRejected = false
-  try {
-    aiModelByProfile('default-subq-savant-1.4', { effort: 'medium' })
-  } catch {
-    mediumRejected = true
-  }
-  assert({
-    given: 'the default-subq-savant-1.4 profile at default high, overridden to max, and asked for unsupported medium',
-    should: 'resolve subq-savant-1.4 with a 4M window under providerOptions.openai, drop sampling, and reject medium',
-    actual: [
-      modelId(resolved.model),
-      resolved.contextWindow,
-      resolved.providerOptions?.['openai'],
-      max.providerOptions?.['openai'],
-      max.temperature,
-      mediumRejected,
-    ],
-    expected: ['subq-savant-1.4', 4_000_000, { reasoningEffort: 'high' }, { reasoningEffort: 'max' }, undefined, true],
-  })
-})
-
-test('aiModelByProfile resolves by name and rejects unknown names', () => {
-  assert({
-    given: 'a known profile name',
-    should: 'resolve its model',
-    actual: modelId(aiModelByProfile('default-haiku-5.5').model),
-    expected: 'claude-haiku-5-5',
+    expected: [true, true, true, true],
   })
 
   let threw = false

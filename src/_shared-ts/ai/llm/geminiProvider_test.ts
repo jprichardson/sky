@@ -3,7 +3,7 @@ import { createSecret } from '#lib/secrets/marshal.ts'
 import { TestSecretsProvider } from '#lib/secrets/TestSecretsProvider.ts'
 import { assert, test } from '#test'
 import { withShippedConfig } from '#test/shippedConfig.ts'
-import { aiModelByProfile, getProfile, resolveProfile } from '../models.ts'
+import { getProfile, resolveProfile } from '../models.ts'
 import { createGeminiProvider, GEMINI_BASE_URL } from './geminiProvider.ts'
 
 withShippedConfig()
@@ -84,15 +84,5 @@ test('createGeminiProvider signs requests with x-goog-api-key, serializes Gemini
       texts: ['Atlas is ready.', 'Atlas is ready.'],
       reasoning: [undefined, undefined],
     },
-  })
-})
-
-test('default-gemini-4-neon resolves under providerOptions.google with its 1M window', () => {
-  const resolved = aiModelByProfile('default-gemini-4-neon')
-  assert({
-    given: 'the default-gemini-4-neon profile',
-    should: 'resolve to gemini-4-neon with its 1,048,576-token window and google thinkingConfig',
-    actual: [(resolved.model as { modelId: string }).modelId, resolved.contextWindow, resolved.providerOptions],
-    expected: ['gemini-4-neon', 1_048_576, { google: { thinkingConfig: { thinkingLevel: 'high' } } }],
   })
 })

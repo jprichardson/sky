@@ -59,7 +59,7 @@ test('runWorker keeps the caller responsive and terminates a CPU-bound task', as
     let settled = false
     const pending = runWorker(file, {
       data: { mode: 'busy', progress: progress.buffer },
-      timeoutMs: 1000,
+      timeoutMs: 200,
     })
       .catch((error) => error.message)
       .finally(() => {
@@ -68,14 +68,14 @@ test('runWorker keeps the caller responsive and terminates a CPU-bound task', as
 
     while (Atomics.load(progress, 0) === 0 && !settled) await delay(5)
     const started = performance.now()
-    await delay(20)
-    const responsive = performance.now() - started < 500 && !settled
+    await delay(10)
+    const responsive = performance.now() - started < 150 && !settled
     const error = await pending
     assert({
       given: 'a worker spending five seconds in synchronous computation',
       should: 'let the caller run timers and stop the worker at its own deadline',
       actual: { responsive, error, progress: Atomics.load(progress, 0) },
-      expected: { responsive: true, error: 'Worker timed out after 1000 ms', progress: 1 },
+      expected: { responsive: true, error: 'Worker timed out after 200 ms', progress: 1 },
     })
     assert({
       given: 'another read after the timed-out worker',

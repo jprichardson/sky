@@ -244,3 +244,14 @@ test(`new MeetingDocument() with when as string`, () => {
     actual: m.when.datetime.time,
   })
 })
+
+test('Meeting roundtrip', async () => {
+  const markdown = await readTextFile(path.join(DIR_FIXTURES, 'basic-meeting.md'))
+  const meeting = MeetingDocument.fromMarkdown(markdown)
+  assert({
+    given: 'fromMarkdown -> toMarkdown',
+    should: 'produce identical markdown',
+    expected: markdown,
+    actual: meeting.toMarkdown(),
+  })
+})

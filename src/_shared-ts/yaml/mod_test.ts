@@ -1,9 +1,7 @@
 /**
  * YAML Unified Module Tests
  *
- * Tests for basic YAML parsing and error handling.
- * For YAML edge case tests (Norwegian problem, type coercion, etc.),
- * see edgecases_test.ts
+ * Tests for basic YAML parsing, error handling, and YAML 1.2 boolean safety.
  */
 
 import { assert, test } from '#test'
@@ -248,5 +246,15 @@ test('parseWithError() - null and undefined handling', () => {
     should: 'have no error',
     expected: undefined,
     actual: resultUndefined.error,
+  })
+})
+
+test('parseWithError() - YAML 1.2 avoids Norway-problem boolean coercion', () => {
+  const result = parseWithError('country: NO\nyes_v: yes\nno_v: no\non_v: on\noff_v: off\ntrue_v: true\nfalse_v: false')
+  assert({
+    given: 'YAML with country code NO and yes/no/on/off alongside true/false',
+    should: 'keep NO/yes/no/on/off as strings and coerce only true/false to booleans',
+    actual: result.data,
+    expected: { country: 'NO', yes_v: 'yes', no_v: 'no', on_v: 'on', off_v: 'off', true_v: true, false_v: false },
   })
 })

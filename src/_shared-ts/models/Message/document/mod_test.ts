@@ -161,3 +161,14 @@ test(`new MessageDocument() with only to`, () => {
     actual: m.yaml['from'],
   })
 })
+
+test('Message roundtrip', async () => {
+  const markdown = await readTextFile(path.join(DIR_FIXTURES, 'basic-message.md'))
+  const message = MessageDocument.fromMarkdown(markdown)
+  assert({
+    given: 'fromMarkdown -> toMarkdown',
+    should: 'produce identical markdown',
+    expected: markdown,
+    actual: message.toMarkdown(),
+  })
+})

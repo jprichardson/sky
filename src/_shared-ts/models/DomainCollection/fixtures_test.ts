@@ -1,5 +1,4 @@
 import readTextFile from '#shared/fs/readTextFile.ts'
-import writeTextFile from '#shared/fs/writeTextFile.ts'
 import { Document } from '#shared/models/Markdown/mod.ts'
 import type MarkdownStore from '#shared/models/Markdown/Store/mod.ts'
 import OrganizationDocument from '#shared/models/Organization/mod.ts'
@@ -439,7 +438,7 @@ test('fixtures - investor meeting resolves Northwind Ventures org', async () => 
   })
 })
 
-test('fixtures - aggregate full day and write to output file', async () => {
+test('fixtures - aggregate full day into delimited markdown', async () => {
   const { store } = await loadFixtureStore()
   const dayBase = 'time/2026/W04/01-23'
 
@@ -493,10 +492,6 @@ test('fixtures - aggregate full day and write to output file', async () => {
   // Generate output with START/END markers around each document
   const output = collection.toMarkdown({ relativeTo: FIXTURES_DIR, delimited: true })
 
-  // Write to output file
-  const outputPath = `${FIXTURES_DIR}${dayBase}/day_domain-collection-output.md`
-  await writeTextFile(outputPath, output)
-
   // Verify the collection has expected items
   assert({
     given: 'full day aggregation',
@@ -525,11 +520,4 @@ test('fixtures - aggregate full day and write to output file', async () => {
     actual: output.indexOf('Acme Corp') < output.indexOf('Chen Wei'),
     expected: true,
   })
-
-  console.log(`\nWrote aggregated output to: ${outputPath}`)
-  console.log(`Collection size: ${collection.size} documents`)
-  console.log(`  - Orgs: ${collection.orgs.length}`)
-  console.log(`  - People: ${collection.people.length}`)
-  console.log(`  - Projects: ${collection.projects.length}`)
-  console.log(`  - Other documents: ${collection.documents.length}`)
 })

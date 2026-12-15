@@ -271,14 +271,14 @@ test('the sweep deletes files past retention and spares the rest', () => {
 test('the sweep enforces the size cap oldest-first, sparing today', () => {
   const dir = mkdtempSync(path.join(os.tmpdir(), 'sky-log-test-'))
   try {
-    // Three ~200 MiB files against the 500 MiB cap: the oldest must go, and
-    // today's file must survive even while the total still exceeds the cap.
-    const big = 'x'.repeat(200 * 1024 * 1024)
+    // Four 200-byte files against a 350-byte cap: the oldest two must go, and
+    // today's files must survive even while their 400-byte total still exceeds the cap.
+    const big = 'x'.repeat(200)
     writeFileSync(path.join(dir, 'service.2026-01-13.jsonl'), big)
     writeFileSync(path.join(dir, 'service.2026-01-14.jsonl'), big)
     writeFileSync(path.join(dir, 'service.2026-01-15.jsonl'), big)
     writeFileSync(path.join(dir, 'cli.2026-01-15.jsonl'), big)
-    sweepLogs(dir, NOW_MS)
+    sweepLogs(dir, NOW_MS, 350)
     assert({
       given: 'four large files exceeding the cap, two dated today',
       should: 'delete oldest-first but never a file from the current day',

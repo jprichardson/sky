@@ -163,6 +163,7 @@ test('SDK retry attempts and tool failures are retained', async () => {
           requestBodyValues: {},
           statusCode: 500,
           isRetryable: true,
+          responseHeaders: { 'retry-after-ms': '0' },
         })
       return {
         content: [{ type: 'tool-call', toolCallId: 'bad-query', toolName: 'notebook_query', input: '{}' }],

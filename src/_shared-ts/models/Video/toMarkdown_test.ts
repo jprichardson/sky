@@ -122,3 +122,14 @@ test(`new VideoDocument() with a custom body`, () => {
   })
   assert({ given, should: 'not leak body into yaml', expected: undefined, actual: v.yaml['body'] })
 })
+
+test('Video roundtrip', async () => {
+  const markdown = await readTextFile(path.join(DIR_FIXTURES, 'basic-video.md'))
+  const video = VideoDocument.fromMarkdown(markdown)
+  assert({
+    given: 'fromMarkdown -> toMarkdown',
+    should: 'produce identical markdown',
+    expected: markdown,
+    actual: video.toMarkdown(),
+  })
+})
