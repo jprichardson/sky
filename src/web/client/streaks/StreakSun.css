@@ -1,0 +1,179 @@
+/*
+ * The sun on a day's summary, shown when every streak scheduled that day was kept (sun.ts).
+ * Beside the headline where the summary's opening is wide enough; a row above it everywhere else.
+ */
+
+.sky-streak-sun {
+  --sky-streak-sun: var(--mantine-color-yellow-8);
+  --sky-streak-sun-glow: color-mix(in srgb, var(--mantine-color-yellow-2) 62%, transparent);
+  --sky-streak-sun-rest: var(--mantine-color-gray-4);
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  margin: 0 0 24px;
+  color: inherit;
+  text-decoration: none;
+}
+
+[data-mantine-color-scheme='dark'] .sky-streak-sun {
+  --sky-streak-sun: var(--mantine-color-yellow-5);
+  --sky-streak-sun-glow: color-mix(in srgb, var(--mantine-color-yellow-9) 28%, transparent);
+  --sky-streak-sun-rest: var(--mantine-color-dark-3);
+}
+
+.sky-streak-sun-art {
+  position: relative;
+  flex: none;
+  width: clamp(140px, 44cqi, 184px);
+}
+
+/* The warmth behind it stays inside the summary's own padding, so it never widens the page. */
+.sky-streak-sun-art::before {
+  content: '';
+  position: absolute;
+  inset: -24px;
+  z-index: -1;
+  background: radial-gradient(closest-side, var(--sky-streak-sun-glow), transparent);
+  pointer-events: none;
+}
+
+.sky-streak-sun-art svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  overflow: visible;
+}
+
+.sky-streak-sun-core,
+.sky-streak-sun-today {
+  fill: var(--sky-streak-sun);
+}
+
+.sky-streak-sun-ray {
+  fill: none;
+  stroke-linecap: round;
+}
+
+.sky-streak-sun-ray[data-full='true'] {
+  stroke: var(--sky-streak-sun);
+  stroke-width: 4;
+}
+
+.sky-streak-sun-ray[data-full='false'] {
+  stroke: var(--sky-streak-sun-rest);
+  stroke-width: 3;
+}
+
+.sky-streak-sun-missed {
+  fill: var(--sky-streak-sun-rest);
+}
+
+/* A ray is thin; the pointer only has to come near it. */
+.sky-streak-sun-reach {
+  fill: none;
+  stroke: transparent;
+  stroke-width: 13;
+  pointer-events: stroke;
+}
+
+.sky-streak-sun-words {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.sky-streak-sun-words strong {
+  font-size: 17px;
+  font-weight: 600;
+  line-height: 1.35;
+  letter-spacing: -0.012em;
+  color: var(--sky-text);
+}
+
+.sky-streak-sun-words span {
+  font-size: 14.5px;
+  line-height: 1.5;
+  color: var(--sky-dim);
+  text-wrap: balance;
+}
+
+.sky-streak-sun:hover strong {
+  text-decoration: underline;
+}
+
+/* Beside the headline only where the headline keeps its own measure with the sun next to it. */
+@container sky-summary-opening (min-width: 920px) {
+  .sky-streak-sun {
+    float: right;
+    display: block;
+    width: 240px;
+    margin: -4px 0 10px 32px;
+    text-align: center;
+  }
+
+  .sky-streak-sun-art {
+    display: block;
+    width: 232px;
+    margin: 0 auto 2px;
+  }
+
+  .sky-streak-sun-art::before {
+    inset: -48px;
+  }
+}
+
+/* One moment on arrival: the days come round in order, and today's ray lands last. */
+@media (prefers-reduced-motion: no-preference) {
+  @keyframes sky-streak-sun-draw {
+    from {
+      stroke-dashoffset: 1;
+      opacity: 0;
+    }
+    12% {
+      opacity: 1;
+    }
+    to {
+      stroke-dashoffset: 0;
+      opacity: 1;
+    }
+  }
+
+  @keyframes sky-streak-sun-pop {
+    from {
+      transform: scale(0.3);
+      opacity: 0;
+    }
+    to {
+      transform: scale(1);
+      opacity: 1;
+    }
+  }
+
+  @keyframes sky-streak-sun-fade {
+    from {
+      opacity: 0;
+    }
+    to {
+      opacity: 1;
+    }
+  }
+
+  .sky-streak-sun-ray {
+    stroke-dasharray: 1;
+    animation: sky-streak-sun-draw 460ms cubic-bezier(0.2, 0.7, 0.2, 1) var(--sky-streak-sun-wait, 0ms) backwards;
+  }
+
+  .sky-streak-sun-core,
+  .sky-streak-sun-today,
+  .sky-streak-sun-missed {
+    transform-box: fill-box;
+    transform-origin: center;
+    animation: sky-streak-sun-pop 520ms cubic-bezier(0.3, 1.5, 0.5, 1) var(--sky-streak-sun-wait, 0ms) backwards;
+  }
+
+  .sky-streak-sun-art::before,
+  .sky-streak-sun-words {
+    animation: sky-streak-sun-fade 520ms ease-out 720ms backwards;
+  }
+}

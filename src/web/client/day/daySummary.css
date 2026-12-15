@@ -85,6 +85,20 @@
   position: relative;
   isolation: isolate;
   margin-bottom: 46px;
+  /* The sun asks how wide this is before it sits beside the headline (streaks/StreakSun.css). */
+  container: sky-summary-opening / inline-size;
+}
+
+/* The sun floats beside the headline; what follows the opening starts below it. */
+.sky-summary-opening::after {
+  content: '';
+  display: block;
+  clear: both;
+}
+
+/* A day that kept every streak brings its own warmth, so the corner's mint stands down. */
+.sky-summary-opening:has(> .sky-streak-sun)::before {
+  display: none;
 }
 
 .sky-summary-opening::before {

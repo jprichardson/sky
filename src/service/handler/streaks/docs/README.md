@@ -1,6 +1,6 @@
 ---
 created: 2026-09-08
-updated: 2026-11-11
+updated: 2026-12-14
 ---
 
 # Streaks in the app
@@ -32,6 +32,16 @@ is pending, while a missing past scheduled day breaks the run. The host uses
 the notebook's started-day clock, so after midnight check-ins still belong
 to the open day. A notebook with no started day falls back to the calendar
 date and can create its first rule without running setup or AI.
+
+A day's summary opens with a sun on a day that kept every streak scheduled that day, and with nothing otherwise.
+The last thirty days go round it, and a day that kept every streak is a full ray.
+The page counts all of it from the report each time it is shown (`web/client/streaks/sun.ts`).
+Nothing about it is written to `summary.md` or the day file, because the days in a row depend on other days and
+those can still change
+([the day is self-contained](../../../../commands/all/summary/docs/2026-09-27-the-day-is-self-contained.md)).
+It counts the same streaks as the day record's "N of N done" (`streaksOn`), so the two cannot disagree.
+A day with nothing scheduled neither breaks a run nor adds to it.
+The sun is about streaks alone: to-dos and the day's plan never enter it.
 
 A completion requires an existing, open day within the rule's schedule and
 start/end bounds. Summarized days retain the day app's read-only contract;

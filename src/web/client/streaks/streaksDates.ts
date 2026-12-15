@@ -79,7 +79,10 @@ export function streakTracked(streak: StreakView, date: PlainDate): boolean {
   )
 }
 
-/** The streaks a day's record lists: every one scheduled that day, and on the open day only the active ones. */
+/**
+ * The streaks a day's record lists: every one scheduled that day, and on the open day only the active ones.
+ * The day's "N of N done" and the summary's sun (sun.ts) both count from this list, so they agree.
+ */
 export function streaksOn(report: StreakReport, date: PlainDate): StreakView[] {
   return report.streaks.filter(
     (streak) => streakTracked(streak, date) && (date.ymd < report.today || streak.status === 'active'),

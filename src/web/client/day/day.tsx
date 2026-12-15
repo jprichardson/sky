@@ -2141,6 +2141,8 @@ export function DayView({
               <DaySummaryView
                 summary={view.summary}
                 weekday={new PlainDate(view.day.ymd).dayLong}
+                ymd={view.day.ymd}
+                onNavigate={navigate}
                 canRefresh={Boolean(view.canRefreshSummary)}
                 refreshing={refreshingSummary}
                 refreshError={refreshSummaryError}

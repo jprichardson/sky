@@ -2,6 +2,7 @@ import { Button } from '@mantine/core'
 import type { DaySummary, SummaryPassage } from '../../../service/handler/day/summary.ts'
 import { fileHref } from '../explorer/explorer.tsx'
 import { RenderedHtml } from '../lib/renderedHtml.tsx'
+import { StreakSun } from '../streaks/StreakSun.tsx'
 
 function Passage({ passage, className }: { passage: SummaryPassage; className: string }) {
   return (
@@ -24,6 +25,8 @@ function Passage({ passage, className }: { passage: SummaryPassage; className: s
 export function DaySummaryView({
   summary,
   weekday,
+  ymd,
+  onNavigate,
   canRefresh = false,
   refreshing = false,
   refreshError = null,
@@ -31,6 +34,9 @@ export function DaySummaryView({
 }: {
   summary: DaySummary
   weekday: string
+  /** The day itself; with it, a day that kept every streak opens with its sun */
+  ymd?: string
+  onNavigate?: (path: string) => void
   canRefresh?: boolean
   refreshing?: boolean
   refreshError?: string | null
@@ -57,6 +63,7 @@ export function DaySummaryView({
         </div>
       )}
       <header className="sky-summary-opening">
+        {ymd && onNavigate && <StreakSun ymd={ymd} onNavigate={onNavigate} />}
         <div className="sky-summary-kicker">
           <span className="sky-summary-kicker-line" aria-hidden="true" />
           <span>The day, remembered</span>

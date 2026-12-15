@@ -14,7 +14,7 @@ import { assert, test } from '#test'
 import { PlainDate, PlainDateTime } from '#universal/dates/nbdt/mod.ts'
 import { createDayRoutes } from './day/mod.ts'
 import { createTestHttpApp } from './httpTestHelpers.ts'
-import { launchSharedBrowser } from './httpWysiwygE2eTestHelpers.ts'
+import { launchSharedBrowser, maybeScreenshot } from './httpWysiwygE2eTestHelpers.ts'
 import { StreaksStore } from './streaks/store.ts'
 
 const TODAY = new PlainDate('2026-05-20')
@@ -511,6 +511,186 @@ test(
       if (shots && currentPage)
         await currentPage.screenshot({ path: path.join(shots, 'failure.png'), fullPage: true }).catch(() => {})
       throw error
+    } finally {
+      await browser?.close()
+      await new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve())))
+      await f.dispose()
+    }
+  },
+)
+
+// The sun on a day's summary. Reading is daily and walking is for weekdays, so the weekend schedules only reading.
+const SUN_DAY = '2026-05-18'
+const MISSED_DAY = '2026-05-19'
+const SUN_SUMMARY =
+  '## Day at a Glance\n\n### A quiet day at the desk\n\nYou read in the morning and kept the afternoon clear.\n'
+
+async function sunFixture() {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'sky-streak-sun-browser-'))
+  const dirs = {
+    root,
+    timeDir: path.join(root, 'time'),
+    streaksDir: path.join(root, 'streaks'),
+    stateDir: path.join(root, '.state', 'streaks'),
+    dayStateDir: path.join(root, '.state', 'day'),
+  }
+  const put = async (relative: string, markdown: string) => {
+    const file = path.join(root, relative)
+    await mkdir(path.dirname(file), { recursive: true })
+    await writeFile(file, markdown)
+    return file
+  }
+  const day = (date: string, items: string[]) =>
+    put(path.join('time', dayFile(new PlainDate(date))), dayMarkdown(date, items))
+  await day('2026-05-14', ['~~Read a chapter~~', '~~Walk outside~~'])
+  await day('2026-05-15', ['~~Read a chapter~~', '~~Walk outside~~'])
+  await day('2026-05-16', ['~~Read a chapter~~'])
+  await day('2026-05-17', ['~~Read a chapter~~'])
+  await writeFile(daySummaryPath(await day(SUN_DAY, ['~~Read a chapter~~', '~~Walk outside~~'])), SUN_SUMMARY)
+  await writeFile(daySummaryPath(await day(MISSED_DAY, ['~~Read a chapter~~', 'Walk outside'])), SUN_SUMMARY)
+  await day(TODAY.ymd, ['Read a chapter', 'Walk outside'])
+  for (const habit of [
+    { name: 'read-a-chapter', title: 'Read a chapter', schedule: 'daily' as const },
+    { name: 'walk-outside', title: 'Walk outside', schedule: 'weekdays' as const },
+  ]) {
+    await put(
+      `streaks/active/${habit.name}.md`,
+      StreakDocument.create({
+        ...habit,
+        start: new PlainDate('2026-05-01'),
+        why: 'Make a little room for attention every day.',
+        details: '## What counts\n\nTen focused minutes.\n',
+        createdOn: '2026-05-01',
+      }).toMarkdown(),
+    )
+  }
+  return {
+    dirs,
+    store: new StreaksStore(
+      dirs,
+      async () => new PlainDateTime('14:30', TODAY),
+      async () => 'Personal',
+    ),
+    dispose: () => rm(root, { recursive: true, force: true }),
+  }
+}
+
+test(
+  {
+    name: 'a summary opens with a sun only on a day that kept every streak, on a desk and on a phone',
+    ignore: env.get('SKY_BROWSER_TESTS') !== '1',
+    timeout: 90000,
+  },
+  async () => {
+    const f = await sunFixture()
+    let browser
+    const notebookApp = createTestHttpApp([f.dirs.timeDir, f.dirs.streaksDir], {
+      streaks: { store: f.store },
+      chat: {
+        timeDir: f.dirs.timeDir,
+        createSession: async () => {
+          throw new Error('A streaks browser fixture never starts a chat.')
+        },
+      },
+    })
+    const app = new Hono()
+      .route(
+        '/day',
+        createDayRoutes({
+          markdownBaseDir: f.dirs.root,
+          timeDir: f.dirs.timeDir,
+          today: () => TODAY,
+          ownerNames: [],
+          files: {
+            userDataDir: path.join(f.dirs.root, '.user-data'),
+            timeDir: f.dirs.timeDir,
+            markdownBaseDir: f.dirs.root,
+            spotlight: false,
+          },
+        }),
+      )
+      .route('/', notebookApp)
+    const server = serve({ fetch: app.fetch, hostname: '127.0.0.1', port: 0 })
+    try {
+      const address = server.address()
+      if (!address || typeof address === 'string') throw new Error('Missing streak sun test server address.')
+      const origin = `http://127.0.0.1:${address.port}`
+      browser = await launchSharedBrowser()
+      const page = await browser.newPage({ viewport: { width: 1440, height: 1080 } })
+      page.setDefaultTimeout(10000)
+      const errors: string[] = []
+      page.on('pageerror', (error) => errors.push(error.message))
+      const sun = page.locator('.sky-streak-sun')
+      const layout = () =>
+        page.evaluate(() => {
+          const figure = document.querySelector('.sky-streak-sun')!
+          const scroll = document.querySelector('.sky-scroll')!
+          const headline = document.querySelector('.sky-summary-opening h1')!
+          return {
+            beside: getComputedStyle(figure).float === 'right',
+            aboveHeadline: figure.getBoundingClientRect().bottom <= headline.getBoundingClientRect().top,
+            sideways: scroll.scrollWidth - scroll.clientWidth,
+          }
+        })
+      // A picture is only worth taking once the days have come round.
+      const shot = async (name: string) => {
+        await page.waitForFunction(() =>
+          document.getAnimations().every((animation) => animation.playState !== 'running'),
+        )
+        await maybeScreenshot(page, name, { envVar: 'SKY_STREAKS_SCREENSHOTS' })
+      }
+
+      await page.goto(`${origin}/${SUN_DAY}`)
+      await sun.waitFor()
+      assert({
+        given: 'a summarized day that kept both streaks, after four full days before it',
+        should: 'open with the sun, its count, and one full ray for each of those days',
+        actual: [
+          await sun.locator('strong').textContent(),
+          await sun.locator('.sky-streak-sun-words span').textContent(),
+          await sun.locator('.sky-streak-sun-ray[data-full="true"]').count(),
+          await sun.getAttribute('href'),
+        ],
+        expected: ['Every streak kept', 'Both, 5 days in a row.', 5, '/streaks?tab=history&month=2026-05'],
+      })
+      assert({
+        given: 'a wide page',
+        should: 'set the sun beside the headline without widening the page',
+        actual: await layout(),
+        expected: { beside: true, aboveHeadline: false, sideways: 0 },
+      })
+      await sun.locator('.sky-streak-sun-reach').last().hover({ force: true })
+      await page
+        .getByRole('tooltip')
+        .filter({ hasText: `${SUN_DAY} · 2 of 2 kept` })
+        .waitFor()
+      await shot('streak-sun-desktop.png')
+
+      await page.setViewportSize({ width: 390, height: 844 })
+      await page.waitForFunction(() => getComputedStyle(document.querySelector('.sky-streak-sun')!).float === 'none')
+      assert({
+        given: 'the same day on a phone',
+        should: 'set the sun in a row above the headline, still inside the page',
+        actual: await layout(),
+        expected: { beside: false, aboveHeadline: true, sideways: 0 },
+      })
+      await shot('streak-sun-phone.png')
+
+      const report = page.waitForResponse((response) => response.url().endsWith('/streaks/_api/report'))
+      await page.goto(`${origin}/${MISSED_DAY}`)
+      await page.locator('.sky-summary-opening h1').waitFor()
+      await report
+      assert({
+        given: 'a summarized day that missed one streak',
+        should: 'show no sun',
+        actual: await sun.count(),
+        expected: 0,
+      })
+
+      await page.goto(`${origin}/${SUN_DAY}`)
+      await sun.click()
+      await page.waitForURL('**/streaks?tab=history&month=2026-05')
+      assert({ given: 'the sun on both days', should: 'raise no browser errors', actual: errors, expected: [] })
     } finally {
       await browser?.close()
       await new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve())))
