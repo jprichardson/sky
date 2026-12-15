@@ -215,7 +215,7 @@ test('voice entities cancel a stalled service request', async () => {
       signal?.addEventListener('abort', () => reject(new Error('Aborted')), { once: true })
     })
   }
-  const result = await loadVoiceEntities(4321, fetcher)
+  const result = await loadVoiceEntities(4321, fetcher, 20)
   assert({
     given: 'a service that never responds',
     should: 'abort its request and return an explicit context failure',

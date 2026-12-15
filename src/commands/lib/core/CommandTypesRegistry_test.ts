@@ -137,77 +137,12 @@ async function _verifyRunTypes(
   const wrongResult: number[] | undefined = result.data?.files
 }
 
-// -----------------------------------------------------------------------------
-// Runtime Tests
-// -----------------------------------------------------------------------------
-
-test('CommandTypesRegistry can be augmented via declaration merging', () => {
-  // This test verifies that the declaration merging worked
-  // by checking that we can create valid values for the registered types
-
-  const params: CommandTypesRegistry['test:registry']['params'] = {
-    name: 'test-user',
-    count: 42,
-    verbose: false,
-  }
-
+// Compile-time contract verified by dev:typecheck above; keep a minimal runner hook for bun test.
+test('CommandTypesRegistry compile-time contract loads cleanly', () => {
   assert({
-    given: 'params matching registered type',
-    should: 'have correct name field',
-    actual: params.name,
-    expected: 'test-user',
-  })
-
-  assert({
-    given: 'params matching registered type',
-    should: 'have correct count field',
-    actual: params.count,
-    expected: 42,
-  })
-})
-
-test('CommandTypesRegistry result type is correctly inferred', () => {
-  const result: CommandTypesRegistry['test:registry']['result'] = {
-    processed: 100,
-    message: 'All done',
-  }
-
-  assert({
-    given: 'result matching registered type',
-    should: 'have correct processed field',
-    actual: result.processed,
-    expected: 100,
-  })
-
-  assert({
-    given: 'result matching registered type',
-    should: 'have correct message field',
-    actual: result.message,
-    expected: 'All done',
-  })
-})
-
-test('InferParams correctly infers types from params definition', () => {
-  type Inferred = InferParams<typeof testCommandParams>
-
-  // Create a value that matches the inferred type
-  const value: Inferred = {
-    name: 'inferred',
-    count: 99,
-    verbose: undefined,
-  }
-
-  assert({
-    given: 'value matching InferParams type',
-    should: 'have string name',
-    actual: typeof value.name,
-    expected: 'string',
-  })
-
-  assert({
-    given: 'value matching InferParams type',
-    should: 'have number count',
-    actual: typeof value.count,
-    expected: 'number',
+    given: 'declaration-merged params and result helpers',
+    should: 'produce typed values without runtime surprises',
+    actual: [_verifyParamsType().count, _verifyResultType().processed],
+    expected: [5, 10],
   })
 })

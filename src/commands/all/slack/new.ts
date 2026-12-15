@@ -10,7 +10,7 @@ import { openEditor } from '#lib/shell/openEditor.ts'
 import slugify from '#lib/string/slugify.ts'
 import { readTextFile } from '#shared/fs/mod.ts'
 import MessageDocument from '#shared/models/Message/mod.ts'
-import { notebookTimeAt, readDay, writeDay } from '#shared/nbfs/mod.ts'
+import { fetchNowSync, notebookTimeAt, readDay, writeDay } from '#shared/nbfs/mod.ts'
 import { captureMessages, type SlackCaptureMessage } from './lib/captureMessages.ts'
 import type { SlackFileRef } from './lib/copyToAttachments.ts'
 import { SLACK_ENRICH } from './lib/enrich.ts'
@@ -60,6 +60,14 @@ export default class SlackNewTask extends Command {
 
   async run({ args, context, tasks, rawArgs }: CommandArgs<Params>): Promise<CommandResult<Result>> {
     const { output } = context
+    const timeDir = context.config?.DIR_TIME
+    const attachmentsRoot = context.config?.DIR_DAY_ATTACHMENTS
+    const runOptions = context.config?.DIR_STATE
+      ? {
+          dir: path.join(context.config.DIR_STATE, 'transcript', 'runs'),
+          now: () => fetchNowSync({ timeDir }).plainDateTime.toString(),
+        }
+      : undefined
     let { to, from, when, summary, markdown } = args
     let { fromLink } = args
     const { category, tags, rel, follow, previous, noEditor, noDayLog, noAutoTag, noAutoRel, slackFiles } = args
@@ -75,7 +83,7 @@ export default class SlackNewTask extends Command {
     // --from-link: fetch Slack message and derive from/to/markdown/when
     let messages: SlackCaptureMessage[] = args.slackMessages ? JSON.parse(args.slackMessages) : []
     if (fromLink) {
-      const resolved = await this.resolveFromLink(fromLink, args, rawArgs, tasks, output)
+      const resolved = await this.resolveFromLink(fromLink, args, rawArgs, tasks, output, timeDir)
       if (!resolved.ok) return resolved.result!
       ;({ from, to, markdown, when } = resolved)
       messages = resolved.messages
@@ -92,20 +100,20 @@ export default class SlackNewTask extends Command {
       who = `${firstName(from)} to ${firstName(to)}`
     }
 
-    const ddfw = new DayDirFileWriter(whenDate)
+    const ddfw = new DayDirFileWriter(whenDate, timeDir)
 
     // Build the key for matching existing items
     const baseKey = `${when.time} > ${who} Slack`
 
     // The message may land on a day that has no day file yet
-    await ensureDay(whenDate)
+    await ensureDay(whenDate, timeDir)
 
     // A key hit only means "same message" when the links agree — distinct
     // same-minute messages (rapid DMs) must not replace each other. Walk
     // (2), (3)… until a slot whose link matches (a true re-capture), an empty
     // slot, or — when either side has no link (legacy files, non-link
     // captures) — settle on the original replace-in-place behavior.
-    let dayDoc = await readDay(whenDate)
+    let dayDoc = await readDay(whenDate, timeDir)
     let key = baseKey
     let existing = dayDoc.getCompleteItem(key, category)
     let existingDoc: MessageDocument | undefined
@@ -128,7 +136,12 @@ export default class SlackNewTask extends Command {
     const transcriptRuns = new Set<string>()
     summary ??= existingDoc?.summary
     if (fromLink && !summary) {
-      messages = await prepareSlackVoiceTranscripts(messages, { output, signal: context.signal, runs: transcriptRuns })
+      messages = await prepareSlackVoiceTranscripts(messages, {
+        output,
+        signal: context.signal,
+        runs: transcriptRuns,
+        runOptions,
+      })
       summary = (await summarizeSlackMessage(messages[0], messages.slice(1))) ?? 'Slack message'
     }
     if (fromLink) output.log(`  Summary:   ${summary}`)
@@ -160,10 +173,12 @@ export default class SlackNewTask extends Command {
       messages,
       day: whenDate,
       files: filesToCopy,
+      attachmentsRoot,
       captureSlug: path.basename(existing?.path ?? fileName, '.md'),
       output,
       signal: context.signal,
       transcriptRuns,
+      transcriptionOptions: runOptions ? { runOptions } : undefined,
     })
 
     // Classify the completed conversation, including inline speech. Explicit
@@ -201,13 +216,13 @@ export default class SlackNewTask extends Command {
       try {
         const value = `[${summary || ''}](${filePath})`
         dayDoc = dayDoc.setCompleteItem(key, value, { time: when.time, category })
-        await writeDay(dayDoc)
+        await writeDay(dayDoc, timeDir)
       } catch (err) {
         return CommandResult.error(err as Error, 'Failed to write day item')
       }
     }
 
-    await clearSavedVoiceTranscripts(transcriptRuns, output)
+    await clearSavedVoiceTranscripts(transcriptRuns, output, runOptions)
     if (!noEditor) {
       openEditor([{ file: path.join(ddfw.fullDir, filePath), line: data.split('\n').length }])
       await delay(500)
@@ -224,6 +239,7 @@ export default class SlackNewTask extends Command {
     rawArgs: Record<string, unknown>,
     tasks: CommandArgs<Params>['tasks'],
     output: { log: (msg: string) => void },
+    timeDir?: string,
   ) {
     const exportResult = await tasks.run('slack:cli:export', { link })
     if (!exportResult.ok || !exportResult.data) {
@@ -239,7 +255,7 @@ export default class SlackNewTask extends Command {
     const when = rawArgs.when
       ? args.when
       : data.message.timeLabel
-        ? await notebookTimeAt(data.message.timeLabel)
+        ? await notebookTimeAt(data.message.timeLabel, { timeDir })
         : args.when
 
     // Derive from/to

@@ -2,7 +2,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import colors from 'picocolors'
 import { AIChatTool } from '#commands/lib/AIChatTool.ts'
 import type { OutputHandler } from '#commands/lib/output/OutputHandler.ts'
-import { categoryComplete, Command, CommandResult, Flag } from '#commands/mod.ts'
+import { categoryComplete, Command, CommandPlatform, CommandResult, Flag } from '#commands/mod.ts'
 import type { CommandArgs, CommandDescription, InferParams } from '#commands/mod.ts'
 import { openEditor } from '#lib/shell/openEditor.ts'
 import slugify from '#lib/string/slugify.ts'
@@ -160,7 +160,9 @@ export default class DecisionsCreateTask extends Command {
     )
 
     // A decision made earlier is dated, filed and logged on the day it was made
-    const today = await fetchNow()
+    const decisionsDir = context.config?.DIR_DECISIONS
+    const timeDir = context.config?.DIR_TIME
+    const today = await fetchNow({ timeDir })
     let now = today
     if (args.when?.trim()) {
       const moment = parseDecisionMoment(args.when)
@@ -173,7 +175,7 @@ export default class DecisionsCreateTask extends Command {
       // That day's own timezone, as decisions:decide --when uses; a day with no file takes today's
       let timezone = today.timezone
       try {
-        timezone = (await readDay(moment.plainDate)).timezone
+        timezone = (await readDay(moment.plainDate, timeDir)).timezone
       } catch {
         // No day file for that date
       }
@@ -182,22 +184,25 @@ export default class DecisionsCreateTask extends Command {
 
     let written
     try {
-      written = await writeDecision({
-        name: finalName,
-        title,
-        context: args.context,
-        desiredOutcomes: args.desiredOutcomes,
-        record: args.record?.trim() || undefined,
-        target,
-        decision,
-        inForce: args.inForce,
-        firstStep: args.firstStep?.trim() || undefined,
-        tags: enriched.tags,
-        rel: enriched.rel,
-        now,
-        recorded: today.plainDateTime.plainDate,
-        category,
-      })
+      written = await writeDecision(
+        {
+          name: finalName,
+          title,
+          context: args.context,
+          desiredOutcomes: args.desiredOutcomes,
+          record: args.record?.trim() || undefined,
+          target,
+          decision,
+          inForce: args.inForce,
+          firstStep: args.firstStep?.trim() || undefined,
+          tags: enriched.tags,
+          rel: enriched.rel,
+          now,
+          recorded: today.plainDateTime.plainDate,
+          category,
+        },
+        { decisionsDir, timeDir },
+      )
     } catch (err) {
       if (err instanceof SlugCollisionError) {
         return CommandResult.fail(`${err.message} — pass a different name.`)
@@ -210,7 +215,7 @@ export default class DecisionsCreateTask extends Command {
       output.log(colors.yellow(`Warning: Could not add day item: ${written.dayItemWarning}`))
     }
 
-    if (!args.noEditor) {
+    if (!args.noEditor && context.platform === CommandPlatform.Console) {
       try {
         openEditor([{ file: written.file, line: written.markdown.split('\n').length }])
         await delay(500)

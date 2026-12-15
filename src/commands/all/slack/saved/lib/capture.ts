@@ -187,6 +187,7 @@ export async function openInSlack(
   rows: LaterCaptureRow[],
   output: OutputHandler,
   context: LaterRowContext = {},
+  delayMs = 500,
 ): Promise<void> {
   if (rows.length === 0) return
   output.log('')
@@ -194,6 +195,6 @@ export async function openInSlack(
   for (const [index, row] of rows.entries()) {
     await runCommand('open', [row.link])
     for (const line of renderLaterRow(row, index, context)) output.log(line)
-    await delay(500)
+    if (delayMs > 0) await delay(delayMs)
   }
 }

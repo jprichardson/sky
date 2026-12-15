@@ -1,25 +1,13 @@
-import { spawnSync } from 'node:child_process'
+import { PassThrough } from 'node:stream'
 import { assert, test } from '#test'
+import { readMultiline } from './readMultiline.ts'
 
-const reader = new URL('./readMultiline.ts', import.meta.url).href
-
-function readAnswer(input: string): string | null {
-  const child = spawnSync(
-    process.execPath,
-    [
-      '--eval',
-      String.raw`import { readMultiline } from ${JSON.stringify(reader)};
-       const answer = await readMultiline('Describe the outcome');
-       process.stdout.write('\nANSWER:' + JSON.stringify(answer));`,
-    ],
-    { input, encoding: 'utf8', timeout: 5000 },
-  )
-  if (child.error) throw child.error
-  if (child.status !== 0) throw new Error(child.stderr || `Reader exited with ${child.status}`)
-  const marker = '\nANSWER:'
-  const start = child.stdout.lastIndexOf(marker)
-  if (start < 0) throw new Error('Reader did not return an answer')
-  return JSON.parse(child.stdout.slice(start + marker.length)) as string | null
+async function readAnswer(text: string): Promise<string | null> {
+  const input = new PassThrough()
+  const output = new PassThrough()
+  const pending = readMultiline('Describe the outcome', undefined, { input, output })
+  input.end(text)
+  return pending
 }
 
 for (const { given, input, expected } of [
@@ -40,7 +28,7 @@ for (const { given, input, expected } of [
   { given: 'Ctrl+D after a completed line', input: 'Review Atlas\r\x04', expected: 'Review Atlas' },
   { given: 'Ctrl+C after typing', input: 'Review Atlas\x03', expected: null },
 ]) {
-  test(`multiline answer: ${given}`, () => {
-    assert({ given, should: 'return the complete answer or cancellation', actual: readAnswer(input), expected })
+  test(`multiline answer: ${given}`, async () => {
+    assert({ given, should: 'return the complete answer or cancellation', actual: await readAnswer(input), expected })
   })
 }

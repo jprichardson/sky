@@ -41,6 +41,7 @@ export default class EmailNewTask extends Command {
 
   async run({ args, context }: CommandArgs<Params>): Promise<CommandResult<Result>> {
     const { output } = context
+    const timeDir = context.config?.DIR_TIME
     const {
       from,
       to,
@@ -75,17 +76,17 @@ export default class EmailNewTask extends Command {
 
     const fileName = messageFileName(when, 'email', fileSlug)
 
-    const ddfw = new DayDirFileWriter(whenDate)
+    const ddfw = new DayDirFileWriter(whenDate, timeDir)
 
     const baseKey = `${when.time} > ${who} Email`
 
     // The email may land on a day that has no day file yet
-    await ensureDay(whenDate)
+    await ensureDay(whenDate, timeDir)
 
     // /Now captures share a minute. Only a matching thread (or an older
     // capture's follow ID) proves this is a re-capture; an unknown identity
     // must keep its own slot, even when the subject and participants agree.
-    let dayDoc = await readDay(whenDate)
+    let dayDoc = await readDay(whenDate, timeDir)
     let key = baseKey
     let existing = dayDoc.getCompleteItem(key, category)
     let existingDoc: EmailDocument | undefined
@@ -146,7 +147,7 @@ export default class EmailNewTask extends Command {
       const entrySubject = subject || summary || ''
       const value = `[${entrySubject}](${filePath})`
       dayDoc = dayDoc.setCompleteItem(key, value, { time: when.time, category })
-      await writeDay(dayDoc)
+      await writeDay(dayDoc, timeDir)
     } catch (err) {
       return CommandResult.error(err as Error, 'Failed to write day item')
     }

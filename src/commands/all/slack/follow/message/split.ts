@@ -50,16 +50,22 @@ export default class SlackFollowMessageSplitTask extends Command {
 
   async run({ args, context, tasks }: CommandArgs<Params>): Promise<CommandResult<Result>> {
     const { output } = context
+    const timeDir = context.config?.DIR_TIME
+    const activeDir = context.config?.DIR_STATE_FOLLOW_SLACK_ACTIVE ?? DIR_STATE_FOLLOW_SLACK_ACTIVE
+    const archiveDir = context.config?.DIR_STATE_FOLLOW_SLACK_ARCHIVE ?? DIR_STATE_FOLLOW_SLACK_ARCHIVE
+    const runOptions = context.config?.DIR_STATE
+      ? {
+          dir: path.join(context.config.DIR_STATE, 'transcript', 'runs'),
+          now: () => fetchNowSync({ timeDir }).plainDateTime.toString(),
+        }
+      : undefined
 
     // Resolve the link to channel + root ts, asking Slack only when the link
     // alone doesn't name its root (a bare reply p-link)
     let parsed = parseMessageLink(args.link)
     let identity = parsed ? { channel: parsed.channelId, rootTs: parsed.rootTs } : undefined
     const locate = async () =>
-      identity
-        ? ((await find(DIR_STATE_FOLLOW_SLACK_ACTIVE, identity)) ??
-          (await find(DIR_STATE_FOLLOW_SLACK_ARCHIVE, identity)))
-        : undefined
+      identity ? ((await find(activeDir, identity)) ?? (await find(archiveDir, identity))) : undefined
 
     let located = await locate()
     if (!located) {
@@ -106,12 +112,18 @@ export default class SlackFollowMessageSplitTask extends Command {
     }
     const data = exportResult.data
     // No conversation is saved here; retain recognition checkpoints for a later capture.
-    const messages = await prepareSlackVoiceTranscripts(captureMessages(data), { output, signal: context.signal })
+    const messages = await prepareSlackVoiceTranscripts(captureMessages(data), {
+      output,
+      signal: context.signal,
+      runOptions,
+    })
     const summary = (await summarizeSlackMessage(messages[0], messages.slice(1))) ?? 'Split conversation'
-    const when = data.message.timeLabel ? await notebookTimeAt(data.message.timeLabel) : fetchNowSync().plainDateTime
+    const when = data.message.timeLabel
+      ? await notebookTimeAt(data.message.timeLabel, { timeDir })
+      : fetchNowSync({ timeDir }).plainDateTime
     const lastReplyLabel = data.thread?.replies.at(-1)?.timeLabel
-    const lastActivity = lastReplyLabel ? await notebookTimeAt(lastReplyLabel) : when
-    const now = fetchNowSync().plainDateTime
+    const lastActivity = lastReplyLabel ? await notebookTimeAt(lastReplyLabel, { timeDir }) : when
+    const now = fetchNowSync({ timeDir }).plainDateTime
 
     const split = Follow.create({
       source: 'Slack',
@@ -125,10 +137,7 @@ export default class SlackFollowMessageSplitTask extends Command {
     })
     const channelSlug = slugify(data.channelName || data.channelId, { preserveCase: true })
     const summarySlug = slugify(summary, { preserveCase: true, suggestedLength: 40 })
-    const splitPath = path.join(
-      DIR_STATE_FOLLOW_SLACK_ACTIVE,
-      `${when.plainDate.toString()}_slack_${channelSlug}_${summarySlug}.yaml`,
-    )
+    const splitPath = path.join(activeDir, `${when.plainDate.toString()}_slack_${channelSlug}_${summarySlug}.yaml`)
     await outputFile(splitPath, split.toYaml())
 
     output.log('')

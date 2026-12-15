@@ -1,16 +1,19 @@
+import OpenAI from 'openai'
 import sharp from 'sharp'
 import { assert, test } from '#test'
 import type { DrawingRequest } from './drawing/mod.ts'
 import { drawingScene, drawingStar, solidStyle } from './drawing/testHelpers.ts'
+import { prepareImageEdit } from './edit.ts'
+import { imageFailureMessage, ImageStageError } from './failure.ts'
 import { finishImageEdit } from './finish.ts'
 import { passedReview, testMaskPlan, testRegion } from './imageEditTestHelpers.ts'
 import { imageCanvas, maskFromPlan } from './mask.ts'
 import type { MaskedImageEdit } from './mask.ts'
 import type { MixedImagePlan } from './mixed.ts'
 import { IMAGE_MODELS, validateSize } from './options.ts'
-import type { ImageMethod, ImageSelection } from './preflight.ts'
-import type { ImageReference } from './references.ts'
-import type { ImageRenderRequest } from './render.ts'
+import { selectImageSettings, type ImageMethod, type ImageSelection } from './preflight.ts'
+import { prepareReferenceImage, type ImageReference } from './references.ts'
+import { renderImages, type ImageRenderRequest } from './render.ts'
 import type { ImageEditAssessment } from './review.ts'
 import { runImageWorkflow } from './workflow.ts'
 import type { ImageWorkflowDependencies } from './workflow.ts'
@@ -751,5 +754,482 @@ test('Mixed surface repainting keeps the full prepared panel instead of narrowin
       0,
       Array.from({ length: 2 }, () => ({ fullPanel: true, outsideFixed: true, protectedDamage: 0, maskFixed: true })),
     ],
+  })
+})
+
+function noAdditionalModels(calls: string[]): Partial<ImageWorkflowDependencies> {
+  const unexpected = (name: string) => async () => {
+    calls.push(name)
+    throw new Error(`Unexpected ${name} call.`)
+  }
+  return {
+    assessImage: unexpected('review'),
+    finishImageEdit: unexpected('masked review'),
+    refineImageMask: unexpected('mask refinement'),
+    planDrawing: unexpected('drawing planner'),
+    planMixedImage: unexpected('mixed planner'),
+  }
+}
+
+async function rgbPixels(color: string, width = 48, height = 64): Promise<Buffer> {
+  return sharp({ create: { width, height, channels: 3, background: color } })
+    .png({ compressionLevel: 1 })
+    .toBuffer()
+}
+
+test('Direct image generation and photo editing send full prompts/references without SVG or review stages', async () => {
+  const diagramPrompt = 'Create an Atlas hub-and-spoke diagram with violet hub and navy background.'
+  const generated = await rgbPixels('#5544aa')
+  const diagramRequests: Request[] = []
+  const diagramExtra: string[] = []
+  const selected = await selectImageSettings({ prompt: diagramPrompt, refs: [], count: 1 }, async () => ({
+    layout: 'landscape',
+    intent: 'create',
+    complexity: 'complex',
+    model: 'sunburst',
+    quality: 'xhigh',
+    reason: 'A polished composition with precise labels.',
+    method: 'drawing',
+  }))
+  const diagramClient = new OpenAI({
+    apiKey: 'mock-api-key',
+    baseURL: 'https://example.com/v1',
+    maxRetries: 0,
+    fetch: async (url, init) => {
+      diagramRequests.push(new Request(url, init))
+      return Response.json({ data: [{ b64_json: generated.toString('base64') }] })
+    },
+  })
+  const [diagramResult] = await runImageWorkflow(
+    { prompt: diagramPrompt, selection: selected, refs: [], count: 1 },
+    { ...noAdditionalModels(diagramExtra), renderImages: (request) => renderImages(request, diagramClient) },
+  )
+  const diagramBody = await diagramRequests[0]!.json()
+
+  const photoPrompt = 'Repaint the blue test vase green.'
+  const original = await sharp(await rgbPixels('#2255bb', 96, 128))
+    .jpeg()
+    .toBuffer()
+  const reference = await prepareReferenceImage(original, 'synthetic-vase.jpeg')
+  const photoGenerated = await rgbPixels('#337744', 48, 64)
+  const photoExtra: string[] = []
+  const photoRequests: Request[] = []
+  const prepared = await prepareImageEdit(
+    { prompt: photoPrompt, refs: [reference], intent: 'preserve_photo', method: 'image', complexity: 'complex' },
+    async () => {
+      photoExtra.push('mask planner')
+      throw new Error('Default photograph editing must not plan a mask.')
+    },
+  )
+  const photoClient = new OpenAI({
+    apiKey: 'mock-api-key',
+    baseURL: 'https://example.com/v1',
+    maxRetries: 0,
+    fetch: async (url, init) => {
+      if (url === 'data:,') return new Response('')
+      photoRequests.push(new Request(url, init))
+      return Response.json({ data: [{ b64_json: photoGenerated.toString('base64') }] })
+    },
+  })
+  const [photoResult] = await runImageWorkflow(
+    { prompt: photoPrompt, selection: selection('image', 'preserve_photo'), refs: [reference], count: 1, ...prepared },
+    { ...noAdditionalModels(photoExtra), renderImages: (request) => renderImages(request, photoClient) },
+  )
+  const form = await photoRequests[0]!.formData()
+  const uploads = form.getAll('image[]') as File[]
+  const upload = Buffer.from(await uploads[0]!.arrayBuffer())
+  const metadata = await sharp(upload).metadata()
+
+  assert({
+    given: 'a direct diagram creation and a default photographic edit',
+    should: 'route straight to OpenAI Images without SVG or review stages and preserve uploaded/returned bytes',
+    actual: {
+      diagram: [
+        diagramResult!.method,
+        new URL(diagramRequests[0]!.url).pathname,
+        diagramBody.prompt,
+        diagramBody.model,
+        diagramBody.quality,
+        diagramExtra,
+        generated.equals(Buffer.from(diagramResult!.data)),
+        diagramResult!.svg,
+        diagramResult!.review,
+      ],
+      photo: [
+        prepared,
+        new URL(photoRequests[0]!.url).pathname,
+        form.get('prompt'),
+        ['model', 'quality', 'size', 'n', 'output_format'].map((key) => form.get(key)),
+        form.get('mask'),
+        uploads.map((file) => [file.name, file.type]),
+        upload.equals(Buffer.from(reference.data)),
+        [metadata.width, metadata.height],
+        photoExtra,
+        photoGenerated.equals(Buffer.from(photoResult!.data)),
+        photoResult!.review,
+        photoResult!.attempts.stopped,
+      ],
+    },
+    expected: {
+      diagram: [
+        'image',
+        '/v1/images/generations',
+        diagramPrompt,
+        'gpt-image-2.6-sunburst',
+        'xhigh',
+        [],
+        true,
+        undefined,
+        undefined,
+      ],
+      photo: [
+        { size: '2448x3264' },
+        '/v1/images/edits',
+        photoPrompt,
+        ['gpt-image-2.6-sunburst', 'max', '2448x3264', '1', 'png'],
+        null,
+        [['synthetic-vase.png', 'image/png']],
+        true,
+        [96, 128],
+        [],
+        true,
+        undefined,
+        'completed',
+      ],
+    },
+  })
+})
+
+test('Direct batches, explicit attempt budgets, partial failures and cancellations behave predictably', async () => {
+  const generated = await rgbPixels('#5544aa')
+  const modelCalls: string[] = []
+  const counts: number[] = []
+  const batch = await runImageWorkflow(
+    { prompt: 'Create a purple test vase.', selection: selection('image', 'create'), refs: [], count: 3 },
+    {
+      ...noAdditionalModels(modelCalls),
+      renderImages: async (request) => {
+        counts.push(request.count)
+        return [{ data: generated, generated, generationPrompt: request.prompt }]
+      },
+    },
+  )
+
+  const reviewed: Array<[number, number, string, string | undefined]> = []
+  for (const maxAttempts of [1, 3]) {
+    let reviews = 0
+    const [result] = await runImageWorkflow(
+      {
+        prompt: 'Create an orange test vase.',
+        selection: selection('image', 'create'),
+        refs: [],
+        count: 1,
+        maxAttempts,
+      },
+      {
+        ...noAdditionalModels([]),
+        renderImages: async (request) => [{ data: generated, generated, generationPrompt: request.prompt }],
+        assessImage: async () => {
+          reviews++
+          return passedReview
+        },
+      },
+    )
+    reviewed.push([maxAttempts, reviews, result!.attempts.stopped, result!.review?.status])
+  }
+
+  let directRenders = 0
+  const partialDirect = await runImageWorkflow(
+    { prompt: 'Create a red test vase.', selection: selection('image', 'create'), refs: [], count: 3 },
+    {
+      ...noAdditionalModels([]),
+      renderImages: async (request) => {
+        if (++directRenders === 2) throw new Error('Synthetic provider failure.')
+        return [{ data: generated, generated, generationPrompt: request.prompt }]
+      },
+    },
+  )
+
+  let reviewedRenders = 0
+  const partialReviewed = await runImageWorkflow(
+    {
+      prompt: 'Create two orange tiles.',
+      refs: [],
+      selection: selection('image', 'create'),
+      count: 2,
+      maxAttempts: 1,
+      budgetMs: 5000,
+    },
+    {
+      renderImages: async () => {
+        if (++reviewedRenders === 2) throw new Error('Synthetic provider outage on image two')
+        return [{ data: generated, generated, generationPrompt: 'Create an orange tile.' }]
+      },
+      assessImage: async () => passedReview,
+    },
+  )
+
+  const cancelCounts: number[] = []
+  const cancelFailures: string[] = []
+  for (const cancelBefore of [true, false]) {
+    const controller = new AbortController()
+    const reason = new Error('Synthetic image cancellation.')
+    let renders = 0
+    if (cancelBefore) controller.abort(reason)
+    try {
+      await runImageWorkflow(
+        {
+          prompt: 'Create a green test vase.',
+          selection: selection('image', 'create'),
+          refs: [],
+          count: 2,
+          signal: controller.signal,
+        },
+        {
+          ...noAdditionalModels([]),
+          renderImages: async (request) => {
+            renders++
+            controller.abort(reason)
+            return [{ data: generated, generated, generationPrompt: request.prompt }]
+          },
+        },
+      )
+    } catch (error) {
+      cancelFailures.push((error as Error).message)
+    }
+    cancelCounts.push(renders)
+  }
+
+  assert({
+    given: 'multi-image batches, opt-in attempt budgets, mid-batch provider outages and cancellation',
+    should: 'skip review by default, honor explicit budgets, keep completed images and propagate cancellation',
+    actual: {
+      counts,
+      modelCalls,
+      batchStopped: batch.map((img) => [img.data === generated, img.review, img.attempts.stopped]),
+      reviewed,
+      partialDirect: [
+        directRenders,
+        partialDirect.length,
+        partialDirect[0]!.batchWarning?.includes('Created 1 of 3 images'),
+      ],
+      partialReviewed: [reviewedRenders, partialReviewed.length, !!partialReviewed[0]!.batchWarning],
+      cancelCounts,
+      cancelFailures,
+    },
+    expected: {
+      counts: [1, 1, 1],
+      modelCalls: [],
+      batchStopped: [
+        [true, undefined, 'completed'],
+        [true, undefined, 'completed'],
+        [true, undefined, 'completed'],
+      ],
+      reviewed: [
+        [1, 1, 'passed', 'passed'],
+        [3, 1, 'passed', 'passed'],
+      ],
+      partialDirect: [2, 1, true],
+      partialReviewed: [2, 1, true],
+      cancelCounts: [0, 1],
+      cancelFailures: ['Synthetic image cancellation.', 'Synthetic image cancellation.'],
+    },
+  })
+})
+
+test('Mixed overlay failures retain bounded artwork while explicit cancellation still propagates', async () => {
+  const canvas = { name: 'synthetic.png', mediaType: 'image/png' as const, data: await solid('#204080', 128, 128) }
+  const plan = {
+    ...testMaskPlan([testRegion(300, 300, 700, 700)], [testRegion(450, 450, 550, 550)]),
+    edges: 'hard' as const,
+  }
+  const mask = await maskFromPlan(plan, canvas)
+  const generationMask = await maskFromPlan({ ...plan, editRegions: plan.generationRegions }, canvas)
+  const edit: MaskedImageEdit = {
+    canvas,
+    plan,
+    mask,
+    generationMask,
+    complexity: 'simple',
+    description: 'Replace a tile and preserve the inset.',
+  }
+  const generated = await solid('#f07820', 128, 128)
+  const mixedPlan = async (): Promise<MixedImagePlan> => ({
+    artworkPrompt: 'Orange texture.',
+    drawingPrompt: 'Add READY.',
+    artworkScope: 'objects',
+    regenerateArtwork: true,
+    reason: 'Combine artwork and precise type.',
+  })
+
+  const [image] = await runImageWorkflow(
+    {
+      prompt: 'Replace the tile with textured orange artwork and add READY.',
+      refs: [canvas],
+      edit,
+      size: '128x128',
+      selection: selection('mixed', 'preserve_image'),
+      count: 1,
+      maxAttempts: 1,
+      budgetMs: 5000,
+    },
+    {
+      planMixedImage: mixedPlan,
+      renderImages: async () => [{ data: generated, generated, generationPrompt: 'Orange texture.' }],
+      refineImageMask: async () => generationMask,
+      planDrawing: async () => {
+        throw new Error('Synthetic overlay planner outage')
+      },
+    },
+  )
+  const source = await sharp(canvas.data).ensureAlpha().raw().toBuffer()
+  const output = await sharp(image!.data).ensureAlpha().raw().toBuffer()
+  const permission = await sharp(generationMask.data).extractChannel('alpha').raw().toBuffer()
+  let damaged = 0
+  for (let pixel = 0; pixel < permission.length; pixel++) {
+    if (
+      permission[pixel] === 255 &&
+      !source.subarray(pixel * 4, pixel * 4 + 4).equals(output.subarray(pixel * 4, pixel * 4 + 4))
+    )
+      damaged++
+  }
+  const at = (x: number, y: number) => [...output.subarray((y * 128 + x) * 4, (y * 128 + x) * 4 + 4)]
+
+  const controller = new AbortController()
+  let cancelMessage = ''
+  try {
+    await runImageWorkflow(
+      {
+        prompt: 'Create a mixed design.',
+        refs: [canvas],
+        edit,
+        size: '128x128',
+        selection: selection('mixed', 'preserve_image'),
+        count: 1,
+        maxAttempts: 1,
+        budgetMs: 5000,
+        signal: controller.signal,
+      },
+      {
+        planMixedImage: mixedPlan,
+        renderImages: async () => [{ data: generated, generated, generationPrompt: 'Orange texture.' }],
+        refineImageMask: async () => generationMask,
+        planDrawing: async () => {
+          controller.abort(new Error('Cancelled synthetic mixed design'))
+          controller.signal.throwIfAborted()
+          throw new Error('Unreachable')
+        },
+      },
+    )
+  } catch (error) {
+    cancelMessage = (error as Error).message
+  }
+
+  assert({
+    given: 'a mixed overlay planner outage vs explicit user cancellation after artwork generation',
+    should: 'preserve bounded artwork on planner error but propagate explicit cancellation',
+    actual: [
+      damaged,
+      at(30, 30),
+      at(64, 64),
+      image!.review?.status,
+      image!.attempts.stopped,
+      !!image!.artwork,
+      cancelMessage,
+    ],
+    expected: [
+      0,
+      [240, 120, 32, 255],
+      [32, 64, 128, 255],
+      'unavailable',
+      'generation_error',
+      true,
+      'Cancelled synthetic mixed design',
+    ],
+  })
+})
+
+test('Stage errors distinguish SVG planning, OpenAI generate/edit endpoints, and budget vs provider timeouts', async () => {
+  const timeout = new DOMException('The operation timed out.', 'TimeoutError')
+  let imageCalls = 0
+  let drawingFailure: unknown
+  try {
+    await runImageWorkflow(
+      { prompt: 'Draw an editable Atlas diagram.', selection: selection('drawing', 'create'), refs: [], count: 1 },
+      {
+        planDrawing: async () => {
+          throw timeout
+        },
+        renderImages: async () => {
+          imageCalls++
+          throw new Error('Unexpected image fallback')
+        },
+      },
+    )
+  } catch (error) {
+    drawingFailure = error
+  }
+  const drawingMessage = imageFailureMessage(drawingFailure, 'drawing', 15, false)
+
+  const providerErrors: Array<[string | undefined, boolean, boolean]> = []
+  for (const editing of [false, true]) {
+    const client = new OpenAI({
+      apiKey: 'mock-api-key',
+      maxRetries: 0,
+      fetch: async () => Response.json({ error: { message: 'Synthetic rate limit' } }, { status: 429 }),
+    })
+    let failure: unknown
+    try {
+      await renderImages(
+        {
+          prompt: 'Create a beautiful Atlas illustration.',
+          model: 'gpt-image-2.6-flare',
+          quality: 'high',
+          count: 1,
+          refs: editing ? [{ name: 'synthetic.png', mediaType: 'image/png', data: new Uint8Array([1]) }] : [],
+        },
+        client,
+      )
+    } catch (error) {
+      failure = error
+    }
+    providerErrors.push([
+      failure instanceof ImageStageError ? failure.stage : undefined,
+      failure instanceof Error && failure.cause instanceof OpenAI.RateLimitError,
+      imageFailureMessage(failure, 'image', 15, false).includes('Synthetic rate limit'),
+    ])
+  }
+
+  const timeoutFailure = new ImageStageError('image:generate', new OpenAI.APIConnectionTimeoutError())
+  const providerTimeoutMsg = imageFailureMessage(timeoutFailure, 'image', 15, false)
+  const budgetTimeoutMsg = imageFailureMessage(timeoutFailure, 'image', 15, true)
+
+  assert({
+    given: 'drawing timeouts, OpenAI rate limits on generate/edit, and provider vs request-budget timeouts',
+    should: 'preserve exact failure stages, SDK causes and honest timeout reporting',
+    actual: {
+      drawing: [
+        drawingFailure instanceof ImageStageError ? drawingFailure.stage : undefined,
+        drawingFailure instanceof Error ? drawingFailure.cause : undefined,
+        drawingMessage.includes('SVG drawing planning'),
+        drawingMessage.includes('No image was returned'),
+        drawingMessage.includes('15'),
+        imageCalls,
+      ],
+      providerErrors,
+      timeouts: [
+        providerTimeoutMsg.includes('15'),
+        budgetTimeoutMsg.includes('15-minute request budget expired'),
+        budgetTimeoutMsg.includes('OpenAI'),
+      ],
+    },
+    expected: {
+      drawing: ['drawing:plan', timeout, true, true, false, 0],
+      providerErrors: [
+        ['image:generate', true, true],
+        ['image:edit', true, true],
+      ],
+      timeouts: [false, true, true],
+    },
   })
 })

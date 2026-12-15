@@ -251,8 +251,8 @@ export default class NotesNewTask extends Command {
 
     if (context.platform === CommandPlatform.Console) {
       openEditor([{ file: path.join(ddfw.fullDir, filePath), line: data.split('\n').length }])
+      await delay(500)
     }
-    await delay(500)
 
     if (runKey) await clearTranscriptRun(runKey)
 

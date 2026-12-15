@@ -1,4 +1,5 @@
 import { assert, test } from '#test'
+import { PlainDate } from '#universal/dates/nbdt/mod.ts'
 import { generatePersonHierarchyPath } from './lib/create.ts'
 
 const fixtures = [
@@ -48,7 +49,7 @@ test('generatePersonHierarchyPath', () => {
 })
 
 test('generatePersonHierarchyPath - uses current year by default', () => {
-  const currentYear = new Date().getFullYear()
+  const currentYear = PlainDate.today().year
 
   assert({
     given: 'no year parameter provided',

@@ -42,7 +42,11 @@ function optionalText(value: unknown): value is string | null {
 }
 
 /** A bounded, model-free view of the service's existing notebook index. */
-export async function loadVoiceEntities(port: number, fetcher: VoiceEntityFetcher = fetch): Promise<VoiceEntities> {
+export async function loadVoiceEntities(
+  port: number,
+  fetcher: VoiceEntityFetcher = fetch,
+  timeoutMs = 1500,
+): Promise<VoiceEntities> {
   const result: VoiceEntities = {
     people: [],
     projects: [],
@@ -63,7 +67,7 @@ export async function loadVoiceEntities(port: number, fetcher: VoiceEntityFetche
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ query: text }),
-      signal: AbortSignal.timeout(1500),
+      signal: AbortSignal.timeout(timeoutMs),
     })
     if (!response.ok) throw new Error('Notebook service request failed')
     const payload: unknown = await response.json()
@@ -190,6 +194,7 @@ export async function loadVoiceEntities(port: number, fetcher: VoiceEntityFetche
 export async function loadLatestMeetings(
   port: number,
   fetcher: VoiceEntityFetcher = fetch,
+  timeoutMs = 1500,
 ): Promise<{ meetings: ContextEntry[]; unavailable?: string }> {
   try {
     const response = await fetcher(`http://localhost:${port}/graphql`, {
@@ -198,7 +203,7 @@ export async function loadLatestMeetings(
       body: JSON.stringify({
         query: `{ meetings(limit: ${MEETINGS_FETCHED}) {path date who summary medium when {datetime}} }`,
       }),
-      signal: AbortSignal.timeout(1500),
+      signal: AbortSignal.timeout(timeoutMs),
     })
     const payload: unknown = response.ok ? await response.json() : undefined
     const entries = record(payload) && record(payload.data) ? payload.data.meetings : undefined

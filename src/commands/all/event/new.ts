@@ -109,8 +109,8 @@ export default class EventNewTask extends Command {
 
     if (context.platform === CommandPlatform.Console) {
       openEditor([{ file: path.join(ddfw.fullDir, file), line: data.split('\n').length }])
+      await delay(500)
     }
-    await delay(500)
 
     if (runKey) await clearTranscriptRun(runKey)
 

@@ -112,13 +112,24 @@ export default class SlackFollowMessageTask extends Command {
 
   async run({ args, context, tasks, rawArgs }: CommandArgs<Params>): Promise<CommandResult<Result>> {
     const { output } = context
+    const baseDir = context.config?.DIR_BASE ?? DIR_BASE
+    const timeDir = context.config?.DIR_TIME
+    const activeDir = context.config?.DIR_STATE_FOLLOW_SLACK_ACTIVE ?? DIR_STATE_FOLLOW_SLACK_ACTIVE
+    const archiveDir = context.config?.DIR_STATE_FOLLOW_SLACK_ARCHIVE ?? DIR_STATE_FOLLOW_SLACK_ARCHIVE
+    const ledgerDirs = { active: activeDir, archive: archiveDir }
+    const runOptions = context.config?.DIR_STATE
+      ? {
+          dir: path.join(context.config.DIR_STATE, 'transcript', 'runs'),
+          now: () => fetchNowSync({ timeDir }).plainDateTime.toString(),
+        }
+      : undefined
     const { link, interval } = args
 
     // --check: answer "is this link already in the follow ledgers?" from the
     // registry alone — no Slack fetch, no capture, no follow.
     if (args.check) {
       const parsed = parseMessageLink(link)
-      const match = await findCapturedThread(link, parsed)
+      const match = await findCapturedThread(link, parsed, ledgerDirs)
       if (match) {
         output.log(`In registry (${match.ledger}): ${match.summary} (${match.fileName})`)
         return CommandResult.success({ file: match.path, followed: false, inRegistry: true, slackFiles: [] })
@@ -131,7 +142,7 @@ export default class SlackFollowMessageTask extends Command {
     // Validate --expires up front, before any Slack work
     let expires: PlainDateTime | undefined
     if (args.expires) {
-      expires = parseExpires(args.expires, fetchNowSync().plainDateTime)
+      expires = parseExpires(args.expires, fetchNowSync({ timeDir }).plainDateTime)
       if (!expires) {
         return CommandResult.fail(
           `Invalid --expires: "${args.expires}" (use a duration like 7d, or a datetime like 2026-07-20 09:00)`,
@@ -139,7 +150,7 @@ export default class SlackFollowMessageTask extends Command {
       }
     }
 
-    const refresh = { tasks, output, signal: context.signal, expires, noFollow: args.noFollow }
+    const refresh = { tasks, output, signal: context.signal, expires, noFollow: args.noFollow, activeDir }
 
     // 0. A thread captured before is brought up to date, never copied again.
     //    Identity is channel + root ts — never link strings, one thread wears
@@ -147,7 +158,7 @@ export default class SlackFollowMessageTask extends Command {
     //    A bare reply p-link only names its own ts, so it can pass here; the
     //    post-export check below catches it once Slack reveals the true root.
     if (!args.force) {
-      const dupe = await findCapturedThread(link, parseMessageLink(link))
+      const dupe = await findCapturedThread(link, parseMessageLink(link), ledgerDirs)
       if (dupe) return refreshCapturedThread(dupe, refresh)
     }
 
@@ -168,7 +179,7 @@ export default class SlackFollowMessageTask extends Command {
     // findByThreadRoot matches out of a stored ref.link.
     if (!args.force) {
       const rootTs = data.threadTs ?? data.messageTs
-      const owner = await findCapturedThread(link, { channelId: data.channelId, rootTs })
+      const owner = await findCapturedThread(link, { channelId: data.channelId, rootTs }, ledgerDirs)
       if (owner) return refreshCapturedThread(owner, refresh)
     }
 
@@ -176,7 +187,7 @@ export default class SlackFollowMessageTask extends Command {
     const when = rawArgs.when
       ? args.when
       : data.message.timeLabel
-        ? await notebookTimeAt(data.message.timeLabel)
+        ? await notebookTimeAt(data.message.timeLabel, { timeDir })
         : args.when
 
     // Speech must inform the summary before it becomes the follow and attachment folder name.
@@ -185,6 +196,7 @@ export default class SlackFollowMessageTask extends Command {
       output,
       signal: context.signal,
       runs: transcriptRuns,
+      runOptions,
     })
     const summary = (await summarizeSlackMessage(messages[0], messages.slice(1))) ?? 'Follow'
 
@@ -203,7 +215,7 @@ export default class SlackFollowMessageTask extends Command {
     // 3c. Smart split: if no --when AND root message is before today AND thread has replies,
     //     split messages across their actual days instead of lumping everything on one day.
     //     Today is the notebook's, so a thread from just before midnight stays whole on the open day.
-    const today = fetchNowSync().plainDateTime.plainDate
+    const today = fetchNowSync({ timeDir }).plainDateTime.plainDate
     const hasThread = data.thread && data.thread.replies.length > 0
     const shouldSmartSplit = !rawArgs.when && when.plainDate.toString() < today.toString() && hasThread
 
@@ -213,8 +225,8 @@ export default class SlackFollowMessageTask extends Command {
     // created on a quiet thread must not look freshly active, or backoff and
     // expiry anchor on a fiction.
     const lastReplyLabel = messages.at(-1)?.timeLabel
-    const lastActivity = lastReplyLabel ? await notebookTimeAt(lastReplyLabel) : when
-    const now = fetchNowSync().plainDateTime
+    const lastActivity = lastReplyLabel ? await notebookTimeAt(lastReplyLabel, { timeDir }) : when
+    const now = fetchNowSync({ timeDir }).plainDateTime
 
     // A follow that would be born expired is declined: a thread already quiet
     // past the inactivity window is an archive, not something to watch.
@@ -256,14 +268,14 @@ export default class SlackFollowMessageTask extends Command {
       if (!relPath) {
         return CommandResult.fail(`Failed to archive thread: ${slackResult.ok ? 'no file path' : slackResult.message}`)
       }
-      const ddfw = new DayDirFileWriter(when.plainDate)
+      const ddfw = new DayDirFileWriter(when.plainDate, timeDir)
       const timePath = `time/${ddfw.dayDir}/${relPath}`
       // Born-closed ledger record: every captured thread leaves a follow YAML,
       // so the already-captured check never needs to search the notebook itself
       const archived = candidate.addMessage(when.plainDate.toString(), toTimeRef(timePath)).updateStatus('closed')
-      const archivedPath = path.join(DIR_STATE_FOLLOW_SLACK_ARCHIVE, fileName)
+      const archivedPath = path.join(archiveDir, fileName)
       await outputFile(archivedPath, archived.toYaml())
-      await clearSavedVoiceTranscripts(transcriptRuns, output)
+      await clearSavedVoiceTranscripts(transcriptRuns, output, runOptions)
       return CommandResult.success({ file: archivedPath, followed: false, slackFiles: [timePath] })
     }
 
@@ -272,7 +284,7 @@ export default class SlackFollowMessageTask extends Command {
       type DayMsg = SlackCaptureMessage & { when: PlainDateTime }
       const allMessages: DayMsg[] = []
       for (const message of messages) {
-        allMessages.push({ ...message, when: await notebookTimeAt(message.timeLabel) })
+        allMessages.push({ ...message, when: await notebookTimeAt(message.timeLabel, { timeDir }) })
       }
 
       // Group by notebook date
@@ -328,7 +340,7 @@ export default class SlackFollowMessageTask extends Command {
         const relPath = slackResult.ok ? slackResult.data?.filePath : undefined
         if (!relPath) return CommandResult.fail(`Failed to capture ${dayStr}: ${slackResult.message ?? 'no file path'}`)
         if (relPath) {
-          const ddfw = new DayDirFileWriter(dayWhen.plainDate)
+          const ddfw = new DayDirFileWriter(dayWhen.plainDate, timeDir)
           const fullTimePath = `time/${ddfw.dayDir}/${relPath}`
           initialMessages.push({ date: dayStr, path: fullTimePath })
           output.log(`  ${dayStr}: ${relPath} (${dayMessages.length} message${dayMessages.length > 1 ? 's' : ''})`)
@@ -337,7 +349,7 @@ export default class SlackFollowMessageTask extends Command {
           // patch it onto the written file (same trick as follow:check)
           if (threadRel) {
             try {
-              const absPath = path.join(DIR_BASE, fullTimePath)
+              const absPath = path.join(baseDir, fullTimePath)
               const doc = MessageDocument.fromMarkdown(await readTextFile(absPath))
               await writeTextFile(
                 absPath,
@@ -352,7 +364,7 @@ export default class SlackFollowMessageTask extends Command {
 
       // The per-day writes ran with noEditor — open everything created for review
       if (initialMessages.length > 0 && !args.noEditor) {
-        openEditor(initialMessages.map((m) => ({ file: path.join(DIR_BASE, m.path) })))
+        openEditor(initialMessages.map((m) => ({ file: path.join(baseDir, m.path) })))
         await delay(500)
       }
     } else {
@@ -373,7 +385,7 @@ export default class SlackFollowMessageTask extends Command {
       if (!slackFilePath)
         return CommandResult.fail(`Failed to capture thread: ${slackResult.message ?? 'no file path'}`)
       if (slackFilePath) {
-        const ddfw = new DayDirFileWriter(when.plainDate)
+        const ddfw = new DayDirFileWriter(when.plainDate, timeDir)
         initialMessages = [{ date: when.plainDate.toString(), path: `time/${ddfw.dayDir}/${slackFilePath}` }]
       }
     }
@@ -399,10 +411,10 @@ export default class SlackFollowMessageTask extends Command {
     })
 
     // 5. Write follow YAML
-    const filePath = path.join(DIR_STATE_FOLLOW_SLACK_ACTIVE, fileName)
+    const filePath = path.join(activeDir, fileName)
 
     await outputFile(filePath, follow.toYaml())
-    await clearSavedVoiceTranscripts(transcriptRuns, output)
+    await clearSavedVoiceTranscripts(transcriptRuns, output, runOptions)
 
     // 6. Log success
     output.log('')

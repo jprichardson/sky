@@ -1,6 +1,6 @@
 import * as path from 'node:path'
 import colors from 'picocolors'
-import { ArgOrFlag, Command, CommandResult, Flag } from '#commands/mod.ts'
+import { ArgOrFlag, Command, CommandPlatform, CommandResult, Flag } from '#commands/mod.ts'
 import type { CommandArgs, CommandDescription, InferParams } from '#commands/mod.ts'
 import { saveMostImportant } from '#lib/mostImportant/store.ts'
 import type { MIDraft } from '#lib/mostImportant/types.ts'
@@ -129,7 +129,9 @@ export default class MiNewTask extends Command {
         crypto.randomUUID(),
         { tags: tags ?? undefined, rel: rel ?? undefined },
       )
-      openEditor([{ file: path.join(config.DIR_TIME, dayDir(whenDay), saved.file), line: 1 }])
+      if (context.platform === CommandPlatform.Console) {
+        openEditor([{ file: path.join(config.DIR_TIME, dayDir(whenDay), saved.file), line: 1 }])
+      }
       output.log(`\n  Successfully created ${saved.file}.\n`)
       return CommandResult.success(saved)
     }
@@ -145,7 +147,7 @@ export default class MiNewTask extends Command {
       // dir doesn't exist - intentionally ignored
     }
 
-    const ddfw = new DayDirFileWriter(whenDay)
+    const ddfw = new DayDirFileWriter(whenDay, config.DIR_TIME)
 
     let markdown = MostImportant.create(whenDay, { count, dependQuestions: depend, summary }).toMarkdown()
 
@@ -179,13 +181,15 @@ export default class MiNewTask extends Command {
     if (summary) {
       const dayItem = `MI/${count} -> [${summary}](most-important/${path.basename(filePath)})`
       // The MI may land on a day that has no day file yet
-      await ensureDay(whenDay)
-      let dayObj = await readDay(whenDay)
+      await ensureDay(whenDay, config.DIR_TIME)
+      let dayObj = await readDay(whenDay, config.DIR_TIME)
       dayObj = dayObj.addMostImportantItem(dayItem)
-      await writeDay(dayObj)
+      await writeDay(dayObj, config.DIR_TIME)
     }
 
-    openEditor([{ file: path.join(ddfw.fullDir, filePath), line: 13 }])
+    if (context.platform === CommandPlatform.Console) {
+      openEditor([{ file: path.join(ddfw.fullDir, filePath), line: 13 }])
+    }
 
     output.log(`\n  Successfully created ${filePath}.\n`)
 

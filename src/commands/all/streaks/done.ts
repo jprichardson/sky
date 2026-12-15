@@ -40,8 +40,10 @@ export default class StreaksDoneTask extends Command {
   async run({ args, context }: CommandArgs<Params>): Promise<CommandResult<Result>> {
     const { output } = context
     const { name, day } = args
+    const timeDir = context.config?.DIR_TIME
+    const streaksDir = context.config?.DIR_STREAKS
 
-    const loaded = await loadStreaks('active')
+    const loaded = await loadStreaks('active', streaksDir)
     const found = loaded.find(({ streak }) => streak.name === name)
 
     if (!found) {
@@ -51,8 +53,8 @@ export default class StreaksDoneTask extends Command {
     }
 
     // The day may have no day file yet
-    await ensureDay(day)
-    const dayModel = await readDay(day)
+    await ensureDay(day, timeDir)
+    const dayModel = await readDay(day, timeDir)
 
     const result = strikeStreakItem(dayModel, found.streak, day)
 
@@ -66,7 +68,7 @@ export default class StreaksDoneTask extends Command {
       return CommandResult.success({ changed: false, item: result.item })
     }
 
-    await writeDay(result.day)
+    await writeDay(result.day, timeDir)
 
     const counts = await computeStreakCounts([found.streak], day)
     const run = counts.get(found.streak.name) ?? 0

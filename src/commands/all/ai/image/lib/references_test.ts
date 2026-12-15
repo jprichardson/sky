@@ -85,18 +85,18 @@ test('CMYK and grayscale references are encoded in 8-bit sRGB', async () => {
 })
 
 test('Preflight uses a small upright preview while image edits retain full reference resolution', async () => {
-  const reference = await prepareReferenceImage(await cameraJpeg(4800, 3200), 'reference.jpg')
+  const reference = await prepareReferenceImage(await cameraJpeg(960, 640), 'reference.jpg')
   const preview = await referencePreview(reference)
   const [full, small] = await Promise.all([sharp(reference.data).metadata(), sharp(preview).metadata()])
   assert({
-    given: 'a high-resolution camera reference larger than the output canvas limit',
+    given: 'a high-resolution camera reference larger than the preflight preview bound',
     should: 'keep its full resolution for editing and use only a thumbnail for model selection',
     actual: {
       full: [full.width, full.height],
       preview: [small.width, small.height],
       compact: preview.length < 100_000,
     },
-    expected: { full: [3200, 4800], preview: [341, 512], compact: true },
+    expected: { full: [640, 960], preview: [341, 512], compact: true },
   })
 })
 

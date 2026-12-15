@@ -15,11 +15,12 @@ export default class DayTimezoneTask extends Command {
 
   async run({ context, tasks }: CommandArgs): Promise<CommandResult> {
     const { output } = context
+    const timeDir = context.config?.DIR_TIME
     const now = new PlainDate()
 
     // Today may have no day file yet
-    await ensureDay(now)
-    let dayModel = await readDay(now)
+    await ensureDay(now, timeDir)
+    let dayModel = await readDay(now, timeDir)
 
     const tzResult = await tasks.run('util:timezone')
     const tzIANA = tzResult.data?.iana
@@ -27,7 +28,7 @@ export default class DayTimezoneTask extends Command {
 
     dayModel = dayModel.setTimezone(tzIANA)
 
-    await writeDay(dayModel)
+    await writeDay(dayModel, timeDir)
 
     output.log(`\n  Set timezone:\n`)
     output.log(`    IANA: ${tzIANA}\n`)

@@ -2,7 +2,7 @@ import * as path from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import * as p from '@clack/prompts'
 import colors from 'picocolors'
-import { Arg, categoryComplete, Command, CommandResult, Flag } from '#commands/mod.ts'
+import { Arg, categoryComplete, Command, CommandPlatform, CommandResult, Flag } from '#commands/mod.ts'
 import type { CommandArgs, CommandDescription, InferParams } from '#commands/mod.ts'
 import { DIR_DECISIONS } from '#config'
 import { openEditor } from '#lib/shell/openEditor.ts'
@@ -43,15 +43,15 @@ interface PendingDecision {
 /**
  * Find all pending decisions in year/pending/ directories
  */
-async function findPendingDecisions(): Promise<PendingDecision[]> {
+async function findPendingDecisions(decisionsDir = DIR_DECISIONS): Promise<PendingDecision[]> {
   const pending: PendingDecision[] = []
 
-  if (!(await exists(DIR_DECISIONS))) {
+  if (!(await exists(decisionsDir))) {
     return pending
   }
 
   // Walk only pending directories: decisions/YYYY/pending/
-  for await (const entry of walk(DIR_DECISIONS, { exts: ['.md'], includeDirs: false })) {
+  for await (const entry of walk(decisionsDir, { exts: ['.md'], includeDirs: false })) {
     if (entry.name === '.gitkeep') continue
     if (!entry.path.includes('/pending/')) continue
 
@@ -76,12 +76,12 @@ async function findPendingDecisions(): Promise<PendingDecision[]> {
 /**
  * Find a specific pending decision by name
  */
-async function findPendingDecision(name: string): Promise<PendingDecision | null> {
-  if (!(await exists(DIR_DECISIONS))) {
+async function findPendingDecision(name: string, decisionsDir = DIR_DECISIONS): Promise<PendingDecision | null> {
+  if (!(await exists(decisionsDir))) {
     return null
   }
 
-  for await (const entry of walk(DIR_DECISIONS, { exts: ['.md'], includeDirs: false })) {
+  for await (const entry of walk(decisionsDir, { exts: ['.md'], includeDirs: false })) {
     if (entry.name === '.gitkeep') continue
     if (!entry.path.includes('/pending/')) continue
 
@@ -124,13 +124,15 @@ export default class DecisionsDecideTask extends Command {
 
   async run({ args, context }: CommandArgs<Params>): Promise<CommandResult<Result>> {
     const { output } = context
+    const decisionsDir = context.config?.DIR_DECISIONS ?? DIR_DECISIONS
+    const timeDir = context.config?.DIR_TIME
     let { name, category, when } = args
 
     p.intro(colors.bold(colors.cyan('Decide')))
 
     // If no name provided, list pending decisions and let user pick
     if (!name) {
-      const pending = await findPendingDecisions()
+      const pending = await findPendingDecisions(decisionsDir)
 
       if (pending.length === 0) {
         output.log('No pending decisions found.')
@@ -155,7 +157,7 @@ export default class DecisionsDecideTask extends Command {
     }
 
     // Find the decision in pending/
-    const decision = await findPendingDecision(name)
+    const decision = await findPendingDecision(name, decisionsDir)
 
     if (!decision) {
       output.error(`Pending decision "${name}" not found.`)
@@ -172,12 +174,12 @@ export default class DecisionsDecideTask extends Command {
     }
 
     // Build the decided ZonedDateTime: from --when + day's TZ, or fetchNow()
-    const now = await fetchNow().catch(() => new ZonedDateTime())
+    const now = await fetchNow({ timeDir }).catch(() => new ZonedDateTime())
     let decidedAt: ZonedDateTime
     if (when) {
       const dayDate = when.plainDate
       try {
-        const dayDoc = await readDay(dayDate)
+        const dayDoc = await readDay(dayDate, timeDir)
         decidedAt = new ZonedDateTime(when, dayDoc.timezone)
       } catch {
         // Day file may not exist for that date; fall back to default TZ
@@ -204,7 +206,7 @@ export default class DecisionsDecideTask extends Command {
 
     const day = decidedAt.plainDateTime.plainDate
     const newPath = path.join(
-      DIR_DECISIONS,
+      decisionsDir,
       String(day.year),
       'decided',
       day.ymd.slice(5, 7),
@@ -217,21 +219,26 @@ export default class DecisionsDecideTask extends Command {
       return CommandResult.fail(`Could not save “${decision.title}”. ${(error as Error).message}`)
     }
     output.log(colors.green(`Decided: ${newPath}`))
-    const { dayItem, dayItemWarning } = await logDecision({
-      name: decision.name,
-      title: decision.title,
-      decision: decisionText,
-      category,
-      now: decidedAt,
-    })
+    const { dayItem, dayItemWarning } = await logDecision(
+      {
+        name: decision.name,
+        title: decision.title,
+        decision: decisionText,
+        category,
+        now: decidedAt,
+      },
+      timeDir,
+    )
     output.log(dayItemWarning ? colors.yellow(dayItemWarning) : colors.gray(`Added to ${category}: ${dayItem}`))
 
     // Open in editor
-    try {
-      openEditor([{ file: newPath }])
-      await delay(500)
-    } catch {
-      // Editor opening is best-effort
+    if (context.platform === CommandPlatform.Console) {
+      try {
+        openEditor([{ file: newPath }])
+        await delay(500)
+      } catch {
+        // Editor opening is best-effort
+      }
     }
 
     p.outro(colors.green(`Decision "${name}" marked as decided`))

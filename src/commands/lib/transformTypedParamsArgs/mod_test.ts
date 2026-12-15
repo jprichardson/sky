@@ -1,3 +1,4 @@
+import { z } from 'zod'
 import { assert, test } from '#test'
 import { PlainDateTime } from '#universal/dates/nbdt/mod.ts'
 import { aiEffortFlag } from '../aiParams.ts'
@@ -402,5 +403,33 @@ test('transformTypedParamsArgs still accepts the direct composition spelling', a
     should: 'set the flag as before',
     actual: result.noAutoRel,
     expected: true,
+  })
+})
+
+test('transformTypedParamsArgs preserves parse-returned arrays with custom schema and coerces with default string schema', async () => {
+  const customParams = {
+    types: Flag.string('Types', {
+      parse: (val) => val.split(',').map((s) => s.trim()) as unknown as string,
+      default: () => ['Mood'] as unknown as string,
+      schema: z.any() as z.ZodType<string>,
+    }),
+  }
+  const defaultParams = {
+    types: Flag.string('Types', {
+      parse: (val) => val.split(',').map((s) => s.trim()) as unknown as string,
+      default: () => ['Mood'] as unknown as string,
+    }),
+  }
+
+  const single = await transformTypedParamsArgs(customParams, { _: ['task'], types: 'Mood' })
+  const multi = await transformTypedParamsArgs(customParams, { _: ['task'], types: 'Health,Gratitude' })
+  const defaulted = await transformTypedParamsArgs(customParams, { _: ['task'] })
+  const coerced = await transformTypedParamsArgs(defaultParams, { _: ['task'], types: 'Mood' })
+
+  assert({
+    given: 'Flag.string with a parse hook returning string[] with z.any() vs default z.coerce.string()',
+    should: 'preserve arrays under custom schema for values and defaults, and coerce to string under default schema',
+    actual: [single.types, multi.types, defaulted.types, typeof coerced.types],
+    expected: [['Mood'], ['Health', 'Gratitude'], ['Mood'], 'string'],
   })
 })

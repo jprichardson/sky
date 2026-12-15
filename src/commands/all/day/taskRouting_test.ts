@@ -272,3 +272,28 @@ test('a failed scheduled destination leaves the CLI source unchanged', async () 
     })
   })
 })
+
+test('day:todo:add routes Personal and Professional categories to their respective day lists and schedules', async () => {
+  await withDayNotebook(async (notebook) => {
+    const { config } = notebook.context
+    for (const when of [TODAY, LATER]) {
+      for (const category of ['Personal', 'Professional'] as const) {
+        await new AddTodo().run({ ...notebook, args: { task: `Task-${category}`, category, when, link: undefined } })
+      }
+    }
+    const todayDoc = await readDay(TODAY, config.DIR_TIME)
+    const personalSched = await readTextFile(config.FILE_SCHEDULE_PERSONAL)
+    const proSched = await readTextFile(config.FILE_SCHEDULE_PROFESSIONAL)
+    assert({
+      given: 'Personal and Professional todos on today vs beyond seven days',
+      should: 'file each in its matching day list or category schedule',
+      actual: [
+        todayDoc.lists.find((l) => l.title === 'Personal Todos')?.items,
+        todayDoc.lists.find((l) => l.title === 'Professional Todos')?.items,
+        personalSched.includes('Task-Personal') && !personalSched.includes('Task-Professional'),
+        proSched.includes('Task-Professional') && !proSched.includes('Task-Personal'),
+      ],
+      expected: [['Task-Personal'], ['Task-Professional'], true, true],
+    })
+  })
+})

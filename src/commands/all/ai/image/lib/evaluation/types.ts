@@ -110,6 +110,8 @@ export interface ImageEvaluationRequest {
 export interface ImageEvaluationOptions {
   generate: (request: ImageEvaluationRequest) => Promise<ImageEvaluationOutput>
   caseIds?: string[]
+  /** Optional fixture loader override (defaults to createImageEvaluationFixture). */
+  createFixture?: (id: string) => Promise<ImageEvaluationFixture>
   maxAttemptsPerCase?: number
   maxTotalAttempts?: number
   maxDurationMs?: number

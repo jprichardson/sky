@@ -134,10 +134,11 @@ export async function prepareSlackVoiceTranscripts(
 export async function clearSavedVoiceTranscripts(
   runs: ReadonlySet<string>,
   output: { log: (message: string) => void },
+  runOptions?: TranscriptRunOptions,
 ): Promise<void> {
   for (const key of runs) {
     try {
-      await clearTranscriptRun(key)
+      await clearTranscriptRun(key, runOptions)
     } catch {
       output.log('  Could not clear a saved voice transcript checkpoint; it will expire automatically.')
     }

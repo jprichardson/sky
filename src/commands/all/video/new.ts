@@ -311,7 +311,7 @@ export default class VideoNewTask extends Command {
     const stem = videoFileStem({ medium: mediumValue, from, to, summary })
     const fileName = `${actionKindRel('video')}/${stem}.md`
 
-    const ddfw = new DayDirFileWriter(whenDate)
+    const ddfw = new DayDirFileWriter(whenDate, config.DIR_TIME)
 
     let entryWho = ''
     if (from && to) {
@@ -378,7 +378,7 @@ export default class VideoNewTask extends Command {
     }
     dayItemParts.push(mediumValue, '->', `[${summary || ''}](<${filePath}>)`)
     const dayItem = dayItemParts.join(' ')
-    await writeDayItems(whenDate, category, dayItem)
+    await writeDayItems(whenDate, category, dayItem, { timeDir: config.DIR_TIME })
 
     const fullPath = path.join(ddfw.fullDir, filePath)
 

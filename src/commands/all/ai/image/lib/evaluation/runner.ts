@@ -109,7 +109,7 @@ export async function runImageEvaluations(options: ImageEvaluationOptions): Prom
         result.stopReason = 'cost_limit'
         break
       }
-      fixture ??= await createImageEvaluationFixture(id)
+      fixture ??= await (options.createFixture ?? createImageEvaluationFixture)(id)
       const attemptStarted = performance.now()
       const record: ImageEvaluationAttempt = { attempt, latencyMs: 0 }
       let output: ImageEvaluationOutput | undefined

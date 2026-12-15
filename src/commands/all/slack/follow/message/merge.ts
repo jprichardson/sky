@@ -1,6 +1,7 @@
 import { unlink } from 'node:fs/promises'
 import * as path from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
+import type { TranscriptRunOptions } from '#commands/all/audio/transcript/lib/transcriptRun.ts'
 import { captureMessages, captureText, type SlackCaptureMessage } from '#commands/all/slack/lib/captureMessages.ts'
 import { consolidateFusedDocs } from '#commands/all/slack/lib/consolidateFusedDocs.ts'
 import { SLACK_ENRICH } from '#commands/all/slack/lib/enrich.ts'
@@ -15,7 +16,7 @@ import type { CommandTypesRegistry } from '#commands/lib/core/CommandTypesRegist
 import type { OutputHandler } from '#commands/lib/output/OutputHandler.ts'
 import { Arg, Command, CommandResult, Flag } from '#commands/mod.ts'
 import type { CommandArgs, CommandDescription, CommandService, InferParams } from '#commands/mod.ts'
-import { DIR_BASE, DIR_STATE_FOLLOW_SLACK_ACTIVE } from '#config'
+import { DIR_BASE, DIR_STATE_FOLLOW_SLACK_ACTIVE, DIR_STATE_FOLLOW_SLACK_ARCHIVE } from '#config'
 import { DayDirFileWriter } from '#lib/nbfs/mod.ts'
 import { autoRelMessage } from '#lib/notebook/enrich/autoRel.ts'
 import { autoTagMessage } from '#lib/notebook/enrich/autoTag.ts'
@@ -92,13 +93,24 @@ export default class SlackFollowMessageMergeTask extends Command {
 
   async run({ args, context, tasks }: CommandArgs<Params>): Promise<CommandResult<Result>> {
     const { output } = context
+    const baseDir = context.config?.DIR_BASE ?? DIR_BASE
+    const timeDir = context.config?.DIR_TIME
+    const activeDir = context.config?.DIR_STATE_FOLLOW_SLACK_ACTIVE ?? DIR_STATE_FOLLOW_SLACK_ACTIVE
+    const archiveDir = context.config?.DIR_STATE_FOLLOW_SLACK_ARCHIVE ?? DIR_STATE_FOLLOW_SLACK_ARCHIVE
+    const ledgerDirs = { active: activeDir, archive: archiveDir }
+    const runOptions = context.config?.DIR_STATE
+      ? {
+          dir: path.join(context.config.DIR_STATE, 'transcript', 'runs'),
+          now: () => fetchNowSync({ timeDir }).plainDateTime.toString(),
+        }
+      : undefined
     const links = [args.link1, args.link2, args.link3, args.link4].filter((l): l is string => Boolean(l))
 
     // 1. Resolve each link to the follow that owns it, or to a fresh export
     const owned = new Map<string, { path: string; ledger: 'active' | 'archive' }>()
     const fresh = new Map<string, { anchor: Record<string, string>; data: ExportData }>()
     for (const link of links) {
-      let owner = await findCapturedThread(link, parseMessageLink(link))
+      let owner = await findCapturedThread(link, parseMessageLink(link), ledgerDirs)
       if (!owner) {
         const exportResult = await tasks.run('slack:cli:export', { link })
         if (!exportResult.ok || !exportResult.data) {
@@ -106,7 +118,11 @@ export default class SlackFollowMessageMergeTask extends Command {
         }
         const data = exportResult.data
         // The link alone may not have named its root — re-check now that it has
-        owner = await findCapturedThread(link, { channelId: data.channelId, rootTs: data.threadTs ?? data.messageTs })
+        owner = await findCapturedThread(
+          link,
+          { channelId: data.channelId, rootTs: data.threadTs ?? data.messageTs },
+          ledgerDirs,
+        )
         if (!owner) {
           const anchor = {
             channel: data.channelId,
@@ -128,7 +144,7 @@ export default class SlackFollowMessageMergeTask extends Command {
         const existing = Follow.fromYaml(await readTextFile(p))
         if (existing.merged.length > 0) {
           const slug = path.basename(p).replace(/\.ya?ml$/, '')
-          const consolidated = await consolidateFusedDocs(existing, slug, { output })
+          const consolidated = await consolidateFusedDocs(existing, slug, { output, baseDir })
           await outputFile(p, consolidated.toYaml())
           output.log(`Already one conversation — docs consolidated: ${consolidated.summary}`)
           return CommandResult.success({ file: p, fused: 1, slackFiles: [] })
@@ -141,7 +157,14 @@ export default class SlackFollowMessageMergeTask extends Command {
     const slackFiles: string[] = []
     const follows: { follow: Follow; path: string }[] = []
     if (fresh.size > 0) {
-      const captured = await captureTogether([...fresh.values()], args.noEditor ?? false, tasks, output, context.signal)
+      const captured = await captureTogether(
+        [...fresh.values()],
+        args.noEditor ?? false,
+        tasks,
+        output,
+        context.signal,
+        { baseDir, timeDir, activeDir, runOptions },
+      )
       if (!captured.ok) return CommandResult.fail(captured.error)
       follows.push({ follow: captured.follow, path: captured.path })
       slackFiles.push(...captured.slackFiles)
@@ -192,9 +215,9 @@ export default class SlackFollowMessageMergeTask extends Command {
 
     // 4. Make the docs read as one conversation: same-day fragments combine
     //    into one file, every surviving doc carries the fused identity
-    const fusedPath = path.join(DIR_STATE_FOLLOW_SLACK_ACTIVE, path.basename(primary.path))
+    const fusedPath = path.join(activeDir, path.basename(primary.path))
     const slug = path.basename(fusedPath).replace(/\.ya?ml$/, '')
-    fused = await consolidateFusedDocs(fused, slug, { output })
+    fused = await consolidateFusedDocs(fused, slug, { output, baseDir })
 
     // 5. The fused record lives in the active ledger; the absorbed ones go away
     await outputFile(fusedPath, fused.toYaml())
@@ -220,13 +243,23 @@ async function captureTogether(
   tasks: CommandService,
   output: OutputHandler,
   signal?: AbortSignal,
+  paths?: {
+    baseDir: string
+    timeDir?: string
+    activeDir: string
+    runOptions?: TranscriptRunOptions
+  },
 ): Promise<{ ok: true; follow: Follow; path: string; slackFiles: string[] } | { ok: false; error: string }> {
+  const baseDir = paths?.baseDir ?? DIR_BASE
+  const timeDir = paths?.timeDir
+  const activeDir = paths?.activeDir ?? DIR_STATE_FOLLOW_SLACK_ACTIVE
+  const runOptions = paths?.runOptions
   fresh.sort((a, b) => (anchorTs(a.anchor) < anchorTs(b.anchor) ? -1 : 1))
   const earliest = fresh[0].data
   const transcriptRuns = new Set<string>()
   const messages = await prepareSlackVoiceTranscripts(
     fresh.flatMap((f) => captureMessages(f.data)).sort((a, b) => a.ts.localeCompare(b.ts)),
-    { output, signal, runs: transcriptRuns },
+    { output, signal, runs: transcriptRuns, runOptions },
   )
 
   // Summarize over the whole merged conversation, not just the first thread
@@ -235,8 +268,8 @@ async function captureTogether(
   const channel = earliest.channelName || earliest.channelId
   const to = resolveRecipient(earliest, from)
   const when = earliest.message.timeLabel
-    ? await notebookTimeAt(earliest.message.timeLabel)
-    : fetchNowSync().plainDateTime
+    ? await notebookTimeAt(earliest.message.timeLabel, { timeDir })
+    : fetchNowSync({ timeDir }).plainDateTime
 
   const channelSlug = slugify(channel, { preserveCase: true })
   const summarySlug = slugify(summary, { preserveCase: true, suggestedLength: 40 })
@@ -255,7 +288,7 @@ async function captureTogether(
   // Group by notebook day; one doc per day, chained like a smart split
   const byDay = new Map<string, { msgs: SlackCaptureMessage[]; when: PlainDateTime }>()
   for (const msg of messages) {
-    const msgWhen = msg.timeLabel ? await notebookTimeAt(msg.timeLabel) : when
+    const msgWhen = msg.timeLabel ? await notebookTimeAt(msg.timeLabel, { timeDir }) : when
     const day = msgWhen.plainDate.toString()
     if (!byDay.has(day)) byDay.set(day, { msgs: [], when: msgWhen })
     byDay.get(day)!.msgs.push(msg)
@@ -283,7 +316,7 @@ async function captureTogether(
     if (!relPath) {
       return { ok: false, error: `Failed to write ${day}: ${slackResult.ok ? 'no file path' : slackResult.message}` }
     }
-    const ddfw = new DayDirFileWriter(dayGroup.when.plainDate)
+    const ddfw = new DayDirFileWriter(dayGroup.when.plainDate, timeDir)
     const timePath = `time/${ddfw.dayDir}/${relPath}`
     written.push({ date: day, path: toTimeRef(timePath) })
     realPaths.push(timePath)
@@ -292,7 +325,7 @@ async function captureTogether(
     // rel is an array, which the slack:new string param can't carry — patch it on
     if (rel) {
       try {
-        const absPath = path.join(DIR_BASE, timePath)
+        const absPath = path.join(baseDir, timePath)
         const doc = MessageDocument.fromMarkdown(await readTextFile(absPath))
         await writeTextFile(absPath, new MessageDocument({ ...doc.yaml, rel }, doc.markdown).toMarkdown())
       } catch {
@@ -301,9 +334,9 @@ async function captureTogether(
     }
   }
 
-  const now = fetchNowSync().plainDateTime
+  const now = fetchNowSync({ timeDir }).plainDateTime
   const lastMsg = messages[messages.length - 1]
-  const lastActivity = lastMsg?.timeLabel ? await notebookTimeAt(lastMsg.timeLabel) : when
+  const lastActivity = lastMsg?.timeLabel ? await notebookTimeAt(lastMsg.timeLabel, { timeDir }) : when
   const follow = Follow.create({
     source: 'Slack',
     ref: fresh[0].anchor,
@@ -315,12 +348,12 @@ async function captureTogether(
     messages: written,
     status: 'active',
   })
-  const followPath = path.join(DIR_STATE_FOLLOW_SLACK_ACTIVE, fileName)
+  const followPath = path.join(activeDir, fileName)
   await outputFile(followPath, follow.toYaml())
-  await clearSavedVoiceTranscripts(transcriptRuns, output)
+  await clearSavedVoiceTranscripts(transcriptRuns, output, runOptions)
 
   if (realPaths.length > 0 && !noEditor) {
-    openEditor(realPaths.map((p) => ({ file: path.join(DIR_BASE, p) })))
+    openEditor(realPaths.map((p) => ({ file: path.join(baseDir, p) })))
     await delay(500)
   }
 

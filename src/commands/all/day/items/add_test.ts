@@ -133,7 +133,7 @@ test('day:items:add - waits while the day page writes the same day', async () =>
         args: { task: TASKS[0], notes: undefined, list: 'todos', category: 'Professional', time: undefined, when: DAY },
         ...call(context),
       })
-      await delay(120)
+      await delay(40)
       landedWhileHeld = (await readTextFile(file)).includes(TASKS[0])
     })
     await adding

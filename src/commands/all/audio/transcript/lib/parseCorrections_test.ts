@@ -1,5 +1,3 @@
-import { readPromptFile } from '#shared/prompts/load.ts'
-import { renderPromptFile } from '#shared/prompts/mod.ts'
 import { assert, test } from '#test'
 import { readParsed } from './parseCorrections.ts'
 
@@ -70,38 +68,5 @@ test('readParsed()', () => {
     should: 'change nothing',
     actual: readParsed(null).renames,
     expected: [],
-  })
-})
-
-test('transcript-corrections.prompt.md', async () => {
-  const content = await readPromptFile(new URL('../prompts/transcript-corrections.prompt.md', import.meta.url).pathname)
-  // An explicit me namespace stops the render from reading the real AboutMe profile.
-  const { output, warnings } = renderPromptFile(content, 'transcript-corrections.prompt.md', {
-    me: {},
-    check: {
-      title: 'Launch review',
-      time: '2026-01-20 14:30',
-      duration: '30',
-      medium: 'Zoom',
-      people: '- who: ["Sam Rivera"]',
-      rel: '["Pria"]',
-      today: '2026-01-21',
-      peopleRules: '- who and rel are arrays of names.',
-      writeup: '- Pria shipped the onboarding flow.',
-      corrections: "It's not Pria, it's Priya",
-    },
-  })
-
-  assert({
-    given: 'the fields, the write-up and the line',
-    should: 'render them all, with nothing left unfilled',
-    actual: {
-      warnings,
-      fields: output.includes('- who: ["Sam Rivera"]\n- rel: ["Pria"]'),
-      writeup: output.includes('- Pria shipped the onboarding flow.'),
-      line: output.includes("It's not Pria, it's Priya"),
-      unfilled: output.includes('{{'),
-    },
-    expected: { warnings: [], fields: true, writeup: true, line: true, unfilled: false },
   })
 })

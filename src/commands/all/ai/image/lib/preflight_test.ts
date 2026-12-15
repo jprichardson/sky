@@ -266,3 +266,117 @@ test('An invalid structured preflight decision fails instead of selecting an uns
   }
   assert({ given: 'an invalid model in the response', should: 'reject it', actual: failed, expected: true })
 })
+
+const graphicMethodDecision: ImageDecision = {
+  layout: 'landscape',
+  intent: 'preserve_image',
+  complexity: 'complex',
+  model: 'flare',
+  quality: 'medium',
+  reason: 'The diagram needs precise labels and geometry.',
+}
+const graphicMethodRequest: ImageSelectionRequest = {
+  prompt: 'Replace the middle diagram label with READY.',
+  refs: [new Uint8Array([1])],
+  count: 1,
+}
+
+test('Default and legacy auto requests use image generation even when a stale selector recommends SVG', async () => {
+  const observed: Array<[string, string, string, string]> = []
+  for (const method of [undefined, 'auto', 'image'] as const) {
+    for (const staleMethod of ['drawing', 'mixed'] as const) {
+      let suppliedMethod = ''
+      const selected = await selectImageSettings({ ...graphicMethodRequest, method }, async (input) => {
+        suppliedMethod = input.method ?? ''
+        return { ...graphicMethodDecision, method: staleMethod }
+      })
+      observed.push([selected.method, suppliedMethod, selected.layout, selected.quality])
+    }
+  }
+  assert({
+    given: 'precise graphics whose caller has not requested vector drawing or overlays',
+    should: 'enforce OpenAI image generation while retaining automatic layout and quality settings',
+    actual: observed,
+    expected: Array.from({ length: 6 }, () => ['image', 'image', 'landscape', 'medium']),
+  })
+})
+
+test('Explicit model, drawing/mixed method, photo quality rule and square fallback stay independent', async () => {
+  const image = await selectImageSettings(
+    { ...graphicMethodRequest, model: 'sunburst' },
+    async () => graphicMethodDecision,
+  )
+  const drawing = await selectImageSettings(
+    { ...graphicMethodRequest, model: 'sunburst', method: 'drawing' },
+    async () => graphicMethodDecision,
+  )
+  const mixed = await selectImageSettings(
+    { ...graphicMethodRequest, model: 'flare', method: 'mixed' },
+    async () => graphicMethodDecision,
+  )
+
+  let layoutCalls = 0
+  const explicitMethods: string[] = []
+  for (const method of ['drawing', 'mixed'] as const) {
+    const selected = await selectImageSettings(
+      { ...graphicMethodRequest, refs: [], method, model: 'flare', quality: 'low' },
+      async () => {
+        layoutCalls++
+        return graphicMethodDecision
+      },
+    )
+    explicitMethods.push(`${selected.method}/${selected.layout}/${selected.intent}`)
+  }
+
+  const photo = await selectImageSettings(graphicMethodRequest, async () => ({
+    ...graphicMethodDecision,
+    intent: 'preserve_photo',
+  }))
+  const vector = await selectImageSettings(
+    { ...graphicMethodRequest, method: 'drawing' },
+    async () => graphicMethodDecision,
+  )
+  const restyle = await selectImageSettings(graphicMethodRequest, async () => ({
+    ...graphicMethodDecision,
+    intent: 'transform',
+  }))
+  const fallback = await selectImageSettings(
+    { ...graphicMethodRequest, refs: [], method: 'auto', model: 'flare', quality: 'low' },
+    async () => {
+      throw new Error('No selector call expected')
+    },
+  )
+
+  assert({
+    given: 'explicit model/method combinations, photographic vs graphic preservation, and reference-free fallback',
+    should: 'honor each method and quality rule without unnecessary selector calls',
+    actual: {
+      modelMethod: [
+        [image.method, image.model],
+        [drawing.method, drawing.model],
+        [mixed.method, mixed.model],
+      ],
+      explicitLayout: [layoutCalls, explicitMethods],
+      qualityPromotion: [
+        [photo.method, photo.model, photo.quality],
+        [vector.method, vector.model, vector.quality],
+        [restyle.method, restyle.model, restyle.quality],
+      ],
+      fallback: [fallback.method, fallback.layout, fallback.intent, fallback.complexity],
+    },
+    expected: {
+      modelMethod: [
+        ['image', 'gpt-image-2.6-sunburst'],
+        ['drawing', 'gpt-image-2.6-sunburst'],
+        ['mixed', 'gpt-image-2.6-flare'],
+      ],
+      explicitLayout: [2, ['drawing/landscape/create', 'mixed/landscape/create']],
+      qualityPromotion: [
+        ['image', 'gpt-image-2.6-sunburst', 'max'],
+        ['drawing', 'gpt-image-2.6-flare', 'medium'],
+        ['image', 'gpt-image-2.6-flare', 'medium'],
+      ],
+      fallback: ['image', 'square', 'create', 'simple'],
+    },
+  })
+})

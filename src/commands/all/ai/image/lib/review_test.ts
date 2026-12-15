@@ -5,6 +5,7 @@ import { passedReview, testMaskPlan } from './imageEditTestHelpers.ts'
 import { maskFromPlan } from './mask.ts'
 import { imagePlanningModel } from './planningModel.ts'
 import { reviewImageEdit } from './review.ts'
+import { imageVisualFacts } from './visualFacts.ts'
 
 test('Visual review sees the source, raw generation, final composite and permitted workspace in a declared order', async () => {
   let body: Record<string, unknown> = {}
@@ -160,6 +161,43 @@ test('Mixed review labels and transmits actual raw artwork separately from compo
       previousAssessment,
       false,
       Array.from({ length: 6 }, () => ['input_image', 'high']),
+    ],
+  })
+})
+
+test('Visual facts classify transparent, fractional, opaque RGB pixels and reject undecodable bytes', async () => {
+  const pixels = Buffer.from([
+    0, 0, 0, 255, 0, 0, 0, 0, 120, 60, 30, 1, 120, 60, 30, 254, 255, 255, 255, 0, 255, 255, 255, 255, 255, 0, 0, 128, 0,
+    255, 0, 255,
+  ])
+  const mixed = await sharp(pixels, { raw: { width: 4, height: 2, channels: 4 } })
+    .png()
+    .toBuffer()
+  const opaque = await sharp({ create: { width: 7, height: 3, channels: 3, background: '#000000' } })
+    .png()
+    .toBuffer()
+  const clear = await sharp({
+    create: { width: 2, height: 5, channels: 4, background: { r: 255, g: 255, b: 255, alpha: 0 } },
+  })
+    .png()
+    .toBuffer()
+  let rejected = 0
+  for (const bad of [new Uint8Array(), new Uint8Array([1, 2, 3, 4])]) {
+    try {
+      await imageVisualFacts(bad)
+    } catch {
+      rejected++
+    }
+  }
+  assert({
+    given: 'RGBA, RGB, clear PNGs and undecodable byte arrays',
+    should: 'measure exact alpha categories and reject invalid images without fabricating facts',
+    actual: [await imageVisualFacts(mixed), await imageVisualFacts(opaque), await imageVisualFacts(clear), rejected],
+    expected: [
+      { width: 4, height: 2, transparentPixels: 2, fractionalAlphaPixels: 3, opaquePixels: 3 },
+      { width: 7, height: 3, transparentPixels: 0, fractionalAlphaPixels: 0, opaquePixels: 21 },
+      { width: 2, height: 5, transparentPixels: 10, fractionalAlphaPixels: 0, opaquePixels: 0 },
+      2,
     ],
   })
 })

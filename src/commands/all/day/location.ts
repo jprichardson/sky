@@ -74,11 +74,12 @@ export default class DayLocationTask extends Command {
 
     // Update day document
     const targetDay = day ?? PlainDate.today()
+    const timeDir = context.config?.DIR_TIME
     // The day may have no day file yet
-    await ensureDay(targetDay)
-    let dayModel = await readDay(targetDay)
+    await ensureDay(targetDay, timeDir)
+    let dayModel = await readDay(targetDay, timeDir)
     dayModel = dayModel.setLocation(placePath)
-    await writeDay(dayModel)
+    await writeDay(dayModel, timeDir)
 
     output.log(`Set location: ${placePath}`)
 
