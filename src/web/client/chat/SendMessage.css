@@ -1,0 +1,301 @@
+.sky-send {
+  display: inline-flex;
+  align-items: center;
+  margin-inline-start: auto;
+  min-width: 0;
+  max-width: 100%;
+  gap: 4px;
+  font-size: 15px;
+  font-weight: 550;
+}
+
+.sky-send-service,
+.sky-send-target {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  height: 38px;
+  padding-inline: 14px;
+  border-radius: var(--sky-action-radius);
+  font: inherit;
+  white-space: nowrap;
+  transition: background-color 150ms ease;
+}
+
+.sky-send-service {
+  min-width: 0;
+  color: var(--sky-text-2);
+}
+
+.sky-send-service:hover,
+.sky-send-service[aria-expanded='true'],
+.sky-send-menu .mantine-Menu-item:hover,
+.sky-send-menu .mantine-Menu-item[data-hovered],
+.sky-send-row:is(:hover, :focus-visible) {
+  background: var(--sky-s2);
+}
+
+.sky-send-name {
+  max-width: 165px;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+
+.sky-send-service > svg {
+  flex-shrink: 0;
+  color: var(--sky-dim);
+}
+
+.sky-send-target {
+  position: relative;
+  flex-shrink: 0;
+  color: var(--sky-action-primary-text);
+  background: var(--sky-action-primary);
+  padding-inline-start: 17px;
+}
+.sky-send-target[aria-busy='true'] > :not(.sky-send-loading) {
+  visibility: hidden;
+}
+.sky-send-loading {
+  position: absolute;
+}
+.sky-send-target:hover,
+.sky-send-target[aria-expanded='true'] {
+  background: var(--sky-action-primary-hover);
+}
+.sky-send :disabled,
+.sky-send-row:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+.sky-send button:focus-visible,
+.sky-send-row:focus-visible {
+  outline: 2px solid var(--sky-action-focus);
+  outline-offset: 1px;
+}
+
+:is(.sky-send-service, .sky-send-menu, .sky-send-title) .sky-nr-icon,
+:is(.sky-send-service, .sky-send-menu, .sky-send-title) .sky-nr-icon > svg {
+  display: block;
+  flex-shrink: 0;
+  width: 18px;
+  height: 18px;
+  align-self: center;
+  margin: 0;
+}
+
+.sky-send-menu {
+  background: var(--sky-card);
+  color: var(--sky-text);
+  border: 1px solid var(--sky-border-soft);
+  box-shadow:
+    0 8px 34px rgba(20, 29, 44, 0.13),
+    0 1px 4px rgba(20, 29, 44, 0.05);
+  padding: 7px;
+  max-width: calc(100vw - 24px);
+  max-height: min(480px, 75dvh);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  overflow-wrap: anywhere;
+  font-size: 16px;
+}
+
+.sky-send-menu .mantine-Menu-item,
+.sky-send-row,
+.sky-send-off {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  min-height: 44px;
+  padding: 9px 12px;
+  gap: 12px;
+  font-size: inherit;
+  color: inherit;
+  line-height: 1.35;
+  border-radius: var(--mantine-radius-md);
+}
+.sky-send-row > span:not(.sky-nr-icon) {
+  flex: 1;
+}
+.sky-send-row small,
+.sky-send-menu p,
+.sky-send-off {
+  font-size: 14px;
+  color: var(--sky-text-2);
+}
+
+.sky-send-row small {
+  display: block;
+}
+.sky-send-menu p {
+  margin: 10px 12px;
+}
+.sky-send-menu .sky-send-icon {
+  color: var(--sky-text-2);
+  flex-shrink: 0;
+}
+.sky-send-back {
+  font-weight: 600;
+  color: var(--sky-action-primary);
+}
+
+.sky-send-search,
+.sky-send-off {
+  border-top: 1px solid var(--sky-border-soft);
+  margin-top: 4px;
+  padding-top: 4px;
+  border-radius: 0;
+}
+
+.sky-send-off {
+  padding-block: 12px 8px;
+  gap: 8px;
+}
+.sky-send-off a {
+  margin-inline-start: auto;
+}
+.sky-send-menu a,
+.sky-send-result a,
+.sky-writing-draft .sky-writing-receipt a {
+  color: var(--sky-action-primary);
+  text-decoration: none;
+  font-weight: 550;
+}
+.sky-send-menu a:hover,
+.sky-send-result a:hover,
+.sky-writing-receipt a:hover {
+  text-decoration: underline;
+}
+.sky-send-menu input {
+  font-size: 16px;
+  color: var(--sky-text);
+}
+.sky-send-search input {
+  padding-inline: 42px 28px;
+}
+.sky-send-search .mantine-Input-section[data-position='left'] {
+  width: 42px;
+}
+.sky-send-result,
+.sky-writing-receipt {
+  width: 100%;
+  font-size: 15px;
+  padding: 4px 10px;
+  overflow-wrap: anywhere;
+}
+.sky-send-result {
+  grid-column: 1 / -1;
+}
+.sky-send-result[role='alert'] {
+  color: var(--sky-action-danger);
+}
+.sky-send-result[role='alert'] a {
+  display: block;
+}
+
+.sky-send-review,
+.sky-send-review-body {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.sky-send-review:not([data-full-screen]) {
+  max-height: var(--sky-dialog-max-height);
+}
+.sky-send-review-body {
+  flex: 1 1 auto;
+  overflow: hidden;
+}
+.sky-send-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+}
+.sky-send-title .sky-nr-icon,
+.sky-send-title .sky-nr-icon > svg {
+  width: 24px;
+  height: 24px;
+}
+.sky-send-scroll {
+  flex: 1;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding-inline: var(--sky-dialog-padding);
+  overflow-wrap: anywhere;
+}
+.sky-send-address {
+  display: grid;
+  gap: 6px;
+  padding-bottom: 20px;
+  border-bottom: 1px solid var(--sky-border-soft);
+  margin-bottom: 20px;
+  font-size: 16px;
+  line-height: 1.45;
+}
+.sky-send-address div {
+  padding-left: 78px;
+}
+.sky-send-address span {
+  float: left;
+  margin-left: -78px;
+  color: var(--sky-text-2);
+}
+.sky-send-address small {
+  color: var(--sky-text-2);
+}
+.sky-send-source {
+  font-size: 15px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+}
+.sky-send-message {
+  font-size: var(--sky-content-font-size);
+  line-height: 1.55;
+}
+.sky-send-message > :first-child {
+  margin-top: 0;
+}
+.sky-send-message > :last-child {
+  margin-bottom: 0;
+}
+.sky-send-review .sky-send-footer,
+.sky-send-footer > div {
+  display: flex;
+  align-items: center;
+  flex-direction: row;
+  gap: 8px;
+}
+.sky-send-footer {
+  flex-wrap: wrap;
+}
+.sky-send-footer > div {
+  margin-inline-start: auto;
+}
+.sky-send-footer > .sky-button {
+  padding-inline: 0;
+  color: var(--sky-text-2);
+}
+@container writing-draft (max-width: 640px) {
+  .sky-send-service,
+  .sky-send-target {
+    min-height: 44px;
+    padding-inline: 10px;
+  }
+}
+@container writing-draft (max-width: 420px) {
+  .sky-send-name {
+    display: none;
+  }
+  .sky-send-service,
+  .sky-send-target {
+    padding-inline: 8px;
+    gap: 5px;
+  }
+}
+@media (max-width: 600px) {
+  .sky-send-footer > div .sky-button {
+    padding-inline: 12px;
+    min-height: 44px;
+  }
+}

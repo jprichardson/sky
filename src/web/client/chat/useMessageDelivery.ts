@@ -1,0 +1,175 @@
+import { useEffect, useRef, useState } from 'react'
+import type { SlackSuggestion } from '#commands/all/slack/read/lib/targets.ts'
+import { addressLabel, emailDraftParts, sameRecipients } from '#lib/messaging/email.ts'
+import type { Destination, Review } from '#lib/messaging/send.ts'
+import { currentDraftVersion, type WritingDraftView } from '#lib/writingVoice/draftTypes.ts'
+import type { EmailForm } from './emailRecipients.ts'
+
+type Action = 'send' | 'save-slack-draft' | 'save-gmail-draft'
+type Preview = { approvalId: string; review: Review; action: Action }
+export type Recipient = Omit<SlackSuggestion, 'kind'> & { kind: Destination['kind']; lookup?: boolean }
+type Result = { message: string; url?: string; error?: boolean }
+type Delivery = {
+  draftId: string
+  savedId?: string
+  revision: number
+  pending?: string
+  preview?: Preview
+  result?: Result
+}
+
+export function draftPath(chatId: string, draftId: string) {
+  return `/chat/${encodeURIComponent(chatId)}/drafts/${encodeURIComponent(draftId)}`
+}
+
+function matchesSlack(recipient: Recipient | undefined, review: Extract<Review, { provider: 'slack' }>) {
+  if (!recipient) return false
+  if (recipient.kind === 'self') return review.targetId === review.senderId
+  // For a DM the picker can know the D… conversation while the review names the verified U… user.
+  return (
+    !recipient.lookup &&
+    recipient.label === review.label &&
+    (recipient.id === review.targetId || (recipient.kind === 'dm' && recipient.id.startsWith('D')))
+  )
+}
+
+// The first provider write can replace a provisional card with its saved id while the request is still in flight.
+export function useMessageDelivery(chatId: string, initialEmail: (draft: WritingDraftView) => EmailForm) {
+  const [state, setState] = useState<Delivery>()
+  // An explicit choice belongs to the draft, even when a new version moves its editor to another reply.
+  const [services, setServices] = useState(() => new Map<string, string>())
+  const active = useRef<AbortController | null>(null)
+  useEffect(() => {
+    setState(undefined)
+    setServices(new Map())
+    return () => {
+      active.current?.abort()
+      active.current = null
+    }
+  }, [chatId])
+
+  async function run(
+    draft: WritingDraftView,
+    choice?: {
+      recipient?: Recipient
+      destination: Destination
+      saveDraft: boolean
+      sender: string
+      workspace?: string | null
+    },
+  ) {
+    if (active.current) return
+    const prior = state?.draftId === draft.id || state?.savedId === draft.id ? state : undefined
+    const base = { draftId: draft.id, revision: draft.revision, savedId: prior?.savedId }
+    const controller = new AbortController()
+    active.current = controller
+    const update = (change: Partial<Delivery>) => {
+      if (!controller.signal.aborted) setState({ ...base, ...change })
+    }
+    const post = async (input: unknown) => {
+      const response = await fetch(`${draftPath(chatId, base.savedId ?? draft.id)}/send`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(input),
+        signal: controller.signal,
+      })
+      const data = await response.json()
+      if (!response.ok) {
+        update({
+          savedId: data.draftId ?? base.savedId,
+          result: {
+            error: true,
+            message: data.message ?? 'Check your connection and try again.',
+            url: data.composerUrl,
+          },
+        })
+        return
+      }
+      return data
+    }
+    let writing: Action | undefined
+    try {
+      let preview = prior?.preview
+      if (choice) {
+        const { destination, recipient, saveDraft, sender, workspace } = choice
+        const provider = destination.kind === 'gmail' ? 'gmail' : 'slack'
+        update({ pending: saveDraft && !recipient?.lookup ? 'Creating draft…' : 'Checking recipient…' })
+        const data = await post({
+          action: saveDraft ? `review-${provider}-draft` : 'review',
+          revision: draft.revision,
+          destination,
+        })
+        if (!data) return
+        const review: Review = data.review
+        if (
+          review.provider !== provider ||
+          (review.provider === 'gmail'
+            ? review.account !== sender ||
+              destination.kind !== 'gmail' ||
+              !sameRecipients(review, destination) ||
+              review.text !== emailDraftParts(currentDraftVersion(draft).text).body ||
+              review.subject !== destination.subject
+            : review.senderId !== sender ||
+              (destination.kind === 'self' && review.targetId !== sender) ||
+              (workspace && new URL(workspace).origin !== review.workspace))
+        ) {
+          update({
+            result: {
+              error: true,
+              message: 'The account or destination changed. Choose it again. Nothing was saved or sent.',
+            },
+          })
+          return
+        }
+        preview = { approvalId: data.approvalId, review, action: saveDraft ? `save-${provider}-draft` : 'send' }
+        // Choosing a known destination under Create draft is the save gesture. A pasted link or a renamed
+        // conversation needs a fresh choice with the resolved identity. Real sends always stop for review.
+        if (!saveDraft || (review.provider === 'slack' && !matchesSlack(recipient, review))) {
+          update({ preview })
+          return
+        }
+      }
+      if (!preview || controller.signal.aborted || (!choice && prior?.revision !== draft.revision)) return
+      const { action, approvalId, review } = preview
+      writing = action
+      update({ pending: action === 'send' ? 'Sending…' : 'Creating draft…', preview: choice ? undefined : preview })
+      const receipt = await post({ action, approvalId })
+      if (!receipt) return
+      const label = review.provider === 'gmail' ? addressLabel(review.to) : review.label
+      const app = review.provider === 'gmail' ? 'Gmail' : 'Slack'
+      update({
+        result: {
+          url: receipt.url,
+          message: action === 'send' ? `Sent to ${label} · Open in ${app}` : `Draft for ${label} · Open in ${app}`,
+        },
+      })
+    } catch {
+      const message = !writing
+        ? 'Sky could not check the destination. Check your connection and try again.'
+        : writing === 'send'
+          ? 'Sky lost the connection. Check your sent messages before trying again.'
+          : `Check Drafts in ${writing === 'save-slack-draft' ? 'Slack' : 'Gmail'} before trying again. Nothing was sent.`
+      update({ result: { error: true, message } })
+    } finally {
+      if (active.current === controller) active.current = null
+    }
+  }
+
+  return {
+    initialEmail,
+    serviceFor: (id: string) => services.get(id),
+    chooseService: (id: string, service: string) => setServices((current) => new Map(current).set(id, service)),
+    forDraft: (draft: WritingDraftView) =>
+      (state?.draftId === draft.id || state?.savedId === draft.id) && state.revision === draft.revision
+        ? state
+        : undefined,
+    busy: !!state?.pending,
+    run,
+    dismiss: () => {
+      if (!active.current)
+        setState((current) => (current?.savedId ? { ...current, result: undefined, preview: undefined } : undefined))
+    },
+  }
+}
+
+export type MessageDelivery = ReturnType<typeof useMessageDelivery>

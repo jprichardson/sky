@@ -1,0 +1,160 @@
+.sky-email-picker {
+  padding: 2px 8px;
+  color: var(--sky-text);
+}
+
+.sky-email-field,
+.sky-email-subject {
+  border-bottom: 1px solid var(--sky-border-soft);
+  padding: 10px 2px;
+}
+
+.sky-email-line {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+}
+
+.sky-email-line > label {
+  min-width: 60px;
+  font-size: 15px;
+  color: var(--sky-text-2);
+}
+
+.sky-email-addresses {
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.sky-email-chip {
+  display: inline-flex;
+  gap: 4px;
+  align-items: center;
+  padding: 4px 4px 4px 11px;
+  max-width: 100%;
+  background: var(--sky-s2);
+  border-radius: var(--mantine-radius-lg);
+  font-size: 15px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.sky-email-chip button {
+  color: var(--sky-text-2);
+  flex-shrink: 0;
+}
+
+.sky-email-entry {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  flex: 1 1 auto;
+  min-width: 0;
+  gap: 0 10px;
+}
+
+.sky-email-shortcuts {
+  display: flex;
+  gap: inherit;
+  margin-inline-start: auto;
+}
+
+.sky-email-shortcuts:empty {
+  display: none;
+}
+
+.sky-email-line input {
+  flex: 1;
+  min-width: 0;
+  width: 100%;
+  background: transparent;
+  font: inherit;
+  border: 0;
+  padding: 6px 0;
+  outline: none;
+}
+
+/* Include the placeholder and the visible shortcuts when deciding whether to wrap after a chip. */
+.sky-email-entry input {
+  flex: 1 1 auto;
+  width: 14ch;
+}
+
+.sky-email-line input::placeholder {
+  color: var(--sky-dim);
+}
+
+.sky-email-field:focus-within,
+.sky-email-subject:focus-within {
+  border-color: var(--sky-action-primary);
+}
+
+.sky-email-link {
+  color: var(--sky-action-primary);
+  font-size: 15px;
+  font-weight: 550;
+  padding-block: 6px;
+}
+
+.sky-email-link:hover {
+  text-decoration: underline;
+}
+
+.sky-email-options {
+  max-height: min(215px, 30dvh);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.sky-email-options .sky-send-row {
+  font-size: 16px;
+  text-align: left;
+}
+
+.sky-email-options .sky-send-row small {
+  margin-top: 2px;
+}
+
+.sky-email-picker p[role='alert'] {
+  margin-inline: 2px;
+  color: var(--sky-action-danger);
+}
+
+.sky-email-actions {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  padding: 12px 0 3px;
+}
+
+.sky-email-actions > span {
+  margin-right: auto;
+  font-size: 14px;
+  color: var(--sky-text-2);
+}
+
+@media (max-width: 480px) {
+  .sky-email-picker {
+    padding-inline: 4px;
+  }
+  .sky-email-line {
+    gap: 6px;
+  }
+  .sky-email-entry {
+    column-gap: 7px;
+    flex-basis: 100%;
+  }
+  .sky-email-actions .sky-button {
+    padding-inline: 12px;
+  }
+  .sky-email-actions > span {
+    display: flex;
+    flex-direction: column;
+  }
+}

@@ -64,6 +64,115 @@
   gap: 4px 8px;
   padding: 0 16px 14px;
 }
+.sky-writing-tools {
+  display: contents;
+}
+
+/* The same draft can be full width, in a reply pane, or on a phone. */
+.sky-writing-draft[data-delivery] {
+  container: writing-draft / inline-size;
+}
+.sky-writing-draft[data-delivery] .sky-writing-draft-head {
+  min-height: 56px;
+  padding: 8px 16px 8px 26px;
+  flex-direction: row;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 2px 16px;
+  overflow-wrap: anywhere;
+}
+.sky-writing-draft[data-delivery] .sky-writing-draft-head > div:first-child {
+  flex: 1 1 155px;
+  gap: 4px 10px;
+}
+.sky-writing-draft-head .sky-writing-versions {
+  align-items: center;
+  margin-left: auto;
+  gap: 2px;
+}
+.sky-writing-versions .sky-button {
+  padding-inline: 9px;
+  font-size: 14px;
+}
+.sky-writing-versions .sky-button:hover,
+.sky-writing-versions .sky-button[aria-expanded='true'] {
+  background: var(--sky-s2);
+}
+.sky-writing-versions .sky-writing-draft-version {
+  font: inherit;
+  color: inherit;
+}
+.sky-writing-versions .sky-writing-accept {
+  color: var(--sky-action-primary);
+  font-weight: 550;
+}
+.sky-writing-versions .mantine-Button-section[data-position='left'] {
+  margin-inline-end: 5px;
+}
+.sky-writing-draft-head + .sky-writing-draft-history {
+  border-bottom: 1px solid var(--sky-border-soft);
+}
+.sky-writing-toolbar {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 8px;
+  align-items: center;
+  padding: 0 16px 14px;
+}
+.sky-writing-toolbar .sky-writing-tools {
+  display: flex;
+  gap: 4px;
+}
+.sky-writing-toolbar .sky-button {
+  padding-inline: 10px;
+  font-size: 15px;
+}
+.sky-writing-toolbar .mantine-Button-section[data-position='left'] {
+  margin-inline-end: 7px;
+}
+
+@container writing-draft (max-width: 640px) {
+  .sky-writing-draft[data-delivery] .sky-writing-draft-head {
+    padding: 10px 10px 10px 16px;
+  }
+  .sky-writing-draft-body {
+    padding: 18px 16px;
+  }
+  .sky-writing-toolbar {
+    padding: 0 10px 10px;
+  }
+  .sky-writing-toolbar .sky-writing-tools {
+    gap: 0;
+  }
+  .sky-writing-toolbar .sky-button {
+    padding: 0;
+    width: clamp(36px, 11cqi, 44px);
+    height: 44px;
+  }
+  .sky-writing-toolbar .mantine-Button-label {
+    display: none;
+  }
+  .sky-writing-toolbar .mantine-Button-section[data-position='left'] {
+    margin: 0;
+  }
+  .sky-writing-versions .sky-button {
+    padding-inline: 6px;
+  }
+}
+@container writing-draft (max-width: 510px) {
+  .sky-writing-versions:has(.sky-writing-accept) {
+    flex-basis: 100%;
+    margin-inline-start: -6px;
+  }
+  .sky-writing-versions .sky-writing-accept {
+    margin-inline-start: auto;
+  }
+}
+@container writing-draft (max-width: 340px) {
+  .sky-writing-accept .mantine-Button-section {
+    display: none;
+  }
+}
 .sky-writing-draft-edit {
   display: grid;
   gap: 18px;

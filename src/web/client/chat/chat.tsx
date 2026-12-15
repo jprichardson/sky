@@ -63,6 +63,7 @@ import { ComposerEditor, type ComposerEditorHandle } from './composerEditor.tsx'
 import { ContextPanel } from './context.tsx'
 import { ChatControls, TemporaryControl, type ThreadSettings } from './controls.tsx'
 import { CopyResponseButton } from './CopyResponseButton.tsx'
+import { initialEmail } from './emailRecipients.ts'
 import { ImageMarkupEditor } from './ImageMarkupEditor.tsx'
 import { LegalReviewSummary } from './legalReview.tsx'
 import { ReplyDetails } from './replyDetails.tsx'
@@ -79,6 +80,7 @@ import { compactLine } from './toolLines.ts'
 import { FieldsView, RunLines } from './toolLinesView.tsx'
 import { awaitReturn, frames } from './turnStream.ts'
 import { useComposerRoom } from './useComposerRoom.ts'
+import { useMessageDelivery } from './useMessageDelivery.ts'
 import { useTapToWrite } from './useTapToWrite.ts'
 import { VoicePresence } from './voicePresence.tsx'
 
@@ -2195,6 +2197,9 @@ export function ThreadColumn({
     return positions
   }, [writing.drafts, replyMode, state.inherited, state.turns, state.runs, busy])
   const draftAt = (draft: WritingDraftView) => draftPositions.get(draft.id) ?? draft.turn * 2 - 1
+  const delivery = useMessageDelivery(state.id, (draft) =>
+    initialEmail(draft, state.turns, draftPositions, writing.drafts),
+  )
   const askAboutDraft = async (draft: WritingDraftView) => {
     const point = state.turns[draftAt(draft)]?.branchPoint
     if (!replyMode && point && onReplyThread) {
@@ -2284,6 +2289,7 @@ export function ThreadColumn({
             snapshot={draftAt(draft) >= 0 ? draft.versions[0]!.text : undefined}
             disabled={busy}
             onChange={writing.update}
+            delivery={delivery}
             onAsk={(record) => void askAboutDraft(record)}
           />
         ))}
@@ -2302,6 +2308,7 @@ export function ThreadColumn({
                 replyMode,
                 disabled: busy,
                 onChange: writing.update,
+                delivery,
                 onAsk: (draft) => void askAboutDraft(draft),
               }}
               streaming={busy && i === state.turns.length - 1 && turn.role === 'assistant'}
@@ -2399,6 +2406,7 @@ export function ThreadColumn({
               draft={draft}
               disabled={busy}
               onChange={writing.update}
+              delivery={delivery}
               onAsk={(item) => void askAboutDraft(item)}
             />
           </Fragment>

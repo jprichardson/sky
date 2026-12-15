@@ -1,5 +1,6 @@
 import { Button, Select, Textarea } from '@mantine/core'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { addressLabel } from '#lib/messaging/email.ts'
 import { currentDraftVersion, type WritingDraft, type WritingDraftView } from '#lib/writingVoice/draftTypes.ts'
 import { MAX_WRITING_CHARS } from '#lib/writingVoice/types.ts'
 import { MarkdownField } from '../editor/markdownEditor.tsx'
@@ -26,6 +27,32 @@ function savedEdit(key: string): Edit | null {
   }
 }
 
+const icons = {
+  edit: 'm15 5 4 4 M4 20l4.5-1L21 6.5a1.5 1.5 0 0 0 0-2L19.5 3a1.5 1.5 0 0 0-2 0L5 15.5Z',
+  discuss: 'M21 12a9 9 0 0 1-9 9 10 10 0 0 1-4-.9L3 21l1-5a9 9 0 1 1 17-4Z M8 10h8m-8 4h5',
+  copy: 'M11 9h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-8a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2Z M5 15a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2',
+  undo: 'm8 4-5 5 5 5 M3 9h12a5.5 5.5 0 0 1 0 11h-5',
+  accept: 'm5 12 4 4L19 6',
+}
+
+function DraftIcon({ name }: { name: keyof typeof icons }) {
+  return (
+    <svg
+      width="18"
+      height="18"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.75"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d={icons[name]} />
+    </svg>
+  )
+}
+
 export function WritingDraftEditor<T extends WritingDraft>({
   anchor,
   unsaved = false,
@@ -36,6 +63,7 @@ export function WritingDraftEditor<T extends WritingDraft>({
   disabled = false,
   onChange,
   onAsk,
+  sendControls,
 }: {
   anchor?: string
   /** No record exists yet. The first action saves one, and its id may differ from the one shown. */
@@ -47,6 +75,7 @@ export function WritingDraftEditor<T extends WritingDraft>({
   disabled?: boolean
   onChange: (draft: T) => void
   onAsk?: (draft: T) => void
+  sendControls?: (disabled: boolean) => ReactNode
 }) {
   const current = currentDraftVersion(draft)
   const key = editKey(draft.id)
@@ -153,9 +182,125 @@ export function WritingDraftEditor<T extends WritingDraft>({
   // The editor can end the text with a newline; the edit keeps the ending its version had.
   const ending = edit ? (draft.versions.find((v) => v.version === edit.revision) ?? current).text.match(/\n*$/)![0] : ''
 
+  const withDelivery = !!sendControls && draft.source.startsWith('chat:')
+  const versionLabel = (
+    <span className="sky-writing-draft-version">
+      Version {draft.revision}
+      {current.author === 'you' ? ' · Your edit' : current.accepted ? ' · Accepted' : ''}
+    </span>
+  )
+  const versions = (
+    <>
+      {draft.revision > 1 && (
+        <Button
+          size="sm"
+          aria-label="Undo"
+          title="Undo last revision"
+          disabled={busy || disabled}
+          onClick={() => void act({ action: 'restore', revision: draft.revision, version: draft.revision - 1 })}
+        >
+          {withDelivery ? <DraftIcon name="undo" /> : 'Undo'}
+        </Button>
+      )}
+      <Button
+        size="sm"
+        aria-label={`Versions · ${draft.revision}`}
+        aria-expanded={history}
+        aria-controls={historyId}
+        rightSection={
+          <svg
+            className="sky-writing-draft-caret"
+            width="16"
+            height="16"
+            viewBox="0 0 16 16"
+            fill="none"
+            aria-hidden="true"
+          >
+            <path
+              d="m3 6 5 5 5-5"
+              stroke="currentColor"
+              strokeWidth="1.6"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+          </svg>
+        }
+        onClick={() => {
+          if (!history) setSelected(Math.max(1, draft.revision - 1))
+          setHistory(!history)
+        }}
+      >
+        {withDelivery ? versionLabel : `Versions · ${draft.revision}`}
+      </Button>
+      {draft.revision > 1 && !current.accepted && (
+        <Button
+          className="sky-writing-accept"
+          variant={withDelivery ? 'primary-quiet' : 'primary'}
+          leftSection={withDelivery && <DraftIcon name="accept" />}
+          size="sm"
+          disabled={busy || disabled}
+          onClick={() => void act({ action: 'accept', revision: draft.revision })}
+        >
+          Use this version
+        </Button>
+      )}
+    </>
+  )
+  const historyPanel = history && (
+    <div className="sky-writing-draft-history" id={historyId}>
+      <Select
+        label="Version history"
+        value={String(version.version)}
+        onChange={(value) => setSelected(Number(value))}
+        allowDeselect={false}
+        data={draft.versions.toReversed().map((v) => ({
+          value: String(v.version),
+          label: `Version ${v.version} · ${v.author === 'you' ? 'You' : 'Sky'}${v.restoredFrom ? ` · Restored from ${v.restoredFrom}` : ''}${v.version === draft.revision ? ' · Current' : ''}`,
+        }))}
+      />
+      {comparisonHtml ? (
+        <div className="sky-writing-draft-comparison" role="region" aria-label="Changes if restored">
+          <p className="sky-writing-draft-comparison-title">
+            Current version {draft.revision} → Version {version.version}
+          </p>
+          <p className="sky-writing-draft-diff-legend">
+            If restored: <span className="sky-writing-draft-removed">Removed</span>
+            <span className="sky-writing-draft-added">Added</span>
+          </p>
+          <RenderedHtml className="sky-writing-draft-diff" html={comparisonHtml} />
+        </div>
+      ) : (
+        <>
+          <p className="sky-writing-draft-reason">
+            {version.version === draft.revision
+              ? draft.revision === 1
+                ? 'This is the first version. Edits will appear here for comparison.'
+                : 'This is the current version. Choose an earlier version to compare.'
+              : 'This version has the same text as the current draft.'}
+          </p>
+          <RenderedHtml className="sky-rendered" html={versionHtml} />
+        </>
+      )}
+      {(version.explanation || version.direction) && (
+        <p className="sky-writing-draft-reason">
+          <strong>Why / direction:</strong> {version.explanation || version.direction}
+        </p>
+      )}
+      {version.version !== draft.revision && (
+        <Button
+          size="sm"
+          disabled={busy || disabled || !!edit || version.text === current.text}
+          onClick={() => void act({ action: 'restore', revision: draft.revision, version: version.version })}
+        >
+          Restore this version
+        </Button>
+      )}
+    </div>
+  )
   return (
     <section
       className="sky-writing-draft"
+      data-delivery={withDelivery || undefined}
       id={anchor ?? `writing-draft-${draft.id}`}
       aria-label={`Draft${draft.input.recipient ? ` to ${draft.input.recipient}` : ''}`}
     >
@@ -167,11 +312,9 @@ export function WritingDraftEditor<T extends WritingDraft>({
             {draft.input.recipient ? ` · ${draft.input.recipient}` : ''}
           </span>
         </div>
-        <span className="sky-writing-draft-version">
-          Version {draft.revision}
-          {current.author === 'you' ? ' · Your edit' : current.accepted ? ' · Accepted' : ''}
-        </span>
+        {withDelivery && !edit ? <div className="sky-writing-versions">{versions}</div> : versionLabel}
       </header>
+      {withDelivery && !edit && historyPanel}
       {edit ? (
         <div className="sky-writing-draft-edit">
           <MarkdownField
@@ -276,137 +419,87 @@ export function WritingDraftEditor<T extends WritingDraft>({
               )}
             </div>
           )}
-          <div className="sky-writing-draft-actions">
-            <Button
-              size="sm"
-              disabled={busy || disabled}
-              onClick={() => remember({ revision: draft.revision, text: current.text, explanation: '' })}
-            >
-              Edit
-            </Button>
-            {onAsk && (
-              <Button size="sm" disabled={busy || disabled} onClick={() => void ask()}>
-                Work on this…
-              </Button>
-            )}
-            <Button
-              size="sm"
-              onClick={() => {
-                void navigator.clipboard
-                  .writeText(current.text)
-                  .then(() => setCopied(true))
-                  .catch(() => setError('Copy failed. You can select and copy the draft text.'))
-              }}
-            >
-              {copied ? 'Copied' : 'Copy'}
-            </Button>
-            {draft.revision > 1 && (
+          <div className={withDelivery ? 'sky-writing-toolbar' : 'sky-writing-draft-actions'}>
+            <div className="sky-writing-tools">
               <Button
                 size="sm"
                 disabled={busy || disabled}
-                onClick={() => void act({ action: 'restore', revision: draft.revision, version: draft.revision - 1 })}
+                aria-label="Edit"
+                title="Edit"
+                leftSection={withDelivery && <DraftIcon name="edit" />}
+                onClick={() => remember({ revision: draft.revision, text: current.text, explanation: '' })}
               >
-                Undo
+                Edit
               </Button>
-            )}
-            <Button
-              size="sm"
-              aria-expanded={history}
-              aria-controls={historyId}
-              rightSection={
-                <svg
-                  className="sky-writing-draft-caret"
-                  width="16"
-                  height="16"
-                  viewBox="0 0 16 16"
-                  fill="none"
-                  aria-hidden="true"
+              {onAsk && (
+                <Button
+                  size="sm"
+                  disabled={busy || disabled}
+                  aria-label="Work on this…"
+                  title="Work on this…"
+                  leftSection={withDelivery && <DraftIcon name="discuss" />}
+                  onClick={() => void ask()}
                 >
-                  <path
-                    d="m3 6 5 5 5-5"
-                    stroke="currentColor"
-                    strokeWidth="1.6"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                  />
-                </svg>
-              }
-              onClick={() => {
-                if (!history) setSelected(Math.max(1, draft.revision - 1))
-                setHistory(!history)
-              }}
-            >
-              Versions · {draft.revision}
-            </Button>
-            {draft.revision > 1 && !current.accepted && (
+                  Work on this…
+                </Button>
+              )}
               <Button
-                variant="primary"
                 size="sm"
-                disabled={busy || disabled}
-                onClick={() => void act({ action: 'accept', revision: draft.revision })}
+                aria-label={copied ? 'Copied' : 'Copy'}
+                title={copied ? 'Copied' : 'Copy'}
+                leftSection={withDelivery && <DraftIcon name={copied ? 'accept' : 'copy'} />}
+                onClick={() => {
+                  void navigator.clipboard
+                    .writeText(current.text)
+                    .then(() => setCopied(true))
+                    .catch(() => setError('Copy failed. You can select and copy the draft text.'))
+                }}
               >
-                Use this version
+                {copied ? 'Copied' : 'Copy'}
               </Button>
-            )}
+            </div>
+            {withDelivery ? sendControls(busy || disabled) : versions}
           </div>
         </>
       )}
+      {current.gmailDrafts?.map((copy) => (
+        <div key={copy.id} className="sky-writing-draft-actions sky-writing-receipt" role="status">
+          <a href={copy.url} target="_blank" rel="noopener noreferrer">
+            Draft for {addressLabel(copy.to)} · Open in Gmail ↗
+          </a>
+        </div>
+      ))}
+      {current.slackDrafts?.map((copy) => (
+        <div key={copy.id} className="sky-writing-draft-actions sky-writing-receipt" role="status">
+          <a href={copy.url} target="_blank" rel="noopener noreferrer">
+            Draft for {copy.label} · Open in Slack ↗
+          </a>
+        </div>
+      ))}
+      {current.deliveries?.map((delivery) => (
+        <div
+          key={(delivery.workspace ?? delivery.provider) + delivery.target}
+          className="sky-writing-draft-actions sky-writing-receipt"
+          role="status"
+        >
+          {delivery.url ? (
+            <a href={delivery.url} target="_blank" rel="noopener noreferrer">
+              Sent to {delivery.label} · Open in {delivery.provider === 'gmail' ? 'Gmail' : 'Slack'} ↗
+            </a>
+          ) : (
+            <span>
+              Delivery to {delivery.label} is unconfirmed. Check {delivery.provider === 'gmail' ? 'Gmail' : 'Slack'}{' '}
+              before sending again.
+            </span>
+          )}
+        </div>
+      ))}
       {error && (
         <p className="sky-writing-draft-error" role="alert">
           {error}
         </p>
       )}
-      {history && (
-        <div className="sky-writing-draft-history" id={historyId}>
-          <Select
-            label="Version history"
-            value={String(version.version)}
-            onChange={(value) => setSelected(Number(value))}
-            allowDeselect={false}
-            data={draft.versions.toReversed().map((v) => ({
-              value: String(v.version),
-              label: `Version ${v.version} · ${v.author === 'you' ? 'You' : 'Sky'}${v.restoredFrom ? ` · Restored from ${v.restoredFrom}` : ''}${v.version === draft.revision ? ' · Current' : ''}`,
-            }))}
-          />
-          {comparisonHtml ? (
-            <div className="sky-writing-draft-comparison" role="region" aria-label="Changes if restored">
-              <p className="sky-writing-draft-comparison-title">
-                Current version {draft.revision} → Version {version.version}
-              </p>
-              <p className="sky-writing-draft-diff-legend">
-                If restored: <span className="sky-writing-draft-removed">Removed</span>
-                <span className="sky-writing-draft-added">Added</span>
-              </p>
-              <RenderedHtml className="sky-writing-draft-diff" html={comparisonHtml} />
-            </div>
-          ) : (
-            <>
-              <p className="sky-writing-draft-reason">
-                {version.version === draft.revision
-                  ? draft.revision === 1
-                    ? 'This is the first version. Edits will appear here for comparison.'
-                    : 'This is the current version. Choose an earlier version to compare.'
-                  : 'This version has the same text as the current draft.'}
-              </p>
-              <RenderedHtml className="sky-rendered" html={versionHtml} />
-            </>
-          )}
-          {(version.explanation || version.direction) && (
-            <p className="sky-writing-draft-reason">
-              <strong>Why / direction:</strong> {version.explanation || version.direction}
-            </p>
-          )}
-          {version.version !== draft.revision && (
-            <Button
-              size="sm"
-              disabled={busy || disabled || !!edit || version.text === current.text}
-              onClick={() => void act({ action: 'restore', revision: draft.revision, version: version.version })}
-            >
-              Restore this version
-            </Button>
-          )}
-        </div>
-      )}
+      {(!withDelivery || edit) && historyPanel}
       {learningError && (
         <div className="sky-writing-draft-error" role="status">
           <p>Your draft is saved. Learning could not finish: {learningError}</p>

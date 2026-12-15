@@ -6,6 +6,8 @@ import { RenderedHtml } from '../lib/renderedHtml.tsx'
 import { WritingDraftEditor } from '../writing/writingDraft.tsx'
 import { chatLinkHref } from './chatLinks.ts'
 import { splitWritingDrafts, writingDraftRequest } from './chatWritingDrafts.ts'
+import { SendMessage } from './SendMessage.tsx'
+import type { MessageDelivery } from './useMessageDelivery.ts'
 
 export const writingDraftAnchor = (chatId: string, id: string) => `writing-draft-${chatId}-${id}`
 
@@ -13,6 +15,7 @@ export function ChatWritingDraft({
   chatId,
   draft,
   snapshot,
+  delivery,
   onChange,
   ...props
 }: {
@@ -23,16 +26,25 @@ export function ChatWritingDraft({
   /** The first use saves an unsaved draft under its own id; `shownId` names the frame it replaces. */
   onChange: (draft: WritingDraftView, shownId?: string) => void
   onAsk?: (draft: WritingDraftView) => void
+  delivery: MessageDelivery
 }) {
   if (snapshot !== undefined) return <WritingDraftSnapshot draft={draft} text={snapshot} />
   return (
     <WritingDraftEditor
       {...props}
       draft={draft}
+      disabled={props.disabled || delivery.busy}
+      sendControls={(disabled) => (
+        <SendMessage key={draft.revision} chatId={chatId} draft={draft} delivery={delivery} disabled={disabled} />
+      )}
       unsaved={draft.unsaved}
       failedEdit={draft.failedEdit}
       anchor={writingDraftAnchor(chatId, draft.id)}
-      onChange={(next) => onChange(next, draft.id)}
+      onChange={(next) => {
+        const selected = delivery.serviceFor(draft.id)
+        if (selected && next.id !== draft.id) delivery.chooseService(next.id, selected)
+        onChange(next, draft.id)
+      }}
       mutate={(body, signal) => writingDraftRequest(chatId, draft.id, body, signal)}
     />
   )
@@ -95,6 +107,7 @@ export function WritingDraftReply({
   disabled,
   onChange,
   onAsk,
+  delivery,
 }: {
   content: string
   html?: string
@@ -106,6 +119,7 @@ export function WritingDraftReply({
   disabled?: boolean
   onChange: (draft: WritingDraftView, shownId?: string) => void
   onAsk?: (draft: WritingDraftView) => void
+  delivery: MessageDelivery
 }) {
   const parts = useMemo(() => splitWritingDrafts(content, drafts), [content, drafts])
   const placedIds = new Set(placed.map((draft) => draft.id))
@@ -117,6 +131,7 @@ export function WritingDraftReply({
       snapshot={snapshot}
       onChange={onChange}
       onAsk={onAsk}
+      delivery={delivery}
       disabled={disabled}
     />
   )
