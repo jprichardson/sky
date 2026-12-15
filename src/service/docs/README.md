@@ -1,6 +1,6 @@
 ---
 created: 2026-09-05
-updated: 2026-12-13
+updated: 2026-12-15
 ---
 
 # The service process
@@ -49,12 +49,28 @@ when a change lands, `reload-deferred` with what it waits on,
 `reload-waiting` every half hour it goes on waiting, and `reload` as it
 leaves.
 
-`GET /service/status` answers `{ pending, holding }`; `POST
-/service/restart` leaves now. The shell shows "Restart pending" under the
-brand while one waits, with the current wait visible underneath and a separate
-"Restart now" action.
-The answer also carries `slack` and `beeper` when those syncs stopped, and the shell shows them in the same place.
+`GET /service/status` gives the shell `pending`, `holding` and any `update`, `slack` or `beeper` notices.
+The shell shows "Restart pending" under the brand, what the restart is waiting for and a "Restart now" action.
+`POST /service/restart` leaves now.
 The Beeper notice is described in `lib/beeper/docs/README.md`.
+
+## Health checks
+
+Use `GET /health` for monitoring or `HEAD /health` for the HTTP status alone.
+The `success` envelope on `/service/status` means the sidebar loaded, even when it reports a failure.
+Both routes read local state without contacting providers, checking for updates or delaying a restart.
+
+| HTTP | JSON `status` | Meaning |
+| --- | --- | --- |
+| 200 | `healthy` | No known issues. A pending restart is informational. |
+| 503 | `degraded` | Sky is serving requests but an update failed or was blocked, a sync has a warning, or a status read failed. |
+| 503 | `unavailable` | Sky has paused requests for an upgrade. Retry after the interval in `Retry-After`. |
+
+Each degraded response lists `issues` with a `component`, a `message` and a settings `href`.
+Update failures include the phase and timestamp in epoch milliseconds, plus the target commit and CI gate when known.
+Dismissing the sidebar notice or starting another check leaves the failure in effect until Sky reports a successful
+check, update or restore.
+While Sky is serving requests, `restart` is either `null` or the pending restart's `since`, `reasons` and `holding` list.
 
 ## Work that survives restarts
 

@@ -3,7 +3,6 @@ import process from 'node:process'
 import { beeperSyncNotice } from '#commands/all/beeper/inbox/sync.ts'
 import { sweepTotals, syncGmailFollowAccounts } from '#commands/all/google/email/lib/heartbeatSync.ts'
 import { slackConnection } from '#commands/all/slack/lib/agentSlack.ts'
-import { slackIssueMessage } from '#commands/all/slack/lib/connection.ts'
 import CommandContext from '#commands/lib/core/CommandContext.ts'
 import CommandService from '#commands/lib/core/CommandService.ts'
 import { automationPassInput, createAutomationProcess } from '#lib/automations/process.ts'
@@ -19,7 +18,6 @@ import { tailnetIdentity } from '#lib/tailscale/identity.ts'
 import { currentInstallation } from '#lib/upgrade/current.ts'
 import { startScheduler } from '#lib/upgrade/launch.ts'
 import { interaction } from '#lib/upgrade/schedule.ts'
-import { notice } from '#lib/upgrade/status.ts'
 import { routeAISDKWarningsToLog } from '#shared/ai/errorLog.ts'
 import * as config from '#shared/config.ts'
 import { dayReviewConfig, loadSkyConfig, remindersConfig } from '#shared/config/loader.ts'
@@ -48,6 +46,7 @@ import { createTrackingHost } from './handler/tracking/createTrackingHost.ts'
 import { createVoiceHost } from './handler/voice/createVoiceHost.ts'
 import { createWeekHost } from './handler/week/createWeekHost.ts'
 import { createWorkstreamsHost } from './handler/workstreams/createWorkstreamsHost.ts'
+import { serviceStatusRoutes } from './health.ts'
 import * as jsend from './jsend.ts'
 import MarkdownWatcher from './MarkdownWatcher/mod.ts'
 import { createReloadGate } from './reload.ts'
@@ -140,8 +139,14 @@ setInterval(async () => {
   trackedTimezone = currentTz
 }, 30 * 1000)
 
-// Production-specific routes
-const customRoutes = new Map<string, (req: Request) => Promise<Response>>()
+// The Beeper heartbeat owns this notice. Status reads never trigger a sync.
+let beeperNoticeNow: BeeperNotice | null = null
+const customRoutes = serviceStatusRoutes({
+  install: currentInstallation(),
+  reload: reload.status,
+  slackIssues: () => slackConnection.issues(),
+  beeperNotice: () => beeperNoticeNow,
+})
 customRoutes.set('/service/interaction', async (req) => {
   if (req.method !== 'POST') return new Response('Method not allowed', { status: 405 })
   await interaction(currentInstallation())
@@ -161,34 +166,6 @@ customRoutes.set('/site-html', async (req: Request) => {
   }
 })
 
-/** The sidebar's word on Beeper: set by the heartbeat's Beeper step, read by /service/status. */
-let beeperNoticeNow: BeeperNotice | null = null
-
-// The service's own state for the shell: a restart waiting for idle and what
-// it waits on, and syncs that stopped saving. A POST to restart is the person saying "now".
-customRoutes.set('/service/status', async (req: Request) => {
-  if (req.method !== 'GET') return new Response('Method not allowed', { status: 405 })
-  const issues = await slackConnection.issues().catch(() => [])
-  const issue = issues.find((issue) => issue.reason !== 'network') ?? issues[0]
-  const update = await notice(currentInstallation()).catch(() => null)
-  return createJsonResponse(
-    jsend.success({
-      ...reload.status(),
-      ...(update ? { update: { phase: update.phase, message: update.message } } : {}),
-      ...(issue
-        ? {
-            slack: {
-              message: slackIssueMessage(issue),
-              count: issues.length,
-              workspace: issue.workspace,
-              reason: issue.reason,
-            },
-          }
-        : {}),
-      ...(beeperNoticeNow ? { beeper: beeperNoticeNow } : {}),
-    }),
-  )
-})
 customRoutes.set('/service/restart', (req: Request) => {
   if (req.method !== 'POST') return Promise.resolve(new Response('Method not allowed', { status: 405 }))
   // The answer leaves first; the process follows.

@@ -53,11 +53,21 @@ const historyFile = (install: Installation) => path.join(install.state, 'history
 const noticeFile = (install: Installation) => path.join(install.state, 'notice.json')
 export const history = async (install: Installation) => (await readJson<UpdateEvent[]>(historyFile(install))) ?? []
 export const notice = (install: Installation) => readJson<UpdateEvent>(noticeFile(install))
+const latestEvent = (install: Installation) => readJson<UpdateEvent>(current(install))
+
+/** Dismissing a notice or starting a retry doesn't resolve a failure. Read local results without running Git. */
+export async function updateProblem(install: Installation) {
+  const isResult = (event: UpdateEvent) => ['failed', 'blocked', 'current', 'updated', 'restored'].includes(event.phase)
+  const latest = await latestEvent(install)
+  const result =
+    latest && isResult(latest) ? latest : ((await history(install)).find(isResult) ?? (await notice(install)))
+  return result?.phase === 'failed' || result?.phase === 'blocked' ? result : null
+}
 
 export async function status(install: Installation) {
   const pause = await readPause(install.root)
   const transaction = await journal(install.root)
-  const event = await readJson<UpdateEvent>(current(install))
+  const event = await latestEvent(install)
   const recovery = pause && !isProcessAlive(pause.owner) ? rescueFile(install.root) : null
   return {
     policy: await policy(install),

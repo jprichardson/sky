@@ -359,14 +359,20 @@ export function createServer(options: ServerOptions): Server {
         // proxies from tailscaled on this host to 127.0.0.1. What it brings from
         // the owner's devices is answered under the Mac's tailnet name.
         const fetch = async (request: Request, env: unknown) => {
+          const pathname = new URL(request.url).pathname
+          const healthRead = (request.method === 'GET' || request.method === 'HEAD') && pathname === '/health'
           if (options.upgrading?.()) {
-            return new Response('Sky is upgrading. Please retry shortly.', {
+            const message = 'Sky is upgrading. Please retry shortly.'
+            const init = {
               status: 503,
               headers: { 'Retry-After': '15', 'Cache-Control': 'no-store' },
-            })
+            }
+            if (healthRead)
+              return Response.json({ status: 'unavailable', issues: [{ component: 'update', message }] }, init)
+            return new Response(message, init)
           }
-          // The status read reports the other active work and cannot itself start a write.
-          const statusRead = request.method === 'GET' && new URL(request.url).pathname === '/service/status'
+          // These reads report other active work. Polling must not delay a restart or upgrade.
+          const statusRead = healthRead || (request.method === 'GET' && pathname === '/service/status')
           const release = options.upgrading && !statusRead ? hold('web request') : undefined
           try {
             return await app.fetch(await throughTailnet(request, options.tailnet), env as object)
