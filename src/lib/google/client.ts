@@ -170,8 +170,8 @@ export class GoogleClient {
     }
   }
 
-  async getJson<T>(url: string): Promise<T> {
-    const res = await this.request(url)
+  async getJson<T>(url: string, headers?: Record<string, string>): Promise<T> {
+    const res = await this.request(url, { headers })
     return (await res.json()) as T
   }
 

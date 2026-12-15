@@ -1,6 +1,7 @@
 import type { GoogleClient } from './client.ts'
 
 export const DRIVE_FILES_URL = 'https://www.googleapis.com/drive/v3/files'
+export const DRIVE_FOLDER_MIME = 'application/vnd.google-apps.folder'
 
 /**
  * A file living on a shared drive 404s on every files/permissions request
@@ -88,7 +89,7 @@ export interface DriveFile {
   modifiedTime?: string
   /** Drive's monotonically increasing file version, including metadata changes. */
   version?: string
-  capabilities?: { canEdit?: boolean; canComment?: boolean }
+  capabilities?: { canEdit?: boolean; canComment?: boolean; canListChildren?: boolean }
   webViewLink?: string
   /** App-private key/values (e.g. the source a converted twin was made from). */
   appProperties?: Record<string, string>
@@ -123,22 +124,53 @@ export function buildFilesQuery(options: { text?: string; kind?: WorkspaceKind }
 }
 
 const FILE_FIELDS =
-  'id, name, mimeType, modifiedTime, version, capabilities(canEdit,canComment), webViewLink, appProperties'
+  'id, name, mimeType, modifiedTime, version, capabilities(canEdit,canComment,canListChildren), webViewLink, appProperties'
+
+function resourceKeyHeaders(id: string, key?: string): Record<string, string> | undefined {
+  if (!key || !/^[\w-]+$/.test(key) || !/^[\w-]+$/.test(id)) return undefined
+  return { 'X-Goog-Drive-Resource-Keys': `${id}/${key}` }
+}
+
+function filesListUrl(q: string, pageSize: number, orderBy: string): URL {
+  const url = driveApiUrl(DRIVE_FILES_URL)
+  // Listing needs its own shared-drive opt-in on top of supportsAllDrives.
+  url.searchParams.set('includeItemsFromAllDrives', 'true')
+  url.searchParams.set('q', q)
+  url.searchParams.set('orderBy', orderBy)
+  url.searchParams.set('pageSize', String(pageSize))
+  return url
+}
 
 /** files.list with a raw Drive query. */
 export async function listFiles(
   client: GoogleClient,
   options: { q: string; orderBy?: string; limit?: number },
 ): Promise<DriveFile[]> {
-  const url = driveApiUrl(DRIVE_FILES_URL)
-  // Listing needs its own shared-drive opt-in on top of supportsAllDrives.
-  url.searchParams.set('includeItemsFromAllDrives', 'true')
-  url.searchParams.set('q', options.q)
-  url.searchParams.set('orderBy', options.orderBy ?? 'modifiedTime desc')
-  url.searchParams.set('pageSize', String(options.limit ?? 10))
+  const url = filesListUrl(options.q, options.limit ?? 10, options.orderBy ?? 'modifiedTime desc')
   url.searchParams.set('fields', `files(${FILE_FIELDS})`)
   const body = await client.getJson<{ files?: DriveFile[] }>(url.toString())
   return body.files ?? []
+}
+
+interface FolderListing {
+  files?: Array<DriveFile & { shortcutDetails?: { targetId: string; targetMimeType?: string } }>
+  nextPageToken?: string
+  incompleteSearch?: boolean
+}
+
+/** A folder can contain subfolders and arbitrary uploads. Drive search's Workspace filter would hide them. */
+export async function listFolderPage(
+  client: GoogleClient,
+  folderId: string,
+  options: { pageToken?: string; resourceKey?: string } = {},
+): Promise<FolderListing> {
+  const url = filesListUrl(`'${escapeDriveQueryValue(folderId)}' in parents and trashed = false`, 50, 'name_natural')
+  url.searchParams.set(
+    'fields',
+    'nextPageToken,incompleteSearch,files(id,name,mimeType,modifiedTime,webViewLink,shortcutDetails(targetId,targetMimeType))',
+  )
+  if (options.pageToken) url.searchParams.set('pageToken', options.pageToken)
+  return client.getJson<FolderListing>(url.toString(), resourceKeyHeaders(folderId, options.resourceKey))
 }
 
 export async function searchFiles(
@@ -148,10 +180,10 @@ export async function searchFiles(
   return await listFiles(client, { q: buildFilesQuery(options), limit: options.limit })
 }
 
-export async function getFile(client: GoogleClient, fileId: string): Promise<DriveFile> {
+export async function getFile(client: GoogleClient, fileId: string, resourceKey?: string): Promise<DriveFile> {
   const url = driveApiUrl(`${DRIVE_FILES_URL}/${encodeURIComponent(fileId)}`)
   url.searchParams.set('fields', FILE_FIELDS)
-  return await client.getJson<DriveFile>(url.toString())
+  return await client.getJson<DriveFile>(url.toString(), resourceKeyHeaders(fileId, resourceKey))
 }
 
 export async function exportFile(client: GoogleClient, fileId: string, mimeType: string): Promise<string> {

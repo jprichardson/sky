@@ -47,18 +47,35 @@ test('parseGoogleUrl drive links', () => {
     expected: { fileId: ID },
     actual: parseGoogleUrl(`https://drive.google.com/open?id=${ID}`),
   })
+
+  assert({
+    given: 'Drive folder links, including an account selector and a link-sharing resource key',
+    should: 'identify the folder without treating a browser account number as a connected account',
+    expected: [
+      { fileId: ID, kind: 'folder' },
+      { fileId: ID, kind: 'folder', resourceKey: '0-Atlas_key' },
+      { fileId: ID, kind: 'folder' },
+    ],
+    actual: [
+      resolveFileRef(`https://drive.google.com/drive/folders/${ID}`),
+      resolveFileRef(`https://drive.google.com/drive/u/2/folders/${ID}/?usp=sharing&resourcekey=0-Atlas_key#list`),
+      resolveFileRef(`https://drive.google.com/folders/${ID}?usp=drive_link`),
+    ],
+  })
 })
 
-test('parseGoogleUrl rejects non-file inputs', () => {
+test('parseGoogleUrl rejects unrelated or malformed links', () => {
   assert({
     given: 'unrelated or malformed inputs',
     should: 'return null',
-    expected: [null, null, null, null],
+    expected: [null, null, null, null, null, null],
     actual: [
       parseGoogleUrl('https://example.com/document/d/abc'),
       parseGoogleUrl('https://docs.google.com/'),
       parseGoogleUrl('not a url'),
-      parseGoogleUrl(`https://drive.google.com/drive/folders/${ID}`),
+      parseGoogleUrl('https://drive.google.com/drive/folders/'),
+      parseGoogleUrl(`https://example.com/drive/folders/${ID}`),
+      parseGoogleUrl('https://drive.google.com/drive/folders/invalid%20id'),
     ],
   })
 })

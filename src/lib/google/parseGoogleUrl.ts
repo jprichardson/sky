@@ -2,8 +2,10 @@ import type { WorkspaceKind } from './drive.ts'
 
 export interface ParsedGoogleUrl {
   fileId: string
-  /** Known for docs/sheets/slides URLs; undefined for generic Drive links. */
-  kind?: WorkspaceKind
+  /** Generic Drive links and bare ids need a metadata lookup to determine their kind. */
+  kind?: WorkspaceKind | 'folder'
+  /** Some link-shared items require this key even for the first metadata request. */
+  resourceKey?: string
   /** Present when a Docs URL names a tab (?tab=t.…) — a link copied from a specific tab. */
   tabId?: string
 }
@@ -48,12 +50,16 @@ export function parseGoogleUrl(input: string): ParsedGoogleUrl | null {
     return null
   }
   if (url.hostname === 'drive.google.com') {
+    const resourceKey = url.searchParams.get('resourcekey')
+    const key = resourceKey && /^[\w-]+$/.test(resourceKey) ? { resourceKey } : {}
+    const folder = /^\/(?:drive\/(?:u\/\d+\/)?)?folders\/([\w-]+)\/?$/.exec(url.pathname)
+    if (folder) return { fileId: folder[1]!, kind: 'folder', ...key }
     if (url.pathname.startsWith('/file/d/')) {
       const fileId = url.pathname.slice('/file/d/'.length).split('/')[0]
-      if (fileId) return { fileId }
+      if (fileId) return { fileId, ...key }
     }
     const idParam = url.searchParams.get('id')
-    if (idParam) return { fileId: idParam }
+    if (idParam) return { fileId: idParam, ...key }
     return null
   }
   return null

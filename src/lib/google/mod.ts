@@ -83,6 +83,7 @@ export type { GoogleClientOptions } from './client.ts'
 
 export {
   DRIVE_FILES_URL,
+  DRIVE_FOLDER_MIME,
   DRIVE_UPLOAD_URL,
   EXPORT_MIME,
   UPLOADED_SPREADSHEET_FORMATS,
@@ -100,6 +101,7 @@ export {
   getFile,
   importFileAsDoc,
   listFiles,
+  listFolderPage,
   renameFile,
   replaceFileWithMarkdown,
   searchFiles,

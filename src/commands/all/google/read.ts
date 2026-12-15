@@ -1,6 +1,6 @@
 /**
  * google:read — one page of a Google Doc (markdown), Sheet (csv, first
- * tab) or Slides (text), by URL or file id. The read half of Google
+ * tab), Slides (text) or Drive folder, by URL or id. The read half of Google
  * Workspace in ai:chat: auto-approved and sub-agent-free, so "what does
  * the doc say" costs one tool call — google:agent stays the door for
  * edits and new files.
@@ -9,14 +9,21 @@
 import { AIChatTool } from '#commands/lib/AIChatTool.ts'
 import { Arg, Command, CommandResult, Flag } from '#commands/mod.ts'
 import type { CommandArgs, CommandDescription, InferParams } from '#commands/mod.ts'
-import { AccountResolutionError, GoogleApiError, getFile, resolveFileRef, workspaceKind } from '#lib/google/mod.ts'
+import {
+  AccountResolutionError,
+  DRIVE_FOLDER_MIME,
+  GoogleApiError,
+  getFile,
+  resolveFileRef,
+  workspaceKind,
+} from '#lib/google/mod.ts'
 import type { WorkspaceKind } from '#lib/google/mod.ts'
 import { CommentPageError, readComments, type CommentPage } from './lib/readComments.ts'
-import { readWorkspaceFile } from './lib/readWorkspaceFile.ts'
+import { readWorkspaceFile, type FolderPage } from './lib/readWorkspaceFile.ts'
 import { accountSwitchNote, findOwningGoogleClient } from './lib/resolveClient.ts'
 
 const params = {
-  target: Arg.string('Google Docs/Sheets/Slides/Drive URL (native or an uploaded Office file), or a bare file id'),
+  target: Arg.string('Google Drive folder or file (Docs, Sheets, Slides or upload) by URL or id'),
   account: Flag.string(
     'Google account to try first (email or unique part of it); left out, Sky finds the connected account that can open the file',
     { short: 'a' },
@@ -25,7 +32,7 @@ const params = {
   comments: Flag.bool(
     'Read the file-wide Drive discussion, including resolved threads, instead of exporting its content',
   ),
-  pageToken: Flag.string('Drive page token from a comment result’s next position'),
+  pageToken: Flag.string('Drive page token from the next position of a folder listing or comment result'),
   offset: Flag.number('Continuation offset returned by the previous content or comment page'),
   version: Flag.string('Version returned with an offset for a document or comment page'),
 }
@@ -52,7 +59,19 @@ type ContentResult = {
 }
 type CommentResult = Pick<ContentResult, 'account' | 'id' | 'name' | 'url' | 'note' | 'files'> &
   CommentPage & { kind?: WorkspaceKind }
-type Result = ContentResult | CommentResult
+type FolderResult = Pick<ContentResult, 'account' | 'note' | 'files'> & FolderPage
+type Result = ContentResult | CommentResult | FolderResult
+
+function formatFolderPage(page: FolderPage): string {
+  const count = page.children.length
+  const lines = [`${page.name} — ${count} ${count === 1 ? 'item' : 'items'} on this page`]
+  for (const child of page.children) {
+    lines.push(`${child.name}  [${child.kind}]  ${child.shortcutDetails?.targetId ?? child.url ?? child.id}`)
+  }
+  if (page.warning) lines.push(page.warning)
+  if (page.next) lines.push(`Continue on the same folder and account with --page-token ${page.next.pageToken}`)
+  return lines.join('\n')
+}
 
 function formatCommentPage(name: string, page: CommentPage): string {
   const lines = [`${name} — ${page.comments.length} comment thread(s), ${page.repliesReturned} replies on this page`]
@@ -92,7 +111,8 @@ export default class GoogleReadTask extends Command {
   static override description: CommandDescription = {
     name: 'google:read',
     description:
-      'Read a Google Doc (markdown), Sheet (csv, first tab) or Slides (text) by URL or file id. ' +
+      'List a Google Drive folder or read a Doc (markdown), Sheet (csv, first tab) or Slides (text) by URL or id. ' +
+      'A folder lists direct children. Follow next.pageToken on the same target and account, then read relevant files and subfolders by URL or id. ' +
       'For comments, feedback or replies, set comments=true. This reads open and resolved threads on the exact Drive file, ' +
       'including reply text, authors, timestamps and resolve/reopen actions. Repeat with the same target, account, comments=true ' +
       'and the fields in next until complete. Long document bodies ' +
@@ -103,6 +123,7 @@ export default class GoogleReadTask extends Command {
       'which. Reads only; to edit or create files, use google:agent.',
     usage: [
       'sky google:read <url-or-file-id>',
+      'sky google:read <folder-url> --page-token <token>',
       'sky google:read <url> --offset 40000 --version 42',
       'sky google:read <doc-url> --tab-id t.abc123',
       'sky google:read <url> --comments',
@@ -115,13 +136,12 @@ export default class GoogleReadTask extends Command {
     const { output, secrets } = context
 
     if (!args.target) {
-      return CommandResult.fail('Provide a Google file URL or id')
+      return CommandResult.fail('Provide a Google Drive file or folder URL or id')
     }
     const parsed = resolveFileRef(args.target)
     if (!parsed) {
-      return CommandResult.fail(`Not a Google file URL or id: ${args.target}`)
+      return CommandResult.fail(`Provide a Google Drive file or folder URL or id. Could not recognize ${args.target}`)
     }
-    if (args.pageToken && !args.comments) return CommandResult.fail('Use --comments with a comment page token.')
     if (args.comments && args.tabId) {
       return CommandResult.fail('Drive comments cover the whole file. Omit --tab-id to read its discussion.')
     }
@@ -131,14 +151,23 @@ export default class GoogleReadTask extends Command {
 
     // Drive answers 404 both for "gone" and "wrong account", so the file is
     // read from whichever connected account can open it.
-    const lookup = { secrets, requested: args.account, what: `The file ${parsed.fileId}` }
+    const lookup = {
+      secrets,
+      requested: args.account,
+      what: `The ${parsed.kind === 'folder' ? 'folder' : 'file'} ${parsed.fileId}`,
+    }
     let found
     try {
       if (args.comments) {
         const discussion = await findOwningGoogleClient({
           ...lookup,
           attempt: async (client) => {
-            const file = await getFile(client, parsed.fileId)
+            const file = await getFile(client, parsed.fileId, parsed.resourceKey)
+            if (file.mimeType === DRIVE_FOLDER_MIME) {
+              throw new CommentPageError(
+                `"${file.name}" is a folder. Omit --comments to list it, then request comments on a file inside.`,
+              )
+            }
             const { pageToken, offset, version } = args
             const page = await readComments(client, file.id, { pageToken, offset, version })
             return { file, page }
@@ -160,7 +189,13 @@ export default class GoogleReadTask extends Command {
       found = await findOwningGoogleClient({
         ...lookup,
         attempt: (client) =>
-          readWorkspaceFile(client, { fileId: parsed.fileId, tabId, offset: args.offset, version: args.version }),
+          readWorkspaceFile(client, {
+            ...parsed,
+            tabId,
+            pageToken: args.pageToken,
+            offset: args.offset,
+            version: args.version,
+          }),
       })
     } catch (err) {
       if (err instanceof AccountResolutionError || err instanceof CommentPageError)
@@ -174,8 +209,17 @@ export default class GoogleReadTask extends Command {
     if (!outcome.ok) return CommandResult.fail(outcome.message)
 
     const { read } = outcome
-    const notes: string[] = []
     const switched = accountSwitchNote(found)
+    if (read.kind === 'folder') {
+      output.log(formatFolderPage(read))
+      return CommandResult.success({
+        ...read,
+        account: client.email,
+        note: switched,
+        files: [{ title: read.name, url: read.url }],
+      })
+    }
+    const notes: string[] = []
     if (switched) notes.push(switched)
     if (read.convertedFrom) {
       notes.push(

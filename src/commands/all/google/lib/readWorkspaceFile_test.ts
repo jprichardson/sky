@@ -1,4 +1,4 @@
-import { GoogleClient, WORKSPACE_MIME, saveAccountTokens } from '#lib/google/mod.ts'
+import { DRIVE_FOLDER_MIME, GoogleClient, WORKSPACE_MIME, saveAccountTokens } from '#lib/google/mod.ts'
 import { TestSecretsProvider } from '#lib/secrets/TestSecretsProvider.ts'
 import { assert, test } from '#test'
 import { READ_LIMIT_CHARS, paginateRead, readWorkspaceFile as readWorkspaceFileWithStore } from './readWorkspaceFile.ts'
@@ -119,6 +119,30 @@ const SHEET_META = JSON.stringify({
   webViewLink: 'https://docs.google.com/spreadsheets/d/s1/edit',
 })
 
+test('folder reads distinguish empty, incomplete, and stale listings', async () => {
+  const client = await clientOver((url) => {
+    if (url.pathname.endsWith('/atlas'))
+      return Response.json({ id: 'atlas', name: 'Atlas', mimeType: DRIVE_FOLDER_MIME })
+    const token = url.searchParams.get('pageToken')
+    if (token === 'expired') return Response.json({ error: { message: 'Invalid page token' } }, { status: 400 })
+    return Response.json({ files: [], incompleteSearch: token === 'partial' })
+  })
+  const read = (pageToken?: string) => readWorkspaceFile(client, { fileId: 'atlas', pageToken })
+  const empty = await read()
+  const partial = await read('partial')
+  const stale = await read('expired')
+  assert({
+    given: 'an empty folder, a partial search, and an expired page token',
+    should: 'claim completeness only for the empty folder and explain how to restart an expired listing',
+    actual: [
+      empty.ok && empty.read.kind === 'folder' && [empty.read.children, empty.read.complete],
+      partial.ok && partial.read.kind === 'folder' && [partial.read.complete, !!partial.read.warning],
+      !stale.ok && stale.message.includes('Atlas') && stale.message.includes('Restart'),
+    ],
+    expected: [[[], true], [false, true], true],
+  })
+})
+
 test('readWorkspaceFile - a multi-tab doc exports whole with its tab map', async () => {
   const client = await clientOver((url) => {
     if (url.pathname.endsWith('/d1/export')) return new Response('# Overview\nplan\n# Numbers\ndata', { status: 200 })
@@ -150,14 +174,15 @@ test('readWorkspaceFile - a multi-tab doc exports whole with its tab map', async
         { tabId: 't.1', title: 'Numbers' },
       ],
     },
-    actual: outcome.ok
-      ? {
-          ok: true,
-          kind: outcome.read.kind,
-          content: outcome.read.content,
-          tabs: outcome.read.tabs?.map((t) => ({ tabId: t.tabId, title: t.title })),
-        }
-      : outcome,
+    actual:
+      outcome.ok && outcome.read.kind === 'doc'
+        ? {
+            ok: true,
+            kind: outcome.read.kind,
+            content: outcome.read.content,
+            tabs: outcome.read.tabs?.map((t) => ({ tabId: t.tabId, title: t.title })),
+          }
+        : outcome,
   })
 })
 
@@ -188,7 +213,7 @@ test('readWorkspaceFile - reads one doc tab as plain text and names unknown tabs
     given: 'a tab-targeted read',
     should: 'return that tab base text and identify the tab',
     expected: { ok: true, content: 'plan text\n', tab: { tabId: 't.0', title: 'Overview' } },
-    actual: read.ok ? { ok: true, content: read.read.content, tab: read.read.tab } : read,
+    actual: read.ok && read.read.kind === 'doc' ? { ok: true, content: read.read.content, tab: read.read.tab } : read,
   })
 
   assert({
@@ -212,9 +237,10 @@ test('readWorkspaceFile - a sheet exports as csv without any docs-api call', asy
     given: 'a Google Sheet read whole',
     should: 'return its csv with no tab map',
     expected: { ok: true, kind: 'sheet', content: 'Line,Amount\nAtlas hosting,1200', tabs: undefined },
-    actual: outcome.ok
-      ? { ok: true, kind: outcome.read.kind, content: outcome.read.content, tabs: outcome.read.tabs }
-      : outcome,
+    actual:
+      outcome.ok && outcome.read.kind === 'sheet'
+        ? { ok: true, kind: outcome.read.kind, content: outcome.read.content, tabs: outcome.read.tabs }
+        : outcome,
   })
 })
 
@@ -235,7 +261,10 @@ test('readWorkspaceFile - truncates long exports and rejects past-the-end offset
       ok: true,
       marker: `\n\n[Truncated — ${full.length} chars total; continue with offset: ${READ_LIMIT_CHARS}]`,
     },
-    actual: first.ok ? { ok: true, marker: first.read.content.slice(READ_LIMIT_CHARS) } : first,
+    actual:
+      first.ok && first.read.kind === 'sheet'
+        ? { ok: true, marker: first.read.content.slice(READ_LIMIT_CHARS) }
+        : first,
   })
 
   assert({
@@ -294,15 +323,16 @@ test('readWorkspaceFile - an uploaded workbook reads through its existing native
     given: 'an uploaded xlsx whose twin already exists',
     should: 'return the twin as the readable file and keep the source alongside',
     expected: { ok: true, id: 'f2', kind: 'sheet', convertedFrom: 'f1', twinCreated: false },
-    actual: outcome.ok
-      ? {
-          ok: true,
-          id: outcome.read.file.id,
-          kind: outcome.read.kind,
-          convertedFrom: outcome.read.convertedFrom?.id,
-          twinCreated: outcome.read.twinCreated,
-        }
-      : outcome,
+    actual:
+      outcome.ok && outcome.read.kind === 'sheet'
+        ? {
+            ok: true,
+            id: outcome.read.file.id,
+            kind: outcome.read.kind,
+            convertedFrom: outcome.read.convertedFrom?.id,
+            twinCreated: outcome.read.twinCreated,
+          }
+        : outcome,
   })
 })
 import { afterAll } from 'bun:test'

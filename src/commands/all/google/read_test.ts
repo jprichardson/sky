@@ -3,10 +3,104 @@ import { runToolCommand } from '#commands/lib/chat/notebookTools.ts'
 import CommandContext from '#commands/lib/core/CommandContext.ts'
 import CommandService from '#commands/lib/core/CommandService.ts'
 import * as config from '#config'
-import { saveAccountTokens, saveOAuthClient } from '#lib/google/mod.ts'
+import { DRIVE_FOLDER_MIME, WORKSPACE_MIME, saveAccountTokens, saveOAuthClient } from '#lib/google/mod.ts'
 import { assert, test } from '#test'
 import type { CommentPage } from './lib/readComments.ts'
+import type { FolderPage } from './lib/readWorkspaceFile.ts'
 import GoogleRead from './read.ts'
+
+test('google_read lists a shared Drive folder, continues it, and opens a child through the same tool', async () => {
+  const id = 'atlas-shared-folder-123'
+  const target = `https://drive.google.com/drive/folders/${id}?resourcekey=0-Atlas`
+  const folder = { id, name: 'Atlas', mimeType: DRIVE_FOLDER_MIME, webViewLink: target }
+  const sheet = {
+    id: 'atlas-budget-sheet-123',
+    name: 'Budget',
+    mimeType: WORKSPACE_MIME.sheet,
+    webViewLink: 'https://docs.google.com/spreadsheets/d/atlas-budget-sheet-123/edit',
+  }
+  const context = CommandContext.test(config)
+  await saveOAuthClient(context.secrets, { clientId: 'id', clientSecret: 'secret' })
+  for (const email of ['jane@example.com', 'jane@atlas.example']) {
+    await saveAccountTokens(context.secrets, email, { refreshToken: 'rt', accessToken: email, scopes: [] })
+  }
+  const tasks = new CommandService(context)
+  const get = spyOn(tasks, 'get').mockResolvedValue(GoogleRead)
+  const requests: string[] = []
+  const listings: URLSearchParams[] = []
+  const http = spyOn(globalThis, 'fetch').mockImplementation((async (input: unknown, init?: RequestInit) => {
+    const url = new URL(String(input))
+    const headers = new Headers(init?.headers)
+    const key = headers.get('X-Goog-Drive-Resource-Keys')
+    const account = headers.get('Authorization')?.slice('Bearer '.length)
+    requests.push(`${init?.method ?? 'GET'} ${url.pathname} ${account} ${key ?? '-'}`)
+    if (url.pathname.endsWith(`/${id}`)) {
+      return Response.json({ ...folder, capabilities: { canListChildren: account === 'jane@atlas.example' } })
+    }
+    if (url.pathname === '/drive/v3/files') {
+      listings.push(url.searchParams)
+      if (url.searchParams.get('pageToken') === 'more') return Response.json({ files: [sheet] })
+      return Response.json({
+        files: [
+          { id: 'atlas-nested-folder-456', name: 'Archive', mimeType: DRIVE_FOLDER_MIME },
+          { id: 'atlas-cover-image-123', name: 'Banner.png', mimeType: 'image/png' },
+        ],
+        nextPageToken: 'more',
+      })
+    }
+    if (url.pathname.endsWith(`/${sheet.id}`)) return Response.json(sheet)
+    if (url.pathname.endsWith(`/${sheet.id}/export`)) return new Response('Category,Cost\nHosting,1200')
+    throw new Error('Unexpected Google request')
+  }) as typeof fetch)
+  const read = (input: Record<string, unknown>) =>
+    runToolCommand(tasks, { commandName: 'google:read', toolName: 'google_read', needsApproval: false }, input)
+  try {
+    const first = await read({ target, account: 'jane@example.com' })
+    const second = await read({ target, account: first.account, ...(first.next as FolderPage['next']) })
+    const [child] = second.children as FolderPage['children']
+    const opened = await read({ target: child!.url, account: second.account })
+    assert({
+      given: 'a folder visible to two accounts but listable by only one, with mixed types across pages',
+      should: 'list only its direct children, record only the folder as read, and open the selected file separately',
+      actual: {
+        folder: [first.kind, first.name, first.id, first.account, first.files],
+        children: first.children,
+        pages: [first.complete, first.next, second.complete, second.next],
+        content: opened.content,
+        queries: listings.map((p) => [
+          p.get('q'),
+          p.get('supportsAllDrives'),
+          p.get('includeItemsFromAllDrives'),
+          p.get('pageToken'),
+          p.get('fields')?.includes('nextPageToken'),
+        ]),
+        requests,
+      },
+      expected: {
+        folder: ['folder', 'Atlas', id, 'jane@atlas.example', [{ title: 'Atlas', url: target }]],
+        children: [
+          { id: 'atlas-nested-folder-456', name: 'Archive', kind: 'folder' },
+          { id: 'atlas-cover-image-123', name: 'Banner.png', kind: 'image/png' },
+        ],
+        pages: [false, { pageToken: 'more' }, true, undefined],
+        content: 'Category,Cost\nHosting,1200',
+        queries: [null, 'more'].map((token) => [`'${id}' in parents and trashed = false`, 'true', 'true', token, true]),
+        requests: [
+          `GET /drive/v3/files/${id} jane@example.com ${id}/0-Atlas`,
+          `GET /drive/v3/files/${id} jane@atlas.example ${id}/0-Atlas`,
+          `GET /drive/v3/files jane@atlas.example ${id}/0-Atlas`,
+          `GET /drive/v3/files/${id} jane@atlas.example ${id}/0-Atlas`,
+          `GET /drive/v3/files jane@atlas.example ${id}/0-Atlas`,
+          `GET /drive/v3/files/${sheet.id} jane@atlas.example -`,
+          `GET /drive/v3/files/${sheet.id}/export jane@atlas.example -`,
+        ],
+      },
+    })
+  } finally {
+    http.mockRestore()
+    get.mockRestore()
+  }
+})
 
 test('google_read delivers a long discussion through the last Drive page on the original file', async () => {
   const target = 'https://drive.google.com/file/d/atlas-source/view'

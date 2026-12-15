@@ -69,7 +69,7 @@ export function harvestFileRefs(text: string): string[] {
   const ids = new Set<string>()
   for (const match of text.match(GOOGLE_URL_RE) ?? []) {
     const parsed = resolveFileRef(match.replace(/[.,;:!?]+$/, ''))
-    if (parsed) ids.add(parsed.fileId)
+    if (parsed && parsed.kind !== 'folder') ids.add(parsed.fileId)
   }
   for (const token of text.split(/\s+/)) {
     const bare = token.replace(/^[('"<[]+/, '').replace(/[)'">\],.;:!?]+$/, '')

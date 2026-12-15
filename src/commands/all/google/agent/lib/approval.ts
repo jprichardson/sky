@@ -1,5 +1,6 @@
-import { getFile, resolveFileRef } from '#lib/google/mod.ts'
+import { AccountResolutionError, DRIVE_FOLDER_MIME, resolveFileRef, type ParsedGoogleUrl } from '#lib/google/mod.ts'
 import type { SecretsProvider } from '#lib/secrets/SecretsProvider.ts'
+import { getReadTarget } from '../../lib/readWorkspaceFile.ts'
 import { findOwningGoogleClient, newItemAccountEmail } from '../../lib/resolveClient.ts'
 
 /**
@@ -21,7 +22,30 @@ export function missionNeedsApproval(input: Record<string, unknown>): boolean {
 /** The stable key a targeted mission's approval scopes to — its file id. */
 export function missionApprovalKey(input: Record<string, unknown>): string | undefined {
   if (typeof input.file !== 'string') return undefined
-  return resolveFileRef(input.file)?.fileId
+  const ref = resolveFileRef(input.file)
+  return ref?.kind === 'folder' ? undefined : ref?.fileId
+}
+
+/** A failed account check can skip approval, so it must use the same link key and access checks as execution. */
+export async function resolveMissionTarget(options: {
+  secrets: SecretsProvider
+  requested?: string
+  target: ParsedGoogleUrl
+  readOnly: boolean
+}) {
+  const { secrets, requested, target, readOnly } = options
+  const found = await findOwningGoogleClient({
+    secrets,
+    requested,
+    what: `The target ${target.kind === 'folder' ? 'folder' : 'file'} ${target.fileId}`,
+    attempt: (client) => getReadTarget(client, target),
+  })
+  if (found.value.mimeType === DRIVE_FOLDER_MIME && !readOnly) {
+    throw new AccountResolutionError(
+      `"${found.value.name}" is a folder. Use --read-only to inspect it or target the individual file to edit.`,
+    )
+  }
+  return found
 }
 
 /**
@@ -33,13 +57,8 @@ export function missionApprovalKey(input: Record<string, unknown>): string | und
  */
 export async function missionAccount(input: Record<string, unknown>, secrets: SecretsProvider): Promise<string> {
   const requested = typeof input.account === 'string' ? input.account : undefined
-  const fileId = missionApprovalKey(input)
-  if (!fileId) return newItemAccountEmail({ secrets, requested })
-  const found = await findOwningGoogleClient({
-    secrets,
-    requested,
-    what: `The target file ${fileId}`,
-    attempt: (client) => getFile(client, fileId),
-  })
+  const target = typeof input.file === 'string' ? resolveFileRef(input.file) : null
+  if (!target) return newItemAccountEmail({ secrets, requested })
+  const found = await resolveMissionTarget({ secrets, requested, target, readOnly: input.readOnly === true })
   return found.client.email
 }

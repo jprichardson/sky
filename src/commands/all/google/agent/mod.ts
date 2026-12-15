@@ -14,15 +14,15 @@ import { retainGoogleBrowser } from '#lib/google/browserSession.ts'
 import { DocSnapshotStore } from '#lib/google/docSnapshots.ts'
 import {
   AccountResolutionError,
+  DRIVE_FOLDER_MIME,
   GoogleApiError,
   conversionTarget,
   deleteFile,
-  getFile,
   importFileAsDoc,
   resolveFileRef,
   workspaceKind,
 } from '#lib/google/mod.ts'
-import type { DriveFile } from '#lib/google/mod.ts'
+import type { DriveFile, ParsedGoogleUrl } from '#lib/google/mod.ts'
 import { logAIError } from '#shared/ai/errorLog.ts'
 import { getProfile, type ModelProfile, resolveProfile } from '#shared/ai/models.ts'
 import { readDir, readTextFile } from '#shared/fs/mod.ts'
@@ -32,8 +32,8 @@ import { readPromptFile } from '#shared/prompts/load.ts'
 import { thrownOutcome, TimingSpan } from '#shared/timing/mod.ts'
 import { timingSummary } from '#shared/timing/summary.ts'
 import { effectiveEffort, effortLabel, type Effort, validateEffort } from '#universal/ai/effort.ts'
-import { accountSwitchNote, findOwningGoogleClient, resolveGoogleClientForNew } from '../lib/resolveClient.ts'
-import { missionAccount, missionApprovalKey, missionNeedsApproval } from './lib/approval.ts'
+import { accountSwitchNote, resolveGoogleClientForNew } from '../lib/resolveClient.ts'
+import { missionAccount, missionApprovalKey, missionNeedsApproval, resolveMissionTarget } from './lib/approval.ts'
 import { withReadTarget, writeMissionRecords } from './lib/artifact.ts'
 import { preserveDocumentCopies } from './lib/documentCopies.ts'
 import { IMPORT_EXTENSIONS, MAX_IMPORT_BYTES, resolveImportSource } from './lib/importFile.ts'
@@ -68,7 +68,7 @@ const params = {
     short: 'm',
     required: true,
   }),
-  file: Flag.string('Target an existing document (Google URL or file id)', { short: 'f' }),
+  file: Flag.string('Target an existing document or a read-only Drive folder by URL or id', { short: 'f' }),
   import: Flag.string(
     'Local document (.pdf, .docx, .md, .txt) uploaded converted to a Google Doc — the new Doc becomes the mission target',
   ),
@@ -220,7 +220,7 @@ export default class GoogleAgentTask extends Command {
       return CommandResult.fail('Pass either --file (existing Google file) or --import (local document), not both.')
     }
 
-    let target: { fileId: string; kind?: string; tabId?: string } | null = null
+    let target: ParsedGoogleUrl | null = null
     let targetFile: DriveFile | undefined
     if (file) {
       target = resolveFileRef(file)
@@ -234,13 +234,7 @@ export default class GoogleAgentTask extends Command {
         // Preflight the target before spinning up the agent. Drive answers 404
         // both for "gone" and "wrong account", so the mission runs as whichever
         // connected account can open the file.
-        const { fileId } = target
-        const found = await findOwningGoogleClient({
-          secrets,
-          requested: account,
-          what: `The target file ${fileId}`,
-          attempt: (candidate) => getFile(candidate, fileId),
-        })
+        const found = await resolveMissionTarget({ secrets, requested: account, target, readOnly: args.readOnly })
         client = found.client
         targetFile = found.value
         accountNote = accountSwitchNote(found)
@@ -335,7 +329,7 @@ export default class GoogleAgentTask extends Command {
 
     const state = createMissionState()
     state.onFileTracked = (missionFile) => openInBrowser(missionFile.url)
-    if (targetFile) openInBrowser(targetFile.webViewLink)
+    if (targetFile && targetFile.mimeType !== DRIVE_FOLDER_MIME) openInBrowser(targetFile.webViewLink)
     // The imported Doc is a mission artifact even when the agent only reads it.
     if (importedFrom && target && targetFile) {
       state.files.push({
@@ -377,6 +371,7 @@ export default class GoogleAgentTask extends Command {
       const snapshots = new DocSnapshotStore(path.join(context.config.DIR_STATE, 'google', 'docs'))
       const tools = createAgentTools({
         client,
+        target: target ?? undefined,
         snapshots,
         log,
         state,

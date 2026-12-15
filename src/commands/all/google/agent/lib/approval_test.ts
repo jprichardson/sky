@@ -1,4 +1,5 @@
-import { AccountResolutionError } from '#lib/google/mod.ts'
+import { spyOn } from 'bun:test'
+import { AccountResolutionError, DRIVE_FOLDER_MIME, WORKSPACE_MIME } from '#lib/google/mod.ts'
 import { saveAccountTokens, saveOAuthClient } from '#lib/google/tokens.ts'
 import { TestSecretsProvider } from '#lib/secrets/TestSecretsProvider.ts'
 import { assert, test } from '#test'
@@ -81,6 +82,37 @@ test('missionApprovalKey', async (t) => {
       expected: undefined,
     })
   })
+})
+
+test('mission account checks use link keys and keep folders read-only', async () => {
+  const secrets = new TestSecretsProvider()
+  const email = 'jane@example.com'
+  await saveOAuthClient(secrets, { clientId: 'id', clientSecret: 'secret' })
+  await saveAccountTokens(secrets, email, { refreshToken: 'rt', accessToken: 'at', scopes: [] })
+  const http = spyOn(globalThis, 'fetch').mockImplementation((async (input: unknown, init?: RequestInit) => {
+    const id = new URL(String(input)).pathname.split('/').at(-1)
+    const key = new Headers(init?.headers).get('X-Goog-Drive-Resource-Keys')
+    if (key !== `${id}/0-Atlas`) return new Response(null, { status: 404 })
+    return Response.json({ id, name: 'Atlas', mimeType: id === DOC_ID ? WORKSPACE_MIME.doc : DRIVE_FOLDER_MIME })
+  }) as typeof fetch)
+  try {
+    const file = `https://drive.google.com/file/d/${DOC_ID}/view?resourcekey=0-Atlas`
+    const folder = 'https://drive.google.com/drive/folders/atlas-shared-folder-123?resourcekey=0-Atlas'
+    const refusal = await missionAccount({ file: folder }, secrets).catch((err) => err)
+    assert({
+      given: 'a document and a folder that both require the sharing key',
+      should: 'find the document for approval and accept the folder only for inspection, without an edit grant',
+      actual: [
+        await missionAccount({ file }, secrets),
+        await missionAccount({ file: folder, readOnly: true }, secrets),
+        missionApprovalKey({ file: folder }),
+        refusal instanceof AccountResolutionError && refusal.message.includes('--read-only'),
+      ],
+      expected: [email, email, undefined, true],
+    })
+  } finally {
+    http.mockRestore()
+  }
 })
 
 test('missionAccount', async (t) => {

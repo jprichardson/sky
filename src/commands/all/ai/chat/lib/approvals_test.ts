@@ -79,6 +79,13 @@ test('harvestFileRefs - lifts ids from Google URLs, prose punctuation and all', 
 
 test('harvestFileRefs - accepts bare id tokens but never id-shaped words', () => {
   assert({
+    given: 'a pasted Drive folder link',
+    should: 'grant no permission to edit files',
+    expected: [],
+    actual: harvestFileRefs(`Inspect https://drive.google.com/drive/folders/${ID}`),
+  })
+
+  assert({
     given: 'a bare file id pasted alone',
     should: 'return it',
     expected: [ID],

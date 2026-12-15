@@ -1,5 +1,5 @@
 import { toolModelMessageSchema } from 'ai'
-import { GoogleClient, WORKSPACE_MIME, saveAccountTokens } from '#lib/google/mod.ts'
+import { DRIVE_FOLDER_MIME, GoogleClient, WORKSPACE_MIME, saveAccountTokens } from '#lib/google/mod.ts'
 import { TestSecretsProvider } from '#lib/secrets/TestSecretsProvider.ts'
 import { assert, test } from '#test'
 import { createAgentTools, createMissionState } from './tools.ts'
@@ -102,6 +102,28 @@ async function agentToolsOver(
   })
   return { tools, log, state }
 }
+
+test('read_file lists a Drive folder without changing it', async () => {
+  const id = 'atlas-shared-folder-123'
+  const link = `https://drive.google.com/drive/folders/${id}`
+  const { tools, state } = await agentToolsOver((url) => {
+    if (url.pathname === `/drive/v3/files/${id}`) {
+      return Response.json({ id, name: 'Atlas', mimeType: DRIVE_FOLDER_MIME })
+    }
+    if (url.pathname !== '/drive/v3/files') throw new Error('Unexpected Drive request')
+    if (url.searchParams.get('pageToken') !== 'more') return Response.json({ nextPageToken: 'more' })
+    return Response.json({ files: [{ id: 'brief', name: 'Brief', mimeType: WORKSPACE_MIME.doc }] })
+  }, [])
+  const first = await tools.read_file.execute({ fileId: link })
+  const last = await tools.read_file.execute({ fileId: id, pageToken: 'more' })
+  if (typeof first === 'string' || typeof last === 'string') throw new Error('Folder read failed')
+  assert({
+    given: 'a folder URL followed by its bare id, with an empty first page',
+    should: 'return a continuation, list the document on the last page, and record no changes',
+    actual: [first.kind, first.children, first.complete, first.next, last.children, last.complete, state.files],
+    expected: ['folder', [], false, { pageToken: 'more' }, [{ id: 'brief', name: 'Brief', kind: 'doc' }], true, []],
+  })
+})
 
 test('list_comments delivers the answer and its resolution to the reviewing agent', async () => {
   const fields: string[] = []

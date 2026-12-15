@@ -171,8 +171,8 @@ test('document snapshots persist across readers and reuse unchanged content with
     actual: {
       afterFirst,
       final: f.calls,
-      first: first.ok && first.read.content,
-      tab: second.ok && second.read.content,
+      first: first.ok && first.read.kind === 'doc' && first.read.content,
+      tab: second.ok && second.read.kind === 'doc' && second.read.content,
       heading: outline.outline.headings?.[0]?.text,
       version: saved.file.version,
       savedFont:
@@ -369,8 +369,8 @@ test('document pagination reuses one export and refuses mixed versions', async (
     given: 'two pages of one revision followed by a collaborator change',
     should: 'export once, carry the continuation version, and refuse to splice in a new revision',
     actual: [
-      first.ok && first.read.content.includes('version: 1'),
-      second.ok && second.read.page.complete,
+      first.ok && first.read.kind === 'doc' && first.read.content.includes('version: 1'),
+      second.ok && second.read.kind === 'doc' && second.read.page.complete,
       stale.ok,
       !stale.ok && stale.message.includes('restart at offset 0'),
       f.calls.exports,

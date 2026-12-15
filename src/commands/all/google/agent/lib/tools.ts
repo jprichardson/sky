@@ -37,6 +37,7 @@ import {
   getPresentationOutline,
   getSpreadsheetOutline,
   getValues,
+  parseGoogleUrl,
   presentationUrl,
   renameFile,
   replaceFileWithMarkdown,
@@ -54,7 +55,15 @@ import {
   validateSlidesRequests,
   workspaceKind,
 } from '#lib/google/mod.ts'
-import type { DeckSpec, DriveFile, GoogleClient, RestyleSpec, StyleSpec, WorkspaceKind } from '#lib/google/mod.ts'
+import type {
+  DeckSpec,
+  DriveFile,
+  GoogleClient,
+  ParsedGoogleUrl,
+  RestyleSpec,
+  StyleSpec,
+  WorkspaceKind,
+} from '#lib/google/mod.ts'
 import type { ResolvedModel } from '#shared/ai/models.ts'
 import { RepetitionGuard, guardTools } from '#shared/models/Chat/ChatEngine/repetitionGuard.ts'
 import { readComments, type CommentReadOptions } from '../../lib/readComments.ts'
@@ -187,6 +196,7 @@ function withToolTimeouts<T extends Record<string, { execute: (...a: never[]) =>
  */
 export function createAgentTools(deps: {
   client: GoogleClient
+  target?: ParsedGoogleUrl
   log: (line: string) => void
   state: MissionState
   /** The mission's resolved model and options, shared by all visual reviews. */
@@ -209,12 +219,14 @@ export function createAgentTools(deps: {
   // A deck's styles and images are written once; later compose_slides calls on it reuse them.
   const deckLooks = new Map<string, { styles: Record<string, StyleSpec>; images: Record<string, string> }>()
 
-  const readMissionFile = async ({ fileId, offset, tabId, version, includeOutline }: ReadFileInput) => {
+  const readMissionFile = async ({ fileId, offset, tabId, version, pageToken, includeOutline }: ReadFileInput) => {
     try {
       const checkpoint = state.documentCopies.checkpoint()
+      const ref = parseGoogleUrl(fileId) ?? { fileId }
+      const resourceKey = ref.resourceKey ?? (ref.fileId === deps.target?.fileId ? deps.target.resourceKey : undefined)
       const outcome = await readWorkspaceFile(
         client,
-        { fileId, offset, tabId, version },
+        { ...ref, offset, tabId: tabId ?? ref.tabId, version, pageToken, resourceKey },
         {
           snapshots,
           forEditing: true,
@@ -231,6 +243,10 @@ export function createAgentTools(deps: {
       )
       if (!outcome.ok) return `Error: ${outcome.message}`
       const { read } = outcome
+      if (read.kind === 'folder') {
+        log(`Listed "${read.name}" (${read.children.length} items${read.next ? ', more available' : ''})`)
+        return read
+      }
       if (read.snapshot) state.documentCopies.observe(read.snapshot, checkpoint)
       const { file, kind, page } = read
       if (kind === 'doc') docRevisions.set(file.id, { file, revisionId: read.revisionId })
@@ -316,11 +332,13 @@ export function createAgentTools(deps: {
 
     read_file: {
       description:
+        'List a Drive folder by id or URL. Follow next.pageToken with the same fileId and read relevant children by URL or id. ' +
         'Read a file from Drive: Docs as markdown, Sheets as csv (first tab), Slides as text. For Docs, includeOutline also returns headings and editing indexes from the SAME snapshot, avoiding a separate get_doc_outline call. An uploaded Office/csv/pdf file (.xlsx/.docx/.pptx…, stored as-is by Drive) is read through its native Google twin — converted on first read, reused after — and the result carries the twin id for native Workspace operations and the source id for the original Drive discussion. Long files return 40k chars per call — when the content ends with a [Truncated …] marker, call again with the offset and version it names until you have read everything the mission needs. A Doc holding several tabs exports ALL of them in order, each opening with its tab title as a # heading, and returns a tabs list mapping those titles to tabIds (needed for tab-targeted edits); pass tabId to re-read just one tab (returned as plain text, not markdown).',
       inputSchema: jsonSchema<ReadFileInput>({
         type: 'object',
         properties: {
-          fileId: { type: 'string' },
+          fileId: { type: 'string', description: 'File or folder id or Google URL' },
+          pageToken: { type: 'string', description: 'Folders only: next.pageToken from the previous listing' },
           offset: { type: 'number', description: 'Character offset a truncated read told you to continue from' },
           version: {
             type: 'string',
