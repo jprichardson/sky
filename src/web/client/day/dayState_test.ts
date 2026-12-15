@@ -32,7 +32,11 @@ function view(sequence: number, instance = 'first-service', ymd = DAY): DayData 
     },
   }
 }
-const wait = (ms = 25) => new Promise<void>((resolve) => setTimeout(resolve, ms))
+const tick = () => new Promise<void>((resolve) => setTimeout(resolve, 0))
+const wait = async () => {
+  await tick()
+  await tick()
+}
 
 test('day reads coalesce, follow changes during a read, and never overwrite a newer save', async () => {
   const reads: ReturnType<typeof Promise.withResolvers<DayData>>[] = []
@@ -43,7 +47,7 @@ test('day reads coalesce, follow changes during a read, and never overwrite a ne
       reads.push(read)
       return read.promise
     },
-    5,
+    0,
   )
   state.start()
   try {
@@ -91,7 +95,7 @@ test('priority sources on other dates refresh the day, including newly created c
       }
       return next
     },
-    5,
+    0,
   )
   state.start()
   try {
@@ -127,7 +131,7 @@ test('a restart accepts its new sequence, rejects old replies, and a failed read
       if (fail) throw new Error('offline')
       return next
     },
-    5,
+    0,
   )
   state.start()
   try {
@@ -192,7 +196,7 @@ test('a saved day fills an empty page, marks a day already shown, and gives way 
       reads.push(read)
       return read.promise
     },
-    5,
+    0,
   )
   const savedCopy = (sequence: number, asOf: string, instance = 'first-service'): DayData => ({
     ...view(sequence, instance),

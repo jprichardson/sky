@@ -11,13 +11,39 @@ interface PreviewOptions {
   onEnd: () => void
 }
 
+export interface PreviewDependencies {
+  createPeer: () => RTCPeerConnection
+  createAudioContext: () => AudioContext
+  fetch: (input: string | URL | Request, init?: RequestInit) => Promise<Response>
+  warmSpeakers: (element: HTMLMediaElement) => Promise<void>
+  setTimer: (callback: () => void, ms: number) => number
+  clearTimer: (timer: number) => void
+  now: () => number
+}
+
+function defaultDependencies(): PreviewDependencies {
+  return {
+    createPeer: () => new RTCPeerConnection(),
+    createAudioContext: () => new AudioContext(),
+    fetch: (input, init) => fetch(input, init),
+    warmSpeakers: (element) => whenSpeakersWarm(element),
+    setTimer: (callback, ms) => window.setTimeout(callback, ms),
+    clearTimer: (timer) => window.clearTimeout(timer),
+    now: () => performance.now(),
+  }
+}
+
 /** A microphone-free GPT-Live preview, shared by Settings and the audition page. */
-export function playVoicePreview(options: PreviewOptions): { stop: () => void } {
-  const pc = new RTCPeerConnection()
+export function playVoicePreview(
+  options: PreviewOptions,
+  dependencies?: Partial<PreviewDependencies>,
+): { stop: () => void } {
+  const deps: PreviewDependencies = { ...defaultDependencies(), ...dependencies }
+  const pc = deps.createPeer()
   const dc = pc.createDataChannel('oai-events')
   // Live advances with input audio, even for a spoken preview. A generated silent
   // track keeps its timeline running without accessing the person's microphone.
-  const silence = new AudioContext()
+  const silence = deps.createAudioContext()
   const source = silence.createConstantSource()
   const input = silence.createMediaStreamDestination()
   source.offset.value = 0
@@ -39,7 +65,7 @@ export function playVoicePreview(options: PreviewOptions): { stop: () => void } 
   let output: MediaStream | null = null
   let closeTimer: number | undefined
   const later = (callback: () => void, ms: number) => {
-    const timer = window.setTimeout(() => {
+    const timer = deps.setTimer(() => {
       timers.delete(timer)
       if (!stopped) callback()
     }, ms)
@@ -49,7 +75,7 @@ export function playVoicePreview(options: PreviewOptions): { stop: () => void } 
   const cleanup = () => {
     if (cleaned) return
     cleaned = true
-    if (closeTimer !== undefined) window.clearTimeout(closeTimer)
+    if (closeTimer !== undefined) deps.clearTimer(closeTimer)
     source.stop()
     for (const track of input.stream.getTracks()) track.stop()
     void silence.close().catch(() => {})
@@ -60,7 +86,7 @@ export function playVoicePreview(options: PreviewOptions): { stop: () => void } 
     if (stopped) return
     stopped = true
     abort.abort()
-    for (const timer of timers) window.clearTimeout(timer)
+    for (const timer of timers) deps.clearTimer(timer)
     if (options.audio.srcObject === output) {
       options.audio.pause()
       options.audio.srcObject = null
@@ -68,7 +94,7 @@ export function playVoicePreview(options: PreviewOptions): { stop: () => void } 
     if (ready && dc.readyState === 'open') {
       try {
         dc.send(JSON.stringify({ type: 'session.close' }))
-        closeTimer = window.setTimeout(cleanup, 3000)
+        closeTimer = deps.setTimer(cleanup, 3000)
       } catch {
         cleanup()
       }
@@ -91,11 +117,11 @@ export function playVoicePreview(options: PreviewOptions): { stop: () => void } 
       if (level > 0.008) {
         if (!heardAudio) options.onSpeaking?.()
         heardAudio = true
-        lastActivity = performance.now()
+        lastActivity = deps.now()
       }
       // Live has no per-utterance audio-done event. A preview is one passage;
       // finish only after both received audio and captions have gone quiet.
-      if (heardAudio && transcript && performance.now() - lastActivity > 2000) {
+      if (heardAudio && transcript && deps.now() - lastActivity > 2000) {
         finish()
         return
       }
@@ -143,7 +169,7 @@ export function playVoicePreview(options: PreviewOptions): { stop: () => void } 
     }
     if (event.type === 'session.output_transcript.delta') {
       transcript += event.delta ?? ''
-      lastActivity = performance.now()
+      lastActivity = deps.now()
       options.onTranscript?.(transcript)
     }
     if (event.type === 'error') fail(event.error?.message ?? 'The voice preview failed.')
@@ -160,7 +186,7 @@ export function playVoicePreview(options: PreviewOptions): { stop: () => void } 
     output = event.streams[0] ?? new MediaStream([event.track])
     options.audio.srcObject = output
     options.audio.muted = false
-    void whenSpeakersWarm(options.audio).then(() => {
+    void deps.warmSpeakers(options.audio).then(() => {
       warm = true
       begin()
     })
@@ -174,7 +200,7 @@ export function playVoicePreview(options: PreviewOptions): { stop: () => void } 
       await silence.resume()
       if (stopped) return
       const sdp = await liveOffer(pc, abort.signal)
-      const response = await fetch('/voice/_api/audition/session', {
+      const response = await deps.fetch('/voice/_api/audition/session', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ voice: options.voice, passage: options.passage, sdp }),

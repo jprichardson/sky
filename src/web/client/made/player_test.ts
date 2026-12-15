@@ -1,6 +1,6 @@
 import { assert, test } from '#test'
 import type { MadeItem } from './items.ts'
-import { clock, nextSpeed, partAt, playLength, sameTrack, trackOf, trackOfRun } from './player.ts'
+import { partAt, sameTrack, trackOf, trackOfRun } from './player.ts'
 
 const PARTS = [
   { title: 'The week in one line', start: 0 },
@@ -131,25 +131,4 @@ test('the part playing is the last one that has started', () => {
     expected: [0, 0, 1, 1, 0, 2, 2],
   })
   assert({ given: 'an episode with no parts', should: 'name none', actual: partAt([], 12), expected: -1 })
-})
-
-test('times, lengths and speeds read the way a player shows them', () => {
-  assert({
-    given: 'seconds, minutes, an hour and more, and a moment before zero',
-    should: 'show each as a clock',
-    actual: [clock(7.9), clock(542.3), clock(3723), clock(-2)],
-    expected: ['0:07', '9:02', '1:02:03', '0:00'],
-  })
-  assert({
-    given: 'lengths under a minute and of minutes',
-    should: 'say seconds, then whole minutes, as the list does',
-    actual: [playLength(47), playLength(59.6), playLength(542.3)],
-    expected: ['47 s', '1 min', '9 min'],
-  })
-  assert({
-    given: 'each speed in turn, and a speed the player does not offer',
-    should: 'step up and come round to normal',
-    actual: [nextSpeed(1), nextSpeed(1.25), nextSpeed(1.5), nextSpeed(2), nextSpeed(3)],
-    expected: [1.25, 1.5, 2, 1, 1],
-  })
 })

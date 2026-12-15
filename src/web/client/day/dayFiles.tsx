@@ -12,13 +12,16 @@ import { Button, Checkbox } from '@mantine/core'
 import { useMediaQuery } from '@mantine/hooks'
 import { Fragment, type MouseEvent, useCallback, useEffect, useRef, useState } from 'react'
 import { isNoteDocument } from '#commands/all/notes/lib/documentInput.ts'
-import { dayFileHref, type DayListing, filesHref, type ListedBy, readListing } from '../attachments/files.tsx'
+import { type DayListing, type ListedBy, readListing } from '../attachments/files.tsx'
 import { post, sizeLabel } from '../attachments/keep.ts'
 import { fileHref } from '../explorer/explorer.tsx'
 import { DocumentImportNotice } from '../import/documentImport.tsx'
 import type { ImportJob } from '../import/import.tsx'
 import { Cross } from './day.tsx'
+import { dayFileHref, filesHref } from './filesRoute.ts'
 import { revealOpacity, useSwipeToDelete } from './swipe.ts'
+
+export { type FilesRoute, filesRouteOf } from './filesRoute.ts'
 
 // -----------------------------------------------------------------------------
 // What the service says
@@ -49,28 +52,6 @@ export interface Removed {
 // -----------------------------------------------------------------------------
 // Paths
 // -----------------------------------------------------------------------------
-
-export interface FilesRoute {
-  ymd: string
-  /** '' for the day's files, else the folder open */
-  folder: string
-}
-
-/** `/2026-09-03/files` is a day's files, `/2026-09-03/files/photos/raw` a folder inside; null for any other path. */
-export function filesRouteOf(pathname: string): FilesRoute | null {
-  const match = /^\/(\d{4}-\d{2}-\d{2})\/files(?:\/(.*))?$/.exec(pathname)
-  if (!match) return null
-  try {
-    const folder = (match[2] ?? '')
-      .split('/')
-      .filter((segment) => segment.length > 0)
-      .map(decodeURIComponent)
-      .join('/')
-    return { ymd: match[1]!, folder }
-  } catch {
-    return null
-  }
-}
 
 /** The rows of a listing: folders first, then files, each by its path inside the day's files. */
 export function entriesOf(listing: DayListing): Entry[] {

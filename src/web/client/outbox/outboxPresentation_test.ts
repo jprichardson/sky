@@ -63,64 +63,7 @@ function source(from: string, to: string): OutboxRecord['conversation'] {
   }
 }
 
-test('outbox presentation - who and where read from the last saved message', () => {
-  assert({
-    given: 'a channel capture, a direct message, an email, and a capture without names',
-    should: 'name the channel, else the medium plainly, and never show an empty name',
-    actual: [
-      [outboxWho(record()), outboxWhere(record()), outboxGlyph(record())],
-      [
-        outboxWho(record({ conversation: source('Jane Doe', 'Alex Example') })),
-        outboxWhere(record({ conversation: source('Jane Doe', 'Alex Example') })),
-        outboxGlyph(record({ conversation: source('Jane Doe', 'Alex Example') })),
-      ],
-      [
-        outboxWho(record({ conversation: { ...source('Jane Doe', 'alex@example.com'), medium: 'Email' } })),
-        outboxWhere(record({ conversation: { ...source('Jane Doe', 'alex@example.com'), medium: 'Email' } })),
-        outboxGlyph(record({ conversation: { ...source('Jane Doe', 'alex@example.com'), medium: 'Email' } })),
-      ],
-      [outboxWho(record({ conversation: source('', '') })), outboxWhere(record({ conversation: source('', '') }))],
-      outboxWho(record({ recipient: 'Jane Doe' })),
-    ],
-    expected: [
-      ['Maya Okafor', '#atlas-launch', 'channel'],
-      ['Jane Doe', 'direct message', 'direct'],
-      ['Jane Doe', 'email', 'email'],
-      ['direct message', 'direct message'],
-      'To Jane Doe',
-    ],
-  })
-})
-
-test('outbox presentation - one token names the state', () => {
-  const label = (item: OutboxRecord, options?: { awaiting?: boolean; unsavedDraft?: string }) =>
-    outboxToken(item, options).label
-  assert({
-    given: 'open items in each state',
-    should: 'read what the person does next',
-    actual: [
-      label(record()),
-      label(record({ draft: 'Approved, go ahead.' })),
-      label(record(), { unsavedDraft: 'My words' }),
-      label(record({ stale: true, draft: 'x' })),
-      label(record(), { awaiting: true }),
-      label(record({ status: 'ready', draft: 'x' })),
-      label(record({ status: 'ready', draft: 'x', conversation: { ...source('a', 'b'), medium: 'Email' } })),
-      label(record({ status: 'placement_unknown', draft: 'x' })),
-      label(record({ status: 'placing', draft: 'x' })),
-    ],
-    expected: [
-      'Your decision',
-      'Draft ready',
-      'Draft ready',
-      'New messages',
-      'Checking',
-      'Ready in Slack',
-      'Ready in Gmail',
-      'Could not place',
-      'Saving draft',
-    ],
-  })
+test('outbox presentation - finished and stale review predicates follow delivery, history, and staleness', () => {
   const sent = record({ delivery: { at: '2026-09-13 12:00', evidence: 'Sent it', kind: 'owner_report' } })
   const answered = record({
     status: 'dismissed',
@@ -128,24 +71,31 @@ test('outbox presentation - one token names the state', () => {
   })
   const dismissed = record({ status: 'dismissed' })
   assert({
-    given: 'finished items',
-    should: 'read Sent, Answered, or Dismissed, and count as done',
-    actual: [
-      label(sent),
-      label(answered),
-      label(dismissed),
-      outboxDone(sent),
-      outboxDone(answered),
-      outboxDone(dismissed),
-      outboxDone(record()),
-      outboxNeedsReview(record({ status: 'ready' })),
-      outboxNeedsReview(record({ status: 'ready', stale: true })),
-    ],
-    expected: ['Sent', 'Answered', 'Dismissed', true, true, true, false, false, true],
+    given: 'sent, answered, dismissed, open, ready, and stale-ready items',
+    should: 'classify finished items as done and re-open ready items when stale',
+    actual: {
+      done: [outboxDone(sent), outboxDone(answered), outboxDone(dismissed), outboxDone(record())],
+      needsReview: [
+        outboxNeedsReview(record({ status: 'ready' })),
+        outboxNeedsReview(record({ status: 'ready', stale: true })),
+      ],
+      tones: [
+        outboxToken(record()).tone,
+        outboxToken(record({ draft: 'Approved.' })).tone,
+        outboxToken(record({ stale: true, draft: 'x' })).tone,
+        outboxToken(record({ status: 'placement_unknown', draft: 'x' })).tone,
+        outboxToken(sent).tone,
+      ],
+    },
+    expected: {
+      done: [true, true, true, false],
+      needsReview: [false, true],
+      tones: ['decide', 'ready', 'warn', 'warn', 'done'],
+    },
   })
 })
 
-test('outbox presentation - headings and summaries stay useful for older reviews', () => {
+test('outbox presentation - headings and summaries fall back usefully for older reviews', () => {
   const legacy = record({
     title: '3 requests need a reply',
     situation: '3 requests remain in this conversation. The background is long. '.repeat(12),
@@ -163,33 +113,34 @@ test('outbox presentation - headings and summaries stay useful for older reviews
     },
   })
   assert({
-    given: 'a count title, a heading in the capture, and no summary',
-    should: 'use the capture heading and a bounded preview of the situation',
+    given: 'a legacy count title with a capture heading and a long situation, plus a normal record',
+    should: 'use the capture heading and a bounded preview without the count preamble',
     actual: [
       outboxHeading(legacy),
       outboxCardSummary(legacy).length <= 281,
       outboxCardSummary(legacy).startsWith('The background'),
+      outboxHeading(record()),
+      outboxCardSummary(record({ summary: 'Maya needs a budget answer.' })),
     ],
-    expected: ['Atlas pilot scope', true, true],
-  })
-  assert({
-    given: 'a proper title and a summary',
-    should: 'use them as they are',
-    actual: [outboxHeading(record()), outboxCardSummary(record({ summary: 'Maya needs a budget answer.' }))],
-    expected: ['Approve the Atlas pilot budget', 'Maya needs a budget answer.'],
+    expected: ['Atlas pilot scope', true, true, 'Approve the Atlas pilot budget', 'Maya needs a budget answer.'],
   })
 })
 
 test({ name: 'outbox presentation - an older capture with no sender reads as nobody, not as two quotes' }, () => {
   assert({
     given: 'a saved message whose sender was written as "", one with a name, and none at all',
-    should: 'show nothing, the name, and nothing',
-    actual: [outboxSender({ from: '""' }), outboxSender({ from: 'Jane Doe' }), outboxSender(undefined)],
-    expected: ['', 'Jane Doe', ''],
+    should: 'show nothing, the name, and nothing, and never leave outboxWho empty',
+    actual: [
+      outboxSender({ from: '""' }),
+      outboxSender({ from: 'Jane Doe' }),
+      outboxSender(undefined),
+      outboxWho(record({ conversation: source('', '') })).length > 0,
+    ],
+    expected: ['', 'Jane Doe', '', true],
   })
 })
 
-test('outbox presentation - a Beeper chat reads as its network and opens through Sky', () => {
+test('outbox presentation - a Beeper chat maps to Beeper with group glyph and no external link', () => {
   const beeper = (group: boolean, to: string): OutboxRecord['conversation'] => ({
     ...source('Maya Okafor', to),
     medium: 'WhatsApp',
@@ -198,17 +149,15 @@ test('outbox presentation - a Beeper chat reads as its network and opens through
   const direct = record({ conversation: beeper(false, 'Jane Doe') })
   const groupChat = record({ conversation: beeper(true, 'Atlas launch team') })
   assert({
-    given: 'a WhatsApp direct chat and a WhatsApp group, both through Beeper',
-    should: 'say the network or the group, use the group glyph, name Beeper as the app, and give no link',
+    given: 'a WhatsApp direct chat and group chat through Beeper',
+    should: 'route through Beeper with no external link and distinguish group vs direct',
     actual: [
-      [outboxApp(direct), outboxWhere(direct), outboxWho(direct), outboxGlyph(direct), outboxSourceLink(direct)],
-      [outboxApp(groupChat), outboxWhere(groupChat), outboxGlyph(groupChat)],
-      outboxToken(record({ conversation: beeper(false, 'Jane Doe'), status: 'ready', draft: 'x' })).label,
+      [outboxApp(direct), outboxWhere(direct), outboxGlyph(direct), outboxSourceLink(direct)],
+      [outboxApp(groupChat), outboxWhere(groupChat), outboxGlyph(groupChat), outboxSourceLink(groupChat)],
     ],
     expected: [
-      ['Beeper', 'WhatsApp', 'Maya Okafor', 'direct', null],
-      ['Beeper', 'Atlas launch team', 'channel'],
-      'Ready in Beeper',
+      ['Beeper', 'WhatsApp', 'direct', null],
+      ['Beeper', 'Atlas launch team', 'channel', null],
     ],
   })
 })

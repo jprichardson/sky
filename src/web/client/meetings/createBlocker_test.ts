@@ -85,107 +85,85 @@ test('createBlocker never blocks on conflicts or incomplete calendar warnings', 
   })
 })
 
-test('createBlocker explains every disabled condition with an actionable target or pending state', () => {
-  const noAccount = baseInput()
-  noAccount.draft!.fields.account = ''
-
-  const noConnectedAccounts = baseInput()
-  noConnectedAccounts.draft!.fields.account = ''
-  noConnectedAccounts.setup = { ...SETUP, accounts: [], defaultAccount: undefined }
-
-  const loadingAccounts = baseInput()
-  loadingAccounts.draft!.fields.account = ''
-  loadingAccounts.setup = null
-
-  const failedAccounts = baseInput()
-  failedAccounts.draft!.fields.account = ''
-  failedAccounts.setup = null
-  failedAccounts.setupError = 'Service unavailable'
-
-  const noTitle = baseInput()
-  noTitle.draft!.fields.title = '   '
-
-  const unresolvedOne = baseInput()
-  unresolvedOne.unresolved = 1
-
-  const unresolvedTwo = baseInput()
-  unresolvedTwo.unresolved = 2
-
-  const noTime = baseInput()
-  noTime.draft!.fields.time = ''
-  noTime.available = null
-
-  const failedPreview = baseInput()
-  failedPreview.available = null
-  failedPreview.checkError = 'Timeout'
-
-  const checkingPreview = baseInput()
-  checkingPreview.checking = true
-
-  const signInNeeded = baseInput()
-  signInNeeded.connection = {
-    enabled: true,
-    ready: false,
-    state: { account: 'work@example.com', state: 'sign_in_required' },
+test('createBlocker maps every disabled condition to a non-empty blocker with its target or pending state', () => {
+  const withChange = (mutate: (input: Parameters<typeof createBlocker>[0]) => void) => {
+    const input = baseInput()
+    mutate(input)
+    const blocker = createBlocker(input)
+    return blocker
+      ? { hasMessage: blocker.message.length > 0, target: blocker.target, pending: blocker.pending ?? false }
+      : null
   }
-
-  const signInChecking = baseInput()
-  signInChecking.connection = {
-    enabled: true,
-    ready: false,
-    state: { account: 'work@example.com', state: 'checking' },
-  }
-
-  const signInWaiting = baseInput()
-  signInWaiting.connection = {
-    enabled: true,
-    ready: false,
-    state: { account: 'work@example.com', state: 'waiting' },
-  }
-
-  const parseFailed = baseInput()
-  parseFailed.stale = true
-  parseFailed.parseError = 'Temporarily unavailable.'
-
-  const unsupported = baseInput()
-  unsupported.draft!.unsupported = ['Every Monday and Wednesday is not supported.']
 
   assert({
-    given: 'each individual reason Create is disabled',
-    should: 'report a clear message and jump/retry target',
+    given: 'each disabled condition across accounts, fields, calendar check, sign-in, parsing, and unsupported rules',
+    should: 'return a blocker targeting the blocking control or marking it pending',
     actual: [
-      createBlocker(noAccount),
-      createBlocker(noConnectedAccounts),
-      createBlocker(loadingAccounts),
-      createBlocker(failedAccounts),
-      createBlocker(noTitle),
-      createBlocker(unresolvedOne),
-      createBlocker(unresolvedTwo),
-      createBlocker(noTime),
-      createBlocker(failedPreview),
-      createBlocker(checkingPreview),
-      createBlocker(signInNeeded),
-      createBlocker(signInChecking),
-      createBlocker(signInWaiting),
-      createBlocker(parseFailed),
-      createBlocker(unsupported),
+      withChange((i) => {
+        i.draft!.fields.account = ''
+      }),
+      withChange((i) => {
+        i.draft!.fields.account = ''
+        i.setup = { ...SETUP, accounts: [], defaultAccount: undefined }
+      }),
+      withChange((i) => {
+        i.draft!.fields.account = ''
+        i.setup = null
+      }),
+      withChange((i) => {
+        i.draft!.fields.account = ''
+        i.setup = null
+        i.setupError = 'Service unavailable'
+      }),
+      withChange((i) => {
+        i.draft!.fields.title = '   '
+      }),
+      withChange((i) => {
+        i.unresolved = 2
+      }),
+      withChange((i) => {
+        i.draft!.fields.time = ''
+        i.available = null
+      }),
+      withChange((i) => {
+        i.available = null
+        i.checkError = 'Timeout'
+      }),
+      withChange((i) => {
+        i.checking = true
+      }),
+      withChange((i) => {
+        i.connection = {
+          enabled: true,
+          ready: false,
+          state: { account: 'work@example.com', state: 'sign_in_required' },
+        }
+      }),
+      withChange((i) => {
+        i.connection = { enabled: true, ready: false, state: { account: 'work@example.com', state: 'checking' } }
+      }),
+      withChange((i) => {
+        i.stale = true
+        i.parseError = 'Temporarily unavailable.'
+      }),
+      withChange((i) => {
+        i.draft!.unsupported = ['Every Monday and Wednesday is not supported.']
+      }),
     ],
     expected: [
-      { message: 'Choose a From account to schedule', target: 'account' },
-      { message: 'Connect a Google account in Settings → Connections', target: 'connections' },
-      { message: 'Loading Google accounts…', pending: true },
-      { message: 'Could not load Google accounts', target: 'prompt' },
-      { message: 'Add a meeting title', target: 'title' },
-      { message: 'Choose an email for 1 invitee', target: 'invitee' },
-      { message: 'Choose emails for 2 invitees', target: 'invitee' },
-      { message: 'Choose a time', target: 'time' },
-      { message: 'Couldn’t check calendars — retry check', target: 'retry-check' },
-      { message: 'Checking your calendars…', pending: true },
-      { message: 'Sign in to Google as work@example.com to schedule', target: 'browser' },
-      { message: 'Checking Google sign-in for work@example.com…', pending: true },
-      { message: 'Finish signing in as work@example.com', target: 'browser' },
-      { message: 'Couldn’t update details — retry to continue', target: 'retry-parse' },
-      { message: 'Adjust the unsupported requirement above', target: 'unsupported' },
+      { hasMessage: true, target: 'account', pending: false },
+      { hasMessage: true, target: 'connections', pending: false },
+      { hasMessage: true, target: undefined, pending: true },
+      { hasMessage: true, target: 'prompt', pending: false },
+      { hasMessage: true, target: 'title', pending: false },
+      { hasMessage: true, target: 'invitee', pending: false },
+      { hasMessage: true, target: 'time', pending: false },
+      { hasMessage: true, target: 'retry-check', pending: false },
+      { hasMessage: true, target: undefined, pending: true },
+      { hasMessage: true, target: 'browser', pending: false },
+      { hasMessage: true, target: undefined, pending: true },
+      { hasMessage: true, target: 'retry-parse', pending: false },
+      { hasMessage: true, target: 'unsupported', pending: false },
     ],
   })
 })

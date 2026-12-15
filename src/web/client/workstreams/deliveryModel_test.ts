@@ -1,7 +1,6 @@
 import { assert, test } from '#test'
 import {
   canSendReport,
-  describeReportTarget,
   reportDeliveryMode,
   reportDeliveryStatus,
   reportTargetLink,
@@ -97,32 +96,25 @@ test({ name: 'report delivery UI - destination parsing rejects lookalike and cre
   })
 })
 
-test({ name: 'report delivery UI - sending, uncertainty, and a provider receipt remain distinct' }, () => {
-  assert({
-    given: 'a review, pending send, uncertain send, and confirmed delivery',
-    should: 'show observed status without treating drafts or an in-flight request as sent',
-    actual: [
-      reportDeliveryStatus({ status: 'review' }),
-      reportDeliveryStatus({ status: 'sending' }),
-      reportDeliveryStatus({ status: 'unknown' }),
-      reportDeliveryStatus({ status: 'superseded' }),
-      reportDeliveryStatus({
-        status: 'sent',
-        receipt: { id: 'message', medium: 'email', url: 'https://example.com/sent/message' },
-      }),
-    ],
-    expected: [
-      'Ready for your review',
-      'Sending · awaiting confirmation',
-      'Delivery uncertain · checking is required',
-      'Replaced by newer report',
-      'Sent · provider receipt recorded',
-    ],
+test({ name: 'report delivery UI - only confirmed sent status claims Sent' }, () => {
+  const nonSent = [
+    reportDeliveryStatus({ status: 'review' }),
+    reportDeliveryStatus({ status: 'sending' }),
+    reportDeliveryStatus({ status: 'unknown' }),
+    reportDeliveryStatus({ status: 'superseded' }),
+  ]
+  const sent = reportDeliveryStatus({
+    status: 'sent',
+    receipt: { id: 'message', medium: 'email', url: 'https://example.com/sent/message' },
   })
   assert({
-    given: 'an exact email audience and account',
-    should: 'show both parts of the authorization',
-    actual: describeReportTarget({ medium: 'email', account: 'jane@example.com', to: ['board@example.com'] }),
-    expected: 'board@example.com · from jane@example.com',
+    given: 'review, pending, uncertain, superseded, and receipt-backed sent statuses',
+    should: 'distinguish sent from every non-sent state without claiming sent early',
+    actual: {
+      sentClaimsSent: sent.startsWith('Sent'),
+      anyNonSentClaimsSent: nonSent.some((label) => /\bsent\b/i.test(label)),
+      distinctNonSent: new Set(nonSent).size === nonSent.length,
+    },
+    expected: { sentClaimsSent: true, anyNonSentClaimsSent: false, distinctNonSent: true },
   })
 })

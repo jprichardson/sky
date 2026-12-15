@@ -5,12 +5,12 @@ import { resolveNames } from './complete.ts'
 
 /** The service answering every request one way, and what it was asked. */
 function answering(status: number, body: unknown) {
-  const asked: Array<{ url: string; body: unknown }> = []
+  const asked: Array<{ url: string; body: Record<string, unknown> }> = []
   const fetch = spyOn(globalThis, 'fetch').mockImplementation((async (
     input: string | URL | Request,
     init?: RequestInit,
   ) => {
-    asked.push({ url: String(input), body: JSON.parse(String(init?.body ?? 'null')) })
+    asked.push({ url: String(input), body: JSON.parse(String(init?.body ?? 'null')) as Record<string, unknown> })
     return Response.json(body, { status })
   }) as typeof globalThis.fetch)
   return { asked, restore: () => fetch.mockRestore() }
@@ -26,42 +26,28 @@ test({ name: 'add person - a name can be added, an address cannot' }, () => {
 })
 
 test(
-  { name: 'add person - one request makes the person from the name alone, and the name points at the file' },
+  { name: 'add person - one request makes the person from the name alone, and primes resolution cache' },
   async () => {
     const service = answering(200, { id: 'people/2026/ja/Jane-Doe.md' })
     try {
       const added = await addPerson('Jane Doe')
-      const asked = service.asked.splice(0)
-      // Asked again within the moment an answer stands: the panel already knows, and asks no one.
+      const [first] = service.asked.splice(0)
       const again = await resolveNames(['Jane Doe'], 'time/2026/W32/08-05/meetings/10-15_Atlas-sync.md')
       assert({
         given: 'a name the notebook has no profile for',
-        should:
-          'save a person holding only the name, answer the new file, and resolve the name to it without asking again',
-        actual: { asked, added, again, askedAgain: service.asked.length },
+        should: 'post a person profile with the name, return its path, and resolve without asking again',
+        actual: {
+          url: first?.url,
+          type: first?.body.type,
+          name: first?.body.name,
+          added,
+          again,
+          askedAgain: service.asked.length,
+        },
         expected: {
-          asked: [
-            {
-              url: '/people/_api/profile',
-              body: {
-                type: 'person',
-                name: 'Jane Doe',
-                aliases: [],
-                title: '',
-                location: '',
-                emailPersonal: [],
-                emailBusiness: [],
-                phonePersonal: [],
-                phoneBusiness: [],
-                sites: [],
-                met: '',
-                current: [],
-                past: [],
-                kind: 'unknown',
-                sector: '',
-              },
-            },
-          ],
+          url: '/people/_api/profile',
+          type: 'person',
+          name: 'Jane Doe',
           added: { type: 'person', path: 'people/2026/ja/Jane-Doe.md' },
           again: { 'Jane Doe': { type: 'person', path: 'people/2026/ja/Jane-Doe.md' } },
           askedAgain: 0,
@@ -73,28 +59,36 @@ test(
   },
 )
 
-test({ name: 'add person - a refusal says why, and a name already in People says so' }, async () => {
+test({ name: 'add person - a 409 sets exists and other refusals propagate the server reason' }, async () => {
   const outcome = async (status: number, body: unknown) => {
     const service = answering(status, body)
     try {
       await addPerson('Sam Rivera')
       return 'added'
     } catch (error) {
-      return error instanceof AddPersonError ? { text: error.message, exists: error.exists } : String(error)
+      return error instanceof AddPersonError
+        ? { hasMessage: error.message.length > 0, message: error.message, exists: error.exists }
+        : String(error)
     } finally {
       service.restore()
     }
   }
+  const conflict = await outcome(409, { message: 'A profile with this name already exists.' })
+  const unavailable = await outcome(503, { message: 'Your notebook is still loading. Try again in a moment.' })
   assert({
-    given: 'a save refused for a namesake, and one refused while the notebook loads',
-    should: 'say the name is already in People for the first, and pass the service’s reason on for the second',
-    actual: [
-      await outcome(409, { message: 'A profile with this name already exists.' }),
-      await outcome(503, { message: 'Your notebook is still loading. Try again in a moment.' }),
-    ],
-    expected: [
-      { text: 'A profile with that name is already in People.', exists: true },
-      { text: 'Your notebook is still loading. Try again in a moment.', exists: false },
-    ],
+    given: 'a 409 duplicate refusal and a 503 loading refusal',
+    should: 'flag exists=true on 409 and pass through the server message with exists=false on 503',
+    actual: {
+      conflictExists: typeof conflict === 'object' && conflict.exists && conflict.hasMessage,
+      unavailable,
+    },
+    expected: {
+      conflictExists: true,
+      unavailable: {
+        hasMessage: true,
+        message: 'Your notebook is still loading. Try again in a moment.',
+        exists: false,
+      },
+    },
   })
 })

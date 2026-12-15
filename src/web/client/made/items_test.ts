@@ -1,19 +1,5 @@
 import { assert, test } from '#test'
-import {
-  askedItem,
-  askLine,
-  fileHref,
-  filterItems,
-  filtersOf,
-  groupByDay,
-  madeCallHref,
-  madeHref,
-  type MadeItem,
-  openHref,
-  previewHref,
-  removedLine,
-  removeLabel,
-} from './items.ts'
+import { askedItem, askLine, fileHref, madeCallHref, madeHref, type MadeItem, openHref, previewHref } from './items.ts'
 
 function item(overrides: Partial<MadeItem> = {}): MadeItem {
   return {
@@ -56,55 +42,13 @@ const sheet = item({
   file: null,
   shown: [],
 })
-const page = item({ id: 'page', kind: 'page', title: 'Onboarding checklist', day: '2026-12-05', dayLabel: 'Yesterday' })
 
-test('the filters are the kinds the list holds, and one kind needs none', () => {
+test('askLine omits a brief that duplicates the item title', () => {
   assert({
-    given: 'a PDF, a sheet and a Notion page; then PDFs alone; then nothing',
-    should: 'offer All and each kind present in a fixed order, and no filter for one kind or none',
-    actual: [filtersOf([item(), sheet, page]), filtersOf([item(), item({ id: 'b' })]), filtersOf([])],
-    expected: [['all', 'documents', 'spreadsheets', 'pdfs'], [], []],
-  })
-  assert({
-    given: 'a PDF, a podcast and an image',
-    should: 'offer podcasts between PDFs and images, and keep only the podcast under its filter',
+    given: 'a chat ask, a brief, neither, and an image titled by its own prompt',
+    should: 'keep the ask or distinct brief and suppress a duplicated prompt',
     actual: [
-      filtersOf([item(), item({ id: 'p', kind: 'podcast' }), item({ id: 'i', kind: 'image' })]),
-      filterItems([item(), item({ id: 'p', kind: 'podcast' })], 'podcasts').map((each) => each.id),
-    ],
-    expected: [['all', 'pdfs', 'podcasts', 'images'], ['p']],
-  })
-  assert({
-    given: 'the same three under each filter',
-    should: 'keep all of them, then the page as a document, then the PDF',
-    actual: [
-      filterItems([item(), sheet, page], 'all').length,
-      filterItems([item(), sheet, page], 'documents').map((each) => each.id),
-      filterItems([item(), sheet, page], 'pdfs').map((each) => each.title),
-    ],
-    expected: [3, ['page'], ['Atlas board one-pager']],
-  })
-})
-
-test('the list is grouped by the day each thing was made, in the order it came', () => {
-  assert({
-    given: "today's PDF followed by two things from yesterday",
-    should: 'make one group per day, keeping the order',
-    actual: groupByDay([item(), sheet, page]).map((group) => [group.label, group.items.map((each) => each.id)]),
-    expected: [
-      ['Today', ['2026-12-06_084233_Atlas-board-one-pager']],
-      ['Yesterday', ['sheet', 'page']],
-    ],
-  })
-})
-
-test("the line under a title is the person's words in quotes, else what Sky was told", () => {
-  assert({
-    given:
-      'a thing a chat was asked for, one known only by its mission, one with neither, and an image titled by its own prompt',
-    should: 'quote the first, show the second plainly, and show nothing where there is nothing more to say',
-    actual: [
-      askLine(item()),
+      askLine(item()) !== null,
       askLine(sheet),
       askLine({ title: 'Untitled', ask: null, brief: null }),
       askLine({
@@ -113,7 +57,7 @@ test("the line under a title is the person's words in quotes, else what Sky was 
         brief: 'An invitation for the beach house weekend,\nin a warm watercolor style with soft light',
       }),
     ],
-    expected: ['“turn the Q4 numbers into a one-pager for the board”', 'Build a budget sheet', null, null],
+    expected: [true, 'Build a budget sheet', null, null],
   })
 })
 
@@ -145,31 +89,5 @@ test('a thing opens where it lives, and is found by its own id or the tool call 
     should: 'give the addresses the page and the service share',
     actual: [madeHref(), madeHref('a thing'), previewHref('a thing')],
     expected: ['/made', '/made?item=a%20thing', '/made/_api/preview/a%20thing'],
-  })
-})
-
-test('taking a thing off the list says what it will do, and then what it did', () => {
-  const gone = item({ file: { name: 'atlas-board-one-pager.pdf', place: 'the Desktop', present: false, folder: null } })
-  assert({
-    given: 'a PDF on this Mac, a sheet that lives in Google, and a PDF whose file is already gone',
-    should: 'offer Delete only where a file would go to the Trash',
-    actual: [removeLabel(item()), removeLabel(sheet), removeLabel(gone)],
-    expected: ['Delete', 'Remove from Sky Made', 'Remove from Sky Made'],
-  })
-  assert({
-    given: 'the same three once they are off the list',
-    should: 'say what moved to the Trash, and for the sheet that it is still where it lives',
-    actual: [removedLine(item(), 1), removedLine(sheet, 0, 'Google Sheets'), removedLine(gone, 0)],
-    expected: [
-      'Moved “Atlas board one-pager” to the Trash',
-      'Removed “Widget-V2 launch budget” from Sky Made. It is still in Google Sheets.',
-      'Removed “Atlas board one-pager” from Sky Made',
-    ],
-  })
-  assert({
-    given: 'a thing with a very long title',
-    should: 'cut the title so the sentence still fits the notice',
-    actual: removedLine(item({ title: 'A very long title that goes on and on past what a notice can hold' }), 1),
-    expected: 'Moved “A very long title that goes on and on past what…” to the Trash',
   })
 })

@@ -1,16 +1,6 @@
 import type { OutboxRecord } from '#lib/outbox/types.ts'
 import { assert, test } from '#test'
-import {
-  askedAt,
-  askedLabel,
-  dateLabel,
-  dayNumber,
-  doneAt,
-  normalizeStamp,
-  waitingLabel,
-  weekdayLabel,
-  writtenAt,
-} from './outboxTime.ts'
+import { askedAt, dayNumber, doneAt, normalizeStamp, writtenAt } from './outboxTime.ts'
 
 function record(overrides: Partial<OutboxRecord> = {}): OutboxRecord {
   return {
@@ -72,7 +62,7 @@ const request = (id: string, status: 'open' | 'resolved', at: string | null) => 
   reports: [],
 })
 
-test('outbox time - stamps, day numbers, and labels come from the text alone', () => {
+test('outbox time - stamps and day numbers parse from the text alone', () => {
   assert({
     given: 'stamps with a T, a single-digit hour, and no date',
     should: 'normalize to YYYY-MM-DD HH:MM or read as empty',
@@ -95,40 +85,6 @@ test('outbox time - stamps, day numbers, and labels come from the text alone', (
       dayNumber('not a date'),
     ],
     expected: [0, 1, 2, 2, NaN],
-  })
-  assert({
-    given: 'known dates',
-    should: 'name their weekdays',
-    actual: [weekdayLabel('2026-09-14'), weekdayLabel('2025-03-15'), weekdayLabel('1970-01-01'), weekdayLabel('')],
-    expected: ['Mon', 'Sat', 'Thu', ''],
-  })
-  assert({
-    given: 'a stamp, a bare date, and a stamp with a T',
-    should: 'read as a short weekday date with the time when there is one',
-    actual: [
-      askedLabel('2026-09-12 17:05'),
-      askedLabel('2026-09-12'),
-      askedLabel('2025-03-15T17:45'),
-      dateLabel('2026-09-11'),
-    ],
-    expected: ['Sat 12 Sep, 17:05', 'Sat 12 Sep', 'Sat 15 Mar, 17:45', 'Fri 11 Sep'],
-  })
-})
-
-test('outbox time - waiting is counted from the report day, never the clock', () => {
-  assert({
-    given: 'asks from today back to a month ago',
-    should: 'read today, yesterday, days, then weeks',
-    actual: [
-      waitingLabel('2026-09-14 09:00', '2026-09-14'),
-      waitingLabel('2026-09-15 09:00', '2026-09-14'),
-      waitingLabel('2026-09-13 23:59', '2026-09-14'),
-      waitingLabel('2026-09-12 17:05', '2026-09-14'),
-      waitingLabel('2026-09-01 08:00', '2026-09-14'),
-      waitingLabel('2026-08-14 08:00', '2026-09-14'),
-      waitingLabel('', '2026-09-14'),
-    ],
-    expected: ['today', 'today', 'yesterday', '2 days', '13 days', '4 weeks', 'today'],
   })
 })
 

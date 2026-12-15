@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react'
 import { type ListedFile, type Locate, type Located, post, uploadBytes } from './keep.ts'
 
+export { dayFileHref, filesHref } from '../day/filesRoute.ts'
 export { sizeLabel } from './keep.ts'
 
 /**
@@ -43,18 +44,6 @@ export interface DayListing {
   label: string
   folders: DayFolder[]
   files: DayFile[]
-}
-
-const encodePath = (rel: string) => rel.split('/').map(encodeURIComponent).join('/')
-
-/** The page for a day's files, or a folder inside them (dayFiles.tsx). */
-export function filesHref(ymd: string, folder = ''): string {
-  return folder ? `/${ymd}/files/${encodePath(folder)}` : `/${ymd}/files`
-}
-
-/** The file itself, as the day serves it: inline where the browser shows the kind, a download otherwise. */
-export function dayFileHref(ymd: string, rel: string): string {
-  return `/day/${ymd}/files/${encodePath(rel)}`
 }
 
 /** The day's files, or a folder's; throws with the service's message, `not there` for a folder that is not. */

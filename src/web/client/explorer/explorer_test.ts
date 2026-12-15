@@ -1,5 +1,5 @@
 import { assert, test } from '#test'
-import { chatAboutMessage } from './explorer.tsx'
+import { chatAboutMessage } from './routes.ts'
 
 test({ name: 'explorer - a chat about a file opens with its link and room for the question' }, () => {
   assert({
