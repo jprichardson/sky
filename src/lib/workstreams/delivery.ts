@@ -14,7 +14,7 @@ import { ActivitySchema, Id, WorkstreamError, type Reporting, type WorkstreamRec
 
 const NO_REPORT_CONTEXT =
   'No authorized source context was supplied for this audience. Add permitted context or explicitly review this report before sending.'
-const EMAIL_DRAFT_ONLY = 'Gmail is draft-only. This report stays in Outbox review; send email yourself from Gmail.'
+const EMAIL_DRAFT_ONLY = 'Email reports are draft-only. Review this report in Outbox and send it yourself from Gmail.'
 const Email = z.string().email().max(320)
 export const ReportDeliveryTargetSchema = z.discriminatedUnion('medium', [
   z.object({ medium: z.literal('email'), account: Email, to: z.array(Email).min(1).max(30) }),

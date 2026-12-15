@@ -1,3 +1,6 @@
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import * as path from 'node:path'
 import {
   initialSetupState,
   loadOAuthClient,
@@ -5,6 +8,7 @@ import {
   saveProjectClient,
   serializeStoredTokens,
 } from '#lib/google/mod.ts'
+import { SendPermissions } from '#lib/messaging/permissions.ts'
 import { KeychainAccessError } from '#lib/secrets/keychainProtocol.ts'
 import { createLogin, createSecret } from '#lib/secrets/marshal.ts'
 import { TestSecretsProvider } from '#lib/secrets/TestSecretsProvider.ts'
@@ -633,4 +637,58 @@ test('Google setup routes track running setup lifecycle and report missing grant
       },
     },
   })
+})
+
+test('sending starts off and follows the exact connected account', async () => {
+  const root = await mkdtemp(path.join(tmpdir(), 'sky-send-settings-'))
+  try {
+    const { host } = hostWith()
+    const gmail = { provider: 'gmail', email: 'jane@example.com' } as const
+    const slack = { provider: 'slack', workspace: 'https://atlas.slack.com', userId: 'U0SELF0001' } as const
+    const permissions = new SendPermissions(root)
+    host.slack.status = async () => ({ ...CONNECTED, userId: slack.userId })
+    const app = createConnectionsRoutes({ ...host, permissions })
+    const status = async () => {
+      const accounts = (await (await app.request('/?accountsOnly=true')).json()) as ConnectionsData
+      const workspace = (await (await app.request('/slack')).json()) as { sending: boolean }
+      return [accounts.google.accounts[0]?.sending, workspace.sending]
+    }
+    const enable = (sender: unknown) => post(app, '/sending', { sender, enabled: true })
+    const crossSite = await app.request('/sending', {
+      method: 'POST',
+      headers: { ...JSON_HEADERS, Origin: 'https://example.com' },
+      body: JSON.stringify({ sender: gmail, enabled: true }),
+    })
+    assert({
+      given: 'connected accounts, a cross-site request and two unknown identities',
+      should: 'keep both providers blocked and require an explicit change for an active sender',
+      actual: [
+        crossSite.status,
+        (await enable({ ...gmail, email: 'other@example.com' })).status,
+        (await enable({ ...slack, userId: 'U0OTHER001' })).status,
+        await status(),
+      ],
+      expected: [403, 409, 409, [false, false]],
+    })
+    const restored = new SendPermissions(root)
+    assert({
+      given: 'the owner allows Gmail, then Slack, turns Slack off and removes the mailbox',
+      should: 'persist each choice independently and leave other accounts blocked',
+      actual: [
+        (await enable(gmail)).status,
+        await status(),
+        (await enable(slack)).status,
+        await status(),
+        await restored.enabled({ ...slack, userId: 'U0OTHER001' }),
+        await restored.enabled({ ...slack, workspace: 'https://other.slack.com' }),
+        (await post(app, '/sending', { sender: slack, enabled: false })).status,
+        await status(),
+        (await del(app, '/secret/google/jane%40example.com')).status,
+        await restored.enabled(gmail),
+      ],
+      expected: [200, [true, false], 200, [true, true], false, false, 200, [true, false], 200, false],
+    })
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
 })

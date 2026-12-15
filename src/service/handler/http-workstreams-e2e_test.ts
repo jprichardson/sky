@@ -825,7 +825,7 @@ test(
         should: 'offer account and recipient review settings without automatic delivery controls',
         actual: [
           await modal()
-            .getByText('Email reports are prepared for your review in Outbox. Sky does not send email.', {
+            .getByText('Review email reports in Outbox and send them yourself from Gmail.', {
               exact: true,
             })
             .isVisible(),

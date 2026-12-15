@@ -16,7 +16,8 @@
  * Connections; its key is still stored only after TypeSafe accepts it.
  */
 
-import { Hono } from 'hono'
+import { type Context, Hono } from 'hono'
+import { z } from 'zod'
 import type { SlackIssue } from '#commands/all/slack/lib/connection.ts'
 import type { SlackChannelsView } from '#commands/all/slack/pull/lib/status.ts'
 import type { BeeperPreview, HeldChat, LastRun } from '#lib/beeper/mod.ts'
@@ -26,6 +27,7 @@ import {
   GOOGLE_CLOUD_SETUP_STEPS,
   GOOGLE_SECRETS_CATEGORY,
   hasAnyOAuthClient,
+  hasGmailScope,
   leftoverProjects,
   listAccountEmails,
   loadAccountTokens,
@@ -33,6 +35,7 @@ import {
   type StoredTokens,
 } from '#lib/google/mod.ts'
 import type { MacMessagesStatus } from '#lib/macMessages/mod.ts'
+import type { SendPermissions } from '#lib/messaging/permissions.ts'
 import { NOTION_GRANT_ENTRY, NOTION_SECRETS_CATEGORY } from '#lib/notion/secrets.ts'
 import { KeychainAccessError } from '#lib/secrets/keychainProtocol.ts'
 import { createLogin, createSecret, updateEntry } from '#lib/secrets/marshal.ts'
@@ -50,6 +53,7 @@ export { SECRET_CATEGORY, SECRET_NAME } from './secretValidation.ts'
 
 export interface GoogleAccountRow {
   email: string
+  sending?: boolean
   /** What the grant covers: Mail, Calendar, Drive, Docs */
   grants: string[]
   /** What it should cover but does not — a box left unticked */
@@ -94,6 +98,8 @@ export type SlackStatus =
       workspace: string | null
       team: string | null
       user: string | null
+      userId?: string
+      sending?: boolean
       displayName?: string | null
     }
   | ({ installed: true; ok: false; error: string } & Partial<SlackIssue>)
@@ -207,6 +213,7 @@ export type TypeSafeStatus = {
 
 /** The host behind the routes — production is the keychain and the machine, tests script it. */
 export interface ConnectionsHost {
+  permissions?: SendPermissions
   /** The keychain — in tests, a store in memory */
   secrets: SecretsProvider
   /** The model providers, by id and in plain words — a key stored under one is named after it */
@@ -346,9 +353,11 @@ export async function describeConnections(host: ConnectionsHost, includeSecrets 
     (await listAccountEmails(secrets)).map(async (email) => {
       const tokens = await loadAccountTokens(secrets, email).catch(unavailable)
       const grants = grantsOf(tokens)
+      const mail = tokens && hasGmailScope(tokens)
       return {
         email,
         grants,
+        ...(mail && host.permissions ? { sending: await host.permissions.enabled({ provider: 'gmail', email }) } : {}),
         missing: tokens ? GRANTS.map(([, label]) => label).filter((label) => !grants.includes(label)) : [],
         ...(tokens?.setup ? { setup: tokens.setup } : {}),
       }
@@ -479,10 +488,64 @@ export function createConnectionsRoutes(host: ConnectionsHost): Hono {
     }
   })
 
+  function permissionRefusal(c: Context) {
+    const origin = c.req.header('Origin')
+    if ((origin && origin !== new URL(c.req.url).origin) || c.req.header('Sec-Fetch-Site') === 'cross-site')
+      return c.json({ message: 'Open Settings in Sky to change connection permissions.' }, 403)
+    if (!c.req.header('Content-Type')?.startsWith('application/json'))
+      return c.json({ message: 'Expected a JSON request.' }, 400)
+  }
+
+  const senderSchema = z.discriminatedUnion('provider', [
+    z.strictObject({ provider: z.literal('slack'), userId: z.string().regex(/^[UW][A-Z0-9]+$/), workspace: z.url() }),
+    z.strictObject({ provider: z.literal('gmail'), email: z.email() }),
+  ])
+  app.post('/sending', async (c) => {
+    if (!host.permissions) return c.json({ message: 'Sending is unavailable here.' }, 503)
+    const refusal = permissionRefusal(c)
+    if (refusal) return refusal
+    const parsed = z
+      .strictObject({ sender: senderSchema, enabled: z.boolean() })
+      .safeParse(await c.req.json().catch(() => null))
+    if (!parsed.success) return c.json({ message: 'Choose a connected account.' }, 400)
+    const { sender, enabled } = parsed.data
+    try {
+      if (enabled && sender.provider === 'slack') {
+        const status = await host.slack.status(sender.workspace)
+        if (
+          !status.installed ||
+          !status.ok ||
+          !status.workspace ||
+          status.userId !== sender.userId ||
+          new URL(status.workspace).origin !== new URL(sender.workspace).origin
+        )
+          return c.json({ message: 'Slack changed accounts. Reload the connection and try again.' }, 409)
+      }
+      if (enabled && sender.provider === 'gmail') {
+        const tokens = await loadAccountTokens(host.secrets, sender.email)
+        if (!tokens || !hasGmailScope(tokens))
+          return c.json({ message: 'Reconnect this Google account with Mail access.' }, 409)
+      }
+      await host.permissions.set(sender, enabled)
+      return c.json({ enabled })
+    } catch {
+      return c.json({ message: 'Could not save the sending permission. Check the connection and try again.' }, 503)
+    }
+  })
+
+  async function withSending(status: SlackStatus) {
+    if (!host.permissions || !status.installed || !status.ok || !status.workspace || !status.userId) return status
+    const sending = await host.permissions.enabled({
+      provider: 'slack',
+      workspace: status.workspace,
+      userId: status.userId,
+    })
+    return { ...status, sending }
+  }
   // Slack status reads are silent; authentication UI belongs to explicit recovery only.
   app.get('/slack', async (c) => {
     try {
-      return c.json(await host.slack.status(c.req.query('workspace')))
+      return c.json(await withSending(await host.slack.status(c.req.query('workspace'))))
     } catch (err) {
       return c.json(message(err), 500)
     }
@@ -500,7 +563,7 @@ export function createConnectionsRoutes(host: ConnectionsHost): Hono {
         })
         restoringSlack.set(key, recovery)
       }
-      return c.json(await recovery)
+      return c.json(await withSending(await recovery))
     } catch (err) {
       return c.json(message(err), 500)
     }
@@ -793,6 +856,9 @@ export function createConnectionsRoutes(host: ConnectionsHost): Hono {
     try {
       const index = await host.secrets.list(category)
       if (!index.some((e) => e.name === name)) return c.json({ message: `nothing stored as ${category}/${name}` }, 404)
+      if (category === GOOGLE_SECRETS_CATEGORY && name.includes('@')) {
+        await host.permissions?.set({ provider: 'gmail', email: name }, false)
+      }
       await host.secrets.delete(category, name)
       return c.json({ ok: true })
     } catch (err) {

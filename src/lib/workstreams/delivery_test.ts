@@ -1152,9 +1152,44 @@ test('Gmail report sending is rejected before authority, account access, or a pr
     given: 'an email report with an authorization callback',
     should: 'enforce draft-only Gmail before touching accounts or authorizing an external write',
     actual: [error instanceof ReportSendRejectedError, (error as Error)?.message, accountAccess, authorized],
-    expected: [true, 'Gmail is draft-only. Create a draft and send it yourself from Gmail.', 0, 0],
+    expected: [true, 'Email reports are draft-only. Create a draft and send it yourself from Gmail.', 0, 0],
   })
 })
+
+test('a standing report grant cannot bypass the Slack sending switch', async () =>
+  withoutSafeMode(async () => {
+    let writes = 0
+    let enabled = true
+    const outcomes: boolean[] = []
+    for (const checkSlack of [
+      undefined,
+      async () => {
+        if (!enabled) throw new Error('Sending is off')
+      },
+    ]) {
+      const transport = createReportTransport({
+        secrets: new TestSecretsProvider(),
+        checkSlack,
+        runSlack: async () => {
+          writes++
+          throw new Error('Must not run')
+        },
+      })
+      try {
+        await transport.send(transportReport(), async () => {
+          enabled = false
+        })
+      } catch (error) {
+        outcomes.push(error instanceof ReportSendRejectedError)
+      }
+    }
+    assert({
+      given: 'no connection permission or one revoked during authorization',
+      should: 'reject delivery before the Slack write',
+      actual: [outcomes, writes],
+      expected: [[true, true], 0],
+    })
+  }))
 
 test('Slack report transport uses the exact approved workspace, conversation and thread', async () =>
   withoutSafeMode(async () => {
@@ -1162,6 +1197,7 @@ test('Slack report transport uses the exact approved workspace, conversation and
     let checked = false
     const transport = createReportTransport({
       secrets: new TestSecretsProvider(),
+      checkSlack: async () => {},
       runSlack: async (input) => {
         if (!checked) throw new Error('Authority was not checked before the write.')
         args = input
@@ -1210,6 +1246,7 @@ test('Slack incomplete or wrong-conversation receipts remain uncertain and never
       let calls = 0
       const transport = createReportTransport({
         secrets: new TestSecretsProvider(),
+        checkSlack: async () => {},
         runSlack: async () => {
           calls++
           return { success: true, code: 0, stderr: '', stdout }
@@ -1241,6 +1278,7 @@ test('Slack refuses safe-mode and oversized report sends before any transport wr
     const observed: boolean[] = []
     const transport = createReportTransport({
       secrets: new TestSecretsProvider(),
+      checkSlack: async () => {},
       runSlack: async () => {
         calls++
         throw new Error('Must not run')

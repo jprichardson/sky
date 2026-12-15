@@ -49,6 +49,7 @@ import {
 } from '#lib/google/mod.ts'
 import type { CloudSetupRun } from '#lib/google/mod.ts'
 import { macMessagesStatus, openMacSenderLookup } from '#lib/macMessages/mod.ts'
+import { SendPermissions } from '#lib/messaging/permissions.ts'
 import {
   deleteNotionGrant,
   loadNotionGrant,
@@ -203,6 +204,7 @@ async function slackStatus(selectedWorkspace?: string): Promise<SlackStatus> {
     workspace,
     team: status.team ?? null,
     user: status.user ?? null,
+    userId: status.userId,
     displayName: displayName ?? null,
   }
 }
@@ -546,6 +548,7 @@ export function createConnectionsHost(): ConnectionsHost {
   }
   return {
     secrets,
+    permissions: new SendPermissions(notebookConfig.DIR_STATE),
     providers: () => KNOWN_PROVIDERS.map((id) => ({ id, label: PROVIDER_LABEL[id] ?? id })),
     google: googleSignIn(secrets),
     slack: {

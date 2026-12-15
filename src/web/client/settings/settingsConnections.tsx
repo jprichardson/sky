@@ -13,6 +13,7 @@
 import { Button, PasswordInput, TextInput } from '@mantine/core'
 import { Fragment, useCallback, useEffect, useRef, useState } from 'react'
 import { ExtensionConnectionRows } from '../extensions/ExtensionConnectionRows.tsx'
+import { SendingPermission } from './SendingPermission.tsx'
 import { Block, mono, refusalOf, Row, UNREACHABLE } from './settingsBlocks.tsx'
 import { ConnectionPage } from './settingsConnectionPage.tsx'
 import { MacMessagesRow } from './settingsMacMessages.tsx'
@@ -24,6 +25,7 @@ import { connectionHref } from './settingsRoutes.ts'
 
 interface GoogleAccountRow {
   email: string
+  sending?: boolean
   grants: string[]
   /** What it should cover but does not — a box left unticked */
   missing: string[]
@@ -46,7 +48,7 @@ export interface ConnectionsData {
   secrets: SecretRow[]
 }
 
-type SlackStatus =
+export type SlackStatus =
   | { installed: false }
   | {
       installed: true
@@ -54,6 +56,8 @@ type SlackStatus =
       workspace: string | null
       team: string | null
       user: string | null
+      userId?: string
+      sending?: boolean
       displayName?: string | null
     }
   | {
@@ -130,7 +134,16 @@ export function useConnections() {
     void reload()
   }, [reload])
 
-  return { data, note, reload }
+  const gmailPermissionChanged = (email: string, enabled: boolean) => {
+    setData((current) => {
+      if (!current) return current
+      const accounts = current.google.accounts.map((account) =>
+        account.email === email ? { ...account, sending: enabled } : account,
+      )
+      return { ...current, google: { ...current.google, accounts } }
+    })
+  }
+  return { data, note, reload, gmailPermissionChanged }
 }
 
 // ── Slack: silent status checks and deliberate recovery ───────────
@@ -239,6 +252,10 @@ function useSlack() {
     warn,
     hint,
     retrying,
+    sendingChanged: (enabled: boolean) =>
+      setStatus((current) =>
+        current === status && current?.installed && current.ok ? { ...current, sending: enabled } : current,
+      ),
     check: () => ask('check'),
     reconnect: () => ask('reconnect'),
     pause: () => ask('pause'),
@@ -247,7 +264,7 @@ function useSlack() {
 
 /** The Slack row: on the Connections page it leads to Slack's own page; on that page it is the workspace line. */
 export function SlackRow({ navigate, onPage }: { navigate?: (to: string) => void; onPage?: boolean }) {
-  const { status, busy, warn, hint, retrying, check, reconnect, pause } = useSlack()
+  const { status, busy, warn, hint, retrying, check, reconnect, pause, sendingChanged } = useSlack()
   const connected = Boolean(status?.installed && status.ok)
   const host = status?.installed && status.ok ? status.workspace?.replace(/^https?:\/\//, '').replace(/\/$/, '') : null
   const signedIn = status?.installed && status.ok ? status.displayName?.trim() : undefined
@@ -275,77 +292,92 @@ export function SlackRow({ navigate, onPage }: { navigate?: (to: string) => void
                 : 'Slack syncing is paused. Restore access when you are ready.'
   const trouble = warn ?? (status?.installed && !status.ok && !retrying ? status.error : null)
 
+  const sender =
+    onPage && status?.installed && status.ok && status.workspace && status.userId
+      ? { provider: 'slack' as const, workspace: status.workspace, userId: status.userId }
+      : undefined
   return (
-    <Row
-      label={onPage && connected ? (status?.installed && status.ok && status.team) || 'Workspace' : 'Slack'}
-      last={onPage}
-      sub={
-        <>
-          {sub}
-          <div role="status" aria-atomic="true">
-            {hint && <p className="sky-set-success">{hint}</p>}
-          </div>
-          {trouble && (
-            <p className="sky-set-warn" role="alert">
-              {trouble}
-            </p>
-          )}
-          {status?.installed && !status.ok && !retrying && (
-            <p>
-              Restore access checks your saved session first. macOS may request your login password. Brave is used only
-              if a new session is needed.
-            </p>
-          )}
-        </>
-      }
-    >
-      {retrying ? (
-        <span className="sky-set-off" role="status">
-          Reconnecting…
-        </span>
-      ) : warn ? (
-        <span className="sky-set-off">Check failed</span>
-      ) : status?.installed ? (
-        status.ok ? (
-          <span className="sky-set-status">Connected</span>
-        ) : (
-          <span className="sky-set-off">{reason === 'missing' ? 'Not connected' : 'Paused'}</span>
-        )
-      ) : null}
-      {navigate && !onPage && connected && (
-        <Button size="compact-sm" aria-label="Slack settings" onClick={() => navigate(connectionHref('slack'))}>
-          ›
-        </Button>
-      )}
-      {status?.installed !== false &&
-        (retrying ? (
+    <>
+      <Row
+        label={onPage && connected ? (status?.installed && status.ok && status.team) || 'Workspace' : 'Slack'}
+        last={onPage && !sender}
+        sub={
           <>
-            <Button size="compact-sm" disabled={busy} onClick={check}>
-              {busy ? 'Checking…' : 'Check now'}
-            </Button>
-            {status?.installed && (
-              <Button size="compact-sm" disabled={busy} onClick={pause}>
-                Pause syncing
-              </Button>
+            {sub}
+            <div role="status" aria-atomic="true">
+              {hint && <p className="sky-set-success">{hint}</p>}
+            </div>
+            {trouble && (
+              <p className="sky-set-warn" role="alert">
+                {trouble}
+              </p>
+            )}
+            {status?.installed && !status.ok && !retrying && (
+              <p>
+                Restore access checks your saved session first. macOS may request your login password. Brave is used
+                only if a new session is needed.
+              </p>
             )}
           </>
-        ) : status?.installed && !status.ok ? (
-          <Button size="compact-sm" variant="primary" disabled={busy} onClick={reconnect}>
-            {busy ? 'Restoring…' : recovery}
+        }
+      >
+        {retrying ? (
+          <span className="sky-set-off" role="status">
+            Reconnecting…
+          </span>
+        ) : warn ? (
+          <span className="sky-set-off">Check failed</span>
+        ) : status?.installed ? (
+          status.ok ? (
+            <span className="sky-set-status">Connected</span>
+          ) : (
+            <span className="sky-set-off">{reason === 'missing' ? 'Not connected' : 'Paused'}</span>
+          )
+        ) : null}
+        {navigate && !onPage && connected && (
+          <Button size="compact-sm" aria-label="Slack settings" onClick={() => navigate(connectionHref('slack'))}>
+            ›
           </Button>
-        ) : (
-          <>
-            <Button size="compact-sm" disabled={busy} onClick={check}>
-              {busy ? 'Checking…' : 'Check'}
-            </Button>
-            {status?.installed && status.ok && (
-              <Button size="compact-sm" disabled={busy} onClick={pause}>
-                Pause syncing
+        )}
+        {status?.installed !== false &&
+          (retrying ? (
+            <>
+              <Button size="compact-sm" disabled={busy} onClick={check}>
+                {busy ? 'Checking…' : 'Check now'}
               </Button>
-            )}
-          </>
-        ))}
-    </Row>
+              {status?.installed && (
+                <Button size="compact-sm" disabled={busy} onClick={pause}>
+                  Pause syncing
+                </Button>
+              )}
+            </>
+          ) : status?.installed && !status.ok ? (
+            <Button size="compact-sm" variant="primary" disabled={busy} onClick={reconnect}>
+              {busy ? 'Restoring…' : recovery}
+            </Button>
+          ) : (
+            <>
+              <Button size="compact-sm" disabled={busy} onClick={check}>
+                {busy ? 'Checking…' : 'Check'}
+              </Button>
+              {status?.installed && status.ok && (
+                <Button size="compact-sm" disabled={busy} onClick={pause}>
+                  Pause syncing
+                </Button>
+              )}
+            </>
+          ))}
+      </Row>
+      {sender && status?.installed && status.ok && (
+        <SendingPermission
+          key={sender.workspace + sender.userId}
+          sender={sender}
+          enabled={status.sending === true}
+          onChanged={sendingChanged}
+          last
+        />
+      )}
+    </>
   )
 }
 

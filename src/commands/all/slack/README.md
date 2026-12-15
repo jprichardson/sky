@@ -1,6 +1,6 @@
 ---
 created: 2026-01-18
-updated: 2026-12-03
+updated: 2026-12-14
 ---
 
 # Slack Tasks
@@ -157,6 +157,12 @@ For `slack:unread` to work, your Slack app needs these User Token Scopes:
 - [Slack Changelog 2017](https://api.slack.com/changelog/2017-04-start-using-rtm-connect-and-stop-using-rtm-start) - When unread counts were removed
 - [Wey Slack Client](https://github.com/yue/wey) - OSS client using RTM
 - [Unread Buddy Article](https://medium.com/@taylorhughes/get-gpt-3-to-read-your-slack-so-you-dont-have-to-2482fd2f8fdf) - Uses embedded browser approach
+
+## Sending
+
+You can send to yourself with sending off. Choose Self in chat or omit `--channel` in `sky slack:api:post`.
+Enable sending in Settings → Connections → Slack to post to other people or channels.
+See [reviewed sending](../../../lib/writingVoice/docs/README.md#reviewed-sending) for chat and report authorization.
 
 ## Drafts
 

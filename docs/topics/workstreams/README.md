@@ -1,6 +1,6 @@
 ---
 created: 2026-09-04
-updated: 2026-12-13
+updated: 2026-12-14
 ---
 
 # Workstreams — from a loose objective to work that moves forward
@@ -20,11 +20,10 @@ provider-confirmed sending, signatures, and real-world acceptance have their
 own evidence and state.
 All examples are synthetic.
 
-Gmail is draft-only. Email reports stay in Outbox review, including those with
-older saved send grants; the app offers no email-send or recurring email-send
-action. Existing Gmail draft commands still create and update native drafts for
-the user to send manually. See the
-[Gmail draft-only boundary](../../../src/commands/all/google/email/docs/2026-09-07-draft-only.md).
+Email reports stay in Outbox review, including those with older saved send grants.
+The owner sends them manually from Gmail.
+Slack reports need both report authorization and the Slack connection's
+[sending permission](../../../src/lib/writingVoice/docs/README.md#reviewed-sending).
 
 ## Projects in the notebook
 

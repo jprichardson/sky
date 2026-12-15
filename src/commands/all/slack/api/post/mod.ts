@@ -3,7 +3,9 @@ import colors from 'picocolors'
 import type { OutputHandler } from '#commands/lib/output/OutputHandler.ts'
 import { Arg, Command, CommandResult, Flag } from '#commands/mod.ts'
 import type { CommandArgs, CommandDescription, InferParams } from '#commands/mod.ts'
+import { SendPermissions } from '#lib/messaging/permissions.ts'
 import { renderSlackForTerminal } from '#lib/terminal/renderSlack.ts'
+import { verifySelfDm } from '../../lib/selfDm.ts'
 
 const params = {
   message: Arg.string('Message to post', { required: true }),
@@ -45,28 +47,35 @@ export default class SlackPostTask extends Command {
     }
 
     try {
-      const client = new WebClient(token)
+      if (/^(1|true|yes|on)$/i.test(env.AGENT_SLACK_SAFE_MODE ?? ''))
+        return CommandResult.fail('Slack safe mode is on. Nothing was sent.')
+      const client = new WebClient(token, { retryConfig: { retries: 0 }, rejectRateLimitedCalls: true })
+      const authResult = await client.auth.test()
+      if (!authResult.url || !authResult.user_id)
+        return CommandResult.fail('Could not verify the Slack account. Nothing was sent.')
+      const permissions = new SendPermissions(context.config.DIR_STATE)
+      const sender = { provider: 'slack' as const, workspace: authResult.url, userId: authResult.user_id }
 
       // If no channel specified, get the user's own DM
       let targetChannel = channel
 
       if (!targetChannel) {
-        output.log('Getting authenticated user info...')
-
-        const authResult = await client.auth.test()
-        const userId = authResult.user_id as string
+        const userId = authResult.user_id
+        if (authResult.bot_id || !/^[UW][A-Z0-9]{6,}$/.test(userId))
+          return CommandResult.fail('Use your own Slack account to send to yourself. Nothing was sent.')
         output.log(`Authenticated as: ${authResult.user} (${userId})`)
 
         // Open a DM with yourself
         output.log('Opening DM conversation...')
-        const dmResult = await client.conversations.open({ users: userId })
-
-        if (!dmResult.channel?.id) {
-          return CommandResult.fail('Failed to open DM conversation')
-        }
-
-        targetChannel = dmResult.channel.id
+        const dmResult = await client.conversations.open({ users: userId, return_im: true })
+        targetChannel = await verifySelfDm(
+          userId,
+          dmResult.channel,
+          async (id) => (await client.conversations.info({ channel: id })).channel,
+        )
         output.log(`DM channel: ${targetChannel}`)
+      } else {
+        await permissions.require(sender)
       }
 
       // Post the message

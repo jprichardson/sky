@@ -15,6 +15,7 @@ import {
 /** Slack delivery and read-only reconciliation. Gmail messages are sent manually from saved drafts. */
 export function createReportTransport(options: {
   secrets: SecretsProvider
+  checkSlack?: (workspace: string, userId?: string) => Promise<void>
   slackToken?: string
   runSlack?: typeof runAgentSlack
 }): ReportTransport {
@@ -25,7 +26,18 @@ export function createReportTransport(options: {
     const target = delivery.target
     if (!target) throw new ReportSendRejectedError('This report has no exact delivery destination.')
     if (target.medium === 'email')
-      throw new ReportSendRejectedError('Gmail is draft-only. Create a draft and send it yourself from Gmail.')
+      throw new ReportSendRejectedError('Email reports are draft-only. Create a draft and send it yourself from Gmail.')
+    const check = async (userId?: string) => {
+      if (!options.checkSlack)
+        throw new ReportSendRejectedError('Slack sending is off in Settings → Connections → Slack.')
+      try {
+        await options.checkSlack(target.workspace, userId)
+      } catch (error) {
+        throw new ReportSendRejectedError(
+          error instanceof Error ? error.message : 'Check the Slack sending permission.',
+        )
+      }
+    }
     const attachmentLinks = delivery.attachments
       .map((attachment) => `[${attachment.name}](${attachment.url})`)
       .join('\n')
@@ -49,7 +61,10 @@ export function createReportTransport(options: {
         const account = await client.auth.test()
         if (!account.url || new URL(account.url).origin !== new URL(target.workspace).origin)
           throw new ReportSendRejectedError('The Slack token belongs to another workspace.')
+        if (!account.user_id) throw new ReportSendRejectedError('Could not verify the Slack sender.')
+        await check(account.user_id)
         await authorize()
+        await check(account.user_id)
         began = true
         const response = (await client.apiCall('chat.postMessage', {
           channel: target.channelId,
@@ -95,7 +110,9 @@ export function createReportTransport(options: {
     // Existing browser-auth Slack integration. Preserve its safe mode; a redirected draft is never a send.
     if (['1', 'true', 'yes', 'on'].includes(process.env.AGENT_SLACK_SAFE_MODE?.toLowerCase() ?? ''))
       throw new ReportSendRejectedError('Slack safe mode requires human review; automatic report sending is disabled.')
+    await check()
     await authorize()
+    await check()
     const args = ['message', 'send', '--workspace', target.workspace, '--no-unfurl']
     if (target.threadTs) args.push('--thread-ts', target.threadTs)
     args.push('--', target.channelId, body)

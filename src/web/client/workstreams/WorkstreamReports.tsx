@@ -369,7 +369,7 @@ function ReportDeliveryEditor({
           {policy.detail === 'operational' ? 'Operational detail' : 'High-level summary'}
         </p>
         {email ? (
-          <p>Email reports are prepared for your review in Outbox. Sky does not send email.</p>
+          <p>Review email reports in Outbox and send them yourself from Gmail.</p>
         ) : (
           <Select
             label="How should this update reach them?"
@@ -523,7 +523,7 @@ function ReportReview({
             <p>{describeReportTarget(item.target)}</p>
             {email && (
               <>
-                <p className="sky-workstream-hint">Sky prepares email reports for review and does not send email.</p>
+                <p className="sky-workstream-hint">Sky prepares email reports for you to review and send from Gmail.</p>
                 {item.outboxId && (
                   <Button
                     size="sm"

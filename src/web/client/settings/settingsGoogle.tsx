@@ -14,6 +14,7 @@
 
 import { Button, PasswordInput, SegmentedControl, Switch, TextInput } from '@mantine/core'
 import { Fragment, useCallback, useEffect, useRef, useState } from 'react'
+import { SendingPermission } from './SendingPermission.tsx'
 import { saveSetting, type SettingsData } from './settings.tsx'
 import { Block, refusalOf, Row, UNREACHABLE } from './settingsBlocks.tsx'
 import { ConnectionPage } from './settingsConnectionPage.tsx'
@@ -321,6 +322,7 @@ function ClientForm({ steps, onSaved, onCancel }: { steps: string[]; onSaved: ()
 
 function AccountsBlock({
   data,
+  gmailPermissionChanged,
   reload,
   setup,
   signIn,
@@ -328,6 +330,7 @@ function AccountsBlock({
   setStarting,
 }: {
   data: ConnectionsData
+  gmailPermissionChanged: ReturnType<typeof useConnections>['gmailPermissionChanged']
   reload: () => void
   setup: ReturnType<typeof useGoogleSetup>
   signIn: ReturnType<typeof useGoogleSignIn>
@@ -350,6 +353,7 @@ function AccountsBlock({
 
   const running = setup.run !== null
   const connected = google.accounts.length > 0
+  const lastAccount = running || starting ? undefined : google.accounts.at(-1)
 
   return (
     <div className="sky-set-google">
@@ -359,7 +363,7 @@ function AccountsBlock({
             <span className="sky-set-off">Not connected</span>
           </Row>
         )}
-        {google.accounts.map((account, index) => (
+        {google.accounts.map((account) => (
           <Fragment key={account.email}>
             <Row
               label={account.email}
@@ -387,7 +391,7 @@ function AccountsBlock({
                   )}
                 </>
               }
-              last={index === google.accounts.length - 1 && !running && !starting}
+              last={account === lastAccount && account.sending === undefined}
             >
               {account.missing.length > 0 ? (
                 <Button size="compact-sm" variant="primary" onClick={() => void signIn.start(account.email)}>
@@ -406,6 +410,14 @@ function AccountsBlock({
                 </Button>
               )}
             </Row>
+            {account.sending !== undefined && (
+              <SendingPermission
+                sender={{ provider: 'gmail', email: account.email }}
+                enabled={account.sending}
+                onChanged={(enabled) => gmailPermissionChanged(account.email, enabled)}
+                last={account === lastAccount}
+              />
+            )}
           </Fragment>
         ))}
 
@@ -637,7 +649,7 @@ export function GoogleMain({
   settings: SettingsData | null
   onSettingsChanged: () => void
 }) {
-  const { data, note, reload } = useConnections()
+  const { data, note, reload, gmailPermissionChanged } = useConnections()
   const [hint, setHint] = useState<string | null>(null)
   const [starting, setStarting] = useState(false)
   const done = useCallback(
@@ -668,6 +680,7 @@ export function GoogleMain({
       {data && (
         <AccountsBlock
           data={data}
+          gmailPermissionChanged={gmailPermissionChanged}
           reload={reload}
           setup={setup}
           signIn={signIn}
