@@ -11,8 +11,14 @@ async function request<T>(path: string, data?: unknown): Promise<T> {
   return body as T
 }
 
+/**
+ * The last report read. A page that opens later starts from it and then asks again, so a view that
+ * depends on the report (the summary's sun) is there with the page rather than arriving after it.
+ */
+let latest: StreakReport | null = null
+
 export function useStreaksReport(refreshKey?: unknown) {
-  const [report, setReport] = useState<StreakReport | null>(null)
+  const [report, setReport] = useState<StreakReport | null>(latest)
   const [error, setError] = useState('')
   const sequence = useRef(0)
   const refresh = useCallback(async () => {
@@ -20,6 +26,7 @@ export function useStreaksReport(refreshKey?: unknown) {
     try {
       const next = await request<StreakReport>('/report')
       if (current !== sequence.current) return
+      latest = next
       setReport(next)
       setError('')
     } catch (problem) {
