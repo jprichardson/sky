@@ -28,6 +28,7 @@ import {
   streakMonth,
   streakPeriod,
   streakPeriodSummary,
+  streaksOn,
   streakTracked,
   type StreakPeriod,
   type StreakScope,
@@ -966,10 +967,7 @@ export function DayStreaks({
   const actions = useStreaksActions(data.refresh)
   const report = data.report
   const date = new PlainDate(ymd)
-  const streaks =
-    report?.streaks.filter(
-      (streak) => streakTracked(streak, date) && (ymd < report.today || streak.status === 'active'),
-    ) ?? []
+  const streaks = report ? streaksOn(report, date) : []
   const complete = streaks.filter((streak) => streak.done.includes(ymd)).length
   return (
     <section className="sky-streaks-day">

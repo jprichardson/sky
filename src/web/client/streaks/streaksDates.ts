@@ -1,5 +1,5 @@
 import { PlainDate } from '#universal/dates/nbdt/mod.ts'
-import type { StreakView } from '../../../service/handler/streaks/types.ts'
+import type { StreakReport, StreakView } from '../../../service/handler/streaks/types.ts'
 
 export type StreakScope = 'month' | 'quarter' | 'year'
 export type StreakDayState = 'done' | 'missed' | 'pending' | 'off' | 'future'
@@ -76,6 +76,13 @@ export function streakTracked(streak: StreakView, date: PlainDate): boolean {
     date.ymd >= streak.start &&
     (!streak.end || date.ymd <= streak.end) &&
     (streak.schedule === 'daily' || date.dayOfWeek <= 5)
+  )
+}
+
+/** The streaks a day's record lists: every one scheduled that day, and on the open day only the active ones. */
+export function streaksOn(report: StreakReport, date: PlainDate): StreakView[] {
+  return report.streaks.filter(
+    (streak) => streakTracked(streak, date) && (date.ymd < report.today || streak.status === 'active'),
   )
 }
 
