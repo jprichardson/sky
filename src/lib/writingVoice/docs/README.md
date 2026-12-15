@@ -1,6 +1,6 @@
 ---
 created: 2026-09-08
-updated: 2026-12-08
+updated: 2026-12-15
 ---
 
 # Writing voice
@@ -51,6 +51,42 @@ from existing Outbox preferences, or the default guide. Preference seeding and
 linked draft checks support the [Outbox storage migration](../../outbox/docs/README.md#files-and-concurrency).
 Production Outbox preference reads and writes use this same file. Reads do not cache its contents;
 a change applies to the next draft in an existing session.
+
+### Reviewed sending
+
+Sending starts off independently for each Gmail address and each Slack workspace and user.
+Settings → Connections records that choice in local state through `SendPermissions`.
+Reading and saving provider drafts need no send permission.
+With Slack sending off, the owner can still approve a message to their own verified DM.
+The Slack CLI uses the same exception when no channel is supplied.
+Sky verifies the signed-in user and the DM recipient before posting.
+Explicit CLI channels and workstream reports still require the switch and any separate report authorization.
+
+For a visible email draft, Ghostwriter preselects the sole connected mailbox with Mail access.
+With several, the configured decision model chooses among them from the draft, nearby conversation and account labels.
+An uncertain or unavailable decision leaves the choice open. A manual choice takes precedence across revisions.
+Sending permission stays out of the decision because every mailbox can hold a private draft.
+
+For chat, the connection switch and approval of a specific message are separate.
+The Send to picker and `send_message` prepare one review of the resolved sender, target, subject and exact draft version.
+Only the host can approve that review. Confirmation takes no replacement message or destination.
+Terminal chat reviews the supplied text directly.
+Both transports recheck the sender and permission before dispatch.
+A new message goes straight to the selected provider without creating or sending an editable provider draft.
+
+For Gmail, the owner can edit To, Cc, Bcc and the subject before choosing Create draft or Review email.
+A leading Subject line supplies the initial subject and is omitted from the email body.
+The picker checks every address in its reviewed field before consuming an approval.
+For Slack, choosing a destination under Create draft authorizes a private copy in the selected account.
+For a pasted link or changed name, the owner picks the resolved recipient first.
+The approval binds the provider, destination and text to a draft write and cannot authorize a send.
+Slack checks for another draft before saving. Gmail creates an addressed draft with an optional subject.
+Both keep their draft links separate from delivery receipts.
+
+`delivery.ts` reserves a chat draft version and target under the draft lock before dispatch.
+A receipt links to the sent message. A definite refusal releases the reservation.
+After a lost response or interruption the reservation remains, so a reload or another tab cannot repeat that send.
+Outbox replies retain their source-specific review and handoff.
 
 ### Shared drafts in chat and Outbox
 

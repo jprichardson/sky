@@ -4,10 +4,29 @@ import type { ToolHooks } from '#shared/models/Chat/ChatSession/mod.ts'
 import { assert, test } from '#test'
 import { writingDraftTools } from './draftChat.ts'
 import { WritingDraftStore } from './drafts.ts'
-import { currentDraftVersion, type WritingDraftView } from './draftTypes.ts'
+import { currentDraftVersion, DraftVersionSchema, type WritingDraftView } from './draftTypes.ts'
 import { failure, voiceFixture } from './testHelpers.ts'
 import { createWritingVoiceTools } from './tools.ts'
 import type { VoiceDraftInput } from './types.ts'
+
+test('loading a saved version repairs old sent-mail links without losing the delivery record', () => {
+  const receipt = { provider: 'gmail', sender: 'jane+work@example.com', target: 'alex@example.com', label: 'Alex' }
+  const version = { version: 1, text: 'Atlas', author: 'sky', created: '', direction: '', accepted: false }
+  const read = (url: string) => DraftVersionSchema.safeParse({ ...version, deliveries: [{ ...receipt, url }] })
+  const legacy = 'https://mail.google.com/mail/u/jane%2Bwork%40example.com/#sent/abc123'
+  const current = 'https://mail.google.com/mail/?authuser=jane%2Bwork%40example.com#all/abc123'
+  assert({
+    given: 'the old link, the current link, a different host and an extra query parameter',
+    should: 'select the same sender and thread once and reject unrelated URLs',
+    actual: [
+      read(legacy).data?.deliveries,
+      read(current).data?.deliveries,
+      read(legacy.replace('mail.google.com', 'example.org')).success,
+      read(current.replace('#all', '&other=1#all')).success,
+    ],
+    expected: [[{ ...receipt, url: current }], [{ ...receipt, url: current }], false, false],
+  })
+})
 
 test('a slow AI revision cannot overwrite an owner edit and compaction preserves draft history', async () => {
   let finish: ((text: string) => void) | undefined

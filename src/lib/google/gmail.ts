@@ -9,10 +9,8 @@ import type { StoredTokens } from './tokens.ts'
 // ports without churn, but this module stays free of notebook concepts
 // (follows, day files) the same way calendar.ts stays free of notebook time.
 //
-// Writes stop at labels and drafts: nothing here — or anywhere built on it —
-// can send mail. Sending is a separate Gmail endpoint (drafts.send /
-// messages.send) that is deliberately not implemented; the user sends from
-// Gmail after reviewing the draft.
+// Writes here stop at labels and drafts. Reviewed sending has its own
+// account permission and request path in send.ts.
 
 export const GMAIL_API_URL = 'https://gmail.googleapis.com/gmail/v1/users/me'
 
@@ -24,6 +22,12 @@ export const GMAIL_SCOPE = 'https://www.googleapis.com/auth/gmail.modify'
 /** Grants stored before the Gmail scope was added lack it; callers should say: re-run sky google:auth. */
 export function hasGmailScope(tokens: StoredTokens): boolean {
   return tokens.scopes.includes(GMAIL_SCOPE)
+}
+
+/** Verify which mailbox the token actually opens before a permission-sensitive write. */
+export async function matchesGmailAccount(client: GoogleClient): Promise<boolean> {
+  const profile = await client.getJson<{ emailAddress: string }>(`${GMAIL_API_URL}/profile`)
+  return profile.emailAddress.toLowerCase() === client.email.toLowerCase()
 }
 
 /**
@@ -365,11 +369,15 @@ interface DraftWire {
 export async function createDraft(
   client: GoogleClient,
   input: MimeMessageInput,
-  opts: { threadId?: string } = {},
+  opts: { threadId?: string; retryTransient?: boolean } = {},
 ): Promise<GmailDraft> {
   const raw = Buffer.from(buildMimeMessage(input), 'utf-8').toString('base64url')
   const message = opts.threadId ? { raw, threadId: opts.threadId } : { raw }
-  const wire = await client.postJson<DraftWire>(`${GMAIL_API_URL}/drafts`, { message })
+  const wire = await client.postJson<DraftWire>(
+    `${GMAIL_API_URL}/drafts`,
+    { message },
+    { retryTransient: opts.retryTransient },
+  )
   if (!wire.id || !wire.message?.id) throw new Error('Gmail draft came back without ids')
   return { id: wire.id, messageId: wire.message.id, threadId: wire.message.threadId ?? wire.message.id }
 }

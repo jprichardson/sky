@@ -11,6 +11,7 @@ import { requestSlackApi, SlackApiError } from '../../lib/slack-api.ts'
 import type { ConversationType } from '../../lib/types.ts'
 import { parseMessageId } from '../../pull/lib/entries.ts'
 import { readRoster } from '../../pull/lib/roster.ts'
+import { compareTs } from '../../pull/lib/ts.ts'
 import {
   readSlackCredentials,
   resolveSlackUserProfiles,
@@ -345,6 +346,39 @@ async function readLocalDmRecords(dmsDir: string): Promise<DmRecord[]> {
     if (record) records.push(record)
   }
   return records
+}
+
+export type SlackSuggestion = { kind: 'channel' | 'dm'; id: string; label: string; detail?: string; likely?: boolean }
+
+/** Recent conversations for the picker. A suggestion never replaces live verification on selection. */
+export async function slackSuggestions(
+  signal?: AbortSignal,
+  rosterPath = FILE_STATE_SLACK_CHANNELS,
+  dmsDir = DIR_STATE_SLACK_DMS,
+): Promise<SlackSuggestion[]> {
+  const [roster, records] = await Promise.all([readRoster(rosterPath), readLocalDmRecords(dmsDir)])
+  const rows: (SlackSuggestion & { cursor?: string })[] = []
+  for (const { id, name, cursor } of roster.channels)
+    if (/^[CG]/.test(id)) rows.push({ id, kind: 'channel', label: `#${name}`, cursor })
+  for (const { id, kind, label, cursor } of records)
+    if (kind === 'dm' && id.startsWith('D')) rows.push({ id, kind, label: label.replace(/^DM with /, ''), cursor })
+  if (!rows.length) {
+    // A new connection may not have run its first pull yet.
+    const credentials = await readSlackCredentials()
+    const boot = await fetchBootSnapshot(credentials, signal)
+    if (boot) {
+      for (const { id, name } of boot.channels) rows.push({ id, kind: 'channel', label: `#${name}` })
+      const ids = boot.ims.flatMap(({ userId }) => (userId && userId !== boot.selfId ? [userId] : []))
+      const profiles = await resolveSlackUserProfiles(credentials, ids.slice(0, 50), {
+        signal,
+        enterpriseId: boot.enterpriseId,
+      })
+      for (const { id, name } of profiles.values()) rows.push({ id, kind: 'dm', label: name })
+    }
+  }
+  return rows
+    .sort((a, b) => compareTs(b.cursor ?? '0', a.cursor ?? '0') || a.label.localeCompare(b.label))
+    .map(({ id, kind, label }) => ({ id, kind, label }))
 }
 
 type MatchRank = 3 | 2 | 1 | 0

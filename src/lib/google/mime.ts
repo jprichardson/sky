@@ -1,14 +1,13 @@
 import { Buffer } from 'node:buffer'
 import type { GmailAddress } from './gmail.ts'
 
-// RFC 5322 / MIME message builder for Gmail drafts: a single text/html part.
+// RFC 5322 / MIME message builder for Gmail: a single text/html part.
 // HTML (not text/plain) so Gmail opens the draft in its normal rich compose,
 // where paragraphs flow — a text/plain draft opens in plain-text mode, which
-// hard-wraps lines at ~76 columns on send. The draft is finished and sent by
-// hand in Gmail, which re-encodes on send, so this stays the minimum that
-// round-trips any UTF-8 subject and body intact.
+// hard-wraps lines at ~76 columns on send.
 
 export interface MimeMessageInput {
+  from?: GmailAddress
   to?: GmailAddress[]
   cc?: GmailAddress[]
   bcc?: GmailAddress[]
@@ -32,6 +31,7 @@ export function buildMimeMessage(input: MimeMessageInput): string {
   const addressHeader = (name: string, list: GmailAddress[] | undefined) => {
     if (list && list.length > 0) headers.push(`${name}: ${list.map(formatAddress).join(', ')}`)
   }
+  if (input.from) addressHeader('From', [input.from])
   addressHeader('To', input.to)
   addressHeader('Cc', input.cc)
   addressHeader('Bcc', input.bcc)

@@ -1,15 +1,16 @@
 ---
 created: 2026-08-30
-updated: 2026-10-25
+updated: 2026-12-15
 ---
 
 # google:email
 
 Gmail over the OAuth grant from `google:auth` (scope `gmail.modify`).
-These commands read, label, and save drafts. They do not send mail.
-Gmail is draft-only across Sky, including workstream reports. All Google request
-methods reject Gmail send endpoints, with no separately authorized send bypass.
-Existing Gmail drafts still wait for the user to send them from Gmail.
+These commands read, label, and save drafts.
+They do not send mail.
+The general Google client rejects Gmail send endpoints. Native Gmail drafts and workstream reports stay draft-only.
+For a new email, [reviewed sending](../../../../../lib/writingVoice/docs/README.md#reviewed-sending)
+uses a separate single request in `lib/google/send.ts`. A lost response must never trigger a transport retry.
 
 - `google:email:inbox:view` — threads in a label as data (threadId,
   account, sender, subject, date, snippet) plus the CLI table. An

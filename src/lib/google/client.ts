@@ -10,13 +10,8 @@ const MAX_ATTEMPTS = 3
 const REQUEST_TIMEOUT_MS = 60_000
 const pendingRefreshes = new WeakMap<SecretsProvider, Map<string, Promise<StoredTokens>>>()
 
-// Gmail send endpoints, denied at this chokepoint: sending mail is
-// deliberately impossible through this client — drafts are reviewed and sent
-// by the user in Gmail. Google has no drafts-without-send OAuth scope
-// (modify/compose/full all include send), so the stored grant cannot draw
-// this line; the code draws it here, where every Google request passes.
-// Removing this guard is its own deliberate, reviewable act — never a side
-// effect of adding a feature.
+// Generic request helpers retry on network errors. They must never dispatch an email.
+// Only send.ts submits a reviewed message, once, after checking the connection permission.
 const GMAIL_SEND_PATH = /\/(messages|drafts)\/send$/
 
 /** Throws before a Gmail send URL leaves the machine; every other URL passes. */
@@ -29,7 +24,7 @@ export function assertNotGmailSend(url: string): void {
   }
   if (parsed.hostname === 'gmail.googleapis.com' && GMAIL_SEND_PATH.test(parsed.pathname)) {
     throw new Error(
-      `Refusing to call a Gmail send endpoint (${parsed.pathname}) — sending is deliberately unimplemented; drafts are sent by hand from Gmail.`,
+      `Refusing to call a Gmail send endpoint (${parsed.pathname}) — review the message and approve a separate send.`,
     )
   }
 }
@@ -136,7 +131,7 @@ export class GoogleClient {
   }
 
   /** Authenticated fetch with one forced-refresh retry on 401 and backoff on transient errors. */
-  async request(url: string, init: RequestInit = {}): Promise<Response> {
+  async request(url: string, init: RequestInit = {}, { retryTransient = true } = {}): Promise<Response> {
     assertNotGmailSend(url)
     let token = await this.accessToken()
     for (let attempt = 1; ; attempt++) {
@@ -149,12 +144,12 @@ export class GoogleClient {
         })
       } catch (err) {
         // Timeouts and dropped connections are the same transient class as a 5xx.
-        if (attempt < MAX_ATTEMPTS) {
+        if (retryTransient && attempt < MAX_ATTEMPTS) {
           await this.sleep(500 * attempt)
           continue
         }
         throw new Error(
-          `Google API request failed after ${MAX_ATTEMPTS} attempts on ${url}: ${err instanceof Error ? err.message : String(err)}`,
+          `Google API request failed after ${attempt} attempts on ${url}: ${err instanceof Error ? err.message : String(err)}`,
         )
       }
       if (res.ok) return res
@@ -162,7 +157,7 @@ export class GoogleClient {
         token = await this.accessToken({ forceRefresh: true })
         continue
       }
-      if (RETRYABLE_STATUS.has(res.status) && attempt < MAX_ATTEMPTS) {
+      if (retryTransient && RETRYABLE_STATUS.has(res.status) && attempt < MAX_ATTEMPTS) {
         await this.sleep(500 * attempt)
         continue
       }
@@ -175,12 +170,16 @@ export class GoogleClient {
     return (await res.json()) as T
   }
 
-  async postJson<T>(url: string, body: unknown): Promise<T> {
-    const res = await this.request(url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
-    })
+  async postJson<T>(url: string, body: unknown, options?: { retryTransient?: boolean }): Promise<T> {
+    const res = await this.request(
+      url,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      },
+      options,
+    )
     return (await res.json()) as T
   }
 

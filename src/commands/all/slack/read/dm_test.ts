@@ -8,10 +8,13 @@ import CommandContext from '#commands/lib/core/CommandContext.ts'
 import CommandService from '#commands/lib/core/CommandService.ts'
 import * as config from '#config'
 import { assert, test } from '#test'
+import { writeDmRecord } from '../land/lib/dms.ts'
 import { slackConnection } from '../lib/agentSlack.ts'
+import { writeRoster } from '../pull/lib/roster.ts'
 import SlackReadDm from './dm.ts'
 import type { SlackConversationResult } from './lib/common.ts'
-import { parseDmInput } from './lib/targets.ts'
+import { createSlackMemberSearch } from './lib/memberSearch.ts'
+import { parseDmInput, slackSuggestions } from './lib/targets.ts'
 
 const workspace = 'https://atlas.slack.com'
 const selfId = 'U0SELF0001'
@@ -85,6 +88,159 @@ async function withDmSlack(
     await rm(dir, { recursive: true, force: true })
   }
 }
+
+test('Slack picker ranks recent conversations and omits group DMs and message content', async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'sky-slack-suggestions-'))
+  try {
+    const file = path.join(dir, 'channels.yaml')
+    await writeRoster(file, { channels: [{ id: 'C0ATLAS001', name: 'atlas', cursor: '321.000001' }], runs: [] })
+    const dms = path.join(dir, 'dms')
+    await writeDmRecord(dms, { id: janeDmId, kind: 'dm', label: 'Jane Doe', cursor: '321.000002', docs: [] })
+    await writeDmRecord(dms, { id: groupSmallId, kind: 'group', label: 'Launch team', docs: [] })
+    assert({
+      given: 'a joined channel, a newer one-to-one conversation and a group conversation',
+      should: 'list only supported destinations, newest first',
+      actual: await slackSuggestions(undefined, file, dms),
+      expected: [
+        { id: janeDmId, kind: 'dm', label: 'Jane Doe' },
+        { id: 'C0ATLAS001', kind: 'channel', label: '#atlas' },
+      ],
+    })
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('Slack autocomplete finds new DM recipients by partial name and handle without opening conversations', async () => {
+  const people = [
+    { id: janeId, real_name: 'Jane Doe', name: 'jdoe' },
+    { id: jane2Id, real_name: 'Jane Doe', name: 'jane', deleted: true },
+    { id: bobId, real_name: 'Jane Bot', is_bot: true },
+    { id: selfId, real_name: 'Jane Example' },
+  ]
+  for (const grid of [false, true]) {
+    await withDmSlack(
+      (_url, method) => {
+        if (method === 'auth.test')
+          return Response.json({ ok: true, user_id: selfId, enterprise_id: grid ? 'E000001' : undefined })
+        if (method === 'users.list') return Response.json({ ok: true, members: people })
+        if (method === '/cache/E000001/users/search') return Response.json({ ok: true, results: people })
+        throw new Error('Unexpected Slack lookup')
+      },
+      async ({ requests }) => {
+        const search = createSlackMemberSearch()
+        const signal = new AbortController().signal
+        const expected = [{ id: janeId, kind: 'dm', label: 'Jane Doe', detail: '@jdoe' }]
+        assert({
+          given: grid ? 'an enterprise directory' : 'a standard workspace',
+          should: 'offer active human recipients, exclude self and reuse the workspace list',
+          actual: [
+            await search('Jan', signal),
+            await search('@jdo', signal),
+            requests.filter((r) => r.method !== 'auth.test').map((r) => r.method),
+          ],
+          expected: [
+            expected,
+            expected,
+            grid ? ['/cache/E000001/users/search', '/cache/E000001/users/search'] : ['users.list'],
+          ],
+        })
+      },
+    )
+  }
+})
+
+test('Slack draft recipients prefer exact aliases and keep namesakes separate', async () => {
+  const people = [
+    { id: bobId, real_name: 'Jane Does', name: 'jdoes' },
+    { id: janeId, real_name: 'Jane Doe', name: 'jdoe', profile: { display_name: 'Jane D' } },
+    { id: jane2Id, real_name: 'Jane Doe', name: 'jane' },
+    { id: selfId, real_name: 'Jane Doe', name: 'self' },
+  ]
+  for (const grid of [false, true]) {
+    await withDmSlack(
+      (_url, method) => {
+        if (method === 'auth.test')
+          return Response.json({ ok: true, user_id: selfId, enterprise_id: grid ? 'E000001' : undefined })
+        if (method === 'users.list') return Response.json({ ok: true, members: people })
+        if (method === '/cache/E000001/users/search') return Response.json({ ok: true, results: people })
+        throw new Error('Unexpected Slack lookup')
+      },
+      async ({ requests }) => {
+        const search = createSlackMemberSearch()
+        const lookup = (name: string) => search(name, new AbortController().signal, 'recipient')
+        for (const name of ['me', 'Jane and Bob', 'Jane, Bob', 'jane@example.com', '#atlas', janeId, janeDmId])
+          await lookup(name)
+        const first = { id: janeId, kind: 'dm', label: 'Jane Doe', detail: '@jdoe' }
+        assert({
+          given: grid ? 'a fuzzy enterprise search' : 'a standard directory with namesakes',
+          should: 'skip non-person hints, match aliases exactly and return handles for both people with the same name',
+          actual: [
+            requests.length,
+            await lookup('Jan'),
+            await lookup('@jdoe'),
+            await lookup('Jane D'),
+            await lookup(' JANE  DOE '),
+          ],
+          expected: [0, [], [first], [first], [first, { id: jane2Id, kind: 'dm', label: 'Jane Doe', detail: '@jane' }]],
+        })
+      },
+    )
+  }
+})
+
+test('Slack draft recipients match abbreviated profiles before selection', async () => {
+  const people = [
+    { id: janeId, real_name: 'Jane D', name: 'jane' },
+    { id: jane2Id, real_name: 'Jane Daniel', name: 'jdaniel' },
+    { id: bobId, real_name: 'Jane Smith', name: 'jsmith' },
+    { id: carolId, real_name: 'Jane Doe', deleted: true },
+    { id: selfId, real_name: 'Jane Doe' },
+    { id: 'U0BOT00001', real_name: 'Jane Doe', is_bot: true },
+  ]
+  for (const grid of [false, true]) {
+    const terms: string[] = []
+    await withDmSlack(
+      (_url, method, body) => {
+        if (method === 'auth.test')
+          return Response.json({ ok: true, user_id: selfId, enterprise_id: grid ? 'E000001' : undefined })
+        if (method === 'users.list') return Response.json({ ok: true, members: people })
+        if (method === '/cache/E000001/users/search' && !(body instanceof URLSearchParams)) {
+          const term = String(body.query)
+          terms.push(term)
+          // The directory misses the full name. Individual queries can return overlapping people.
+          return Response.json({ results: term.includes(' ') ? [] : people })
+        }
+        throw new Error('Unexpected Slack lookup')
+      },
+      async ({ requests }) => {
+        const search = createSlackMemberSearch()
+        const lookup = (name: string) => search(name, new AbortController().signal, 'recipient')
+        const abbreviated = { id: janeId, kind: 'dm', label: 'Jane D', detail: '@jane', likely: true }
+        assert({
+          given: grid ? 'no results for the full name on Grid' : 'a directory with an abbreviated profile',
+          should: 'return the actual Slack ID and handle, never a raw name or an incompatible surname',
+          actual: [
+            await lookup('Jane Doe'),
+            terms.slice(),
+            requests.filter(({ method }) => method === 'auth.test').length,
+          ],
+          expected: [[abbreviated], grid ? ['jane doe', 'jane', 'doe'] : [], 1],
+        })
+        assert({
+          given: 'a close spelling, another compatible initial, a conflicting surname and a mistyped explicit handle',
+          should: 'rank and deduplicate the possible matches, skip weak guesses and leave explicit handles exact',
+          actual: [await lookup('Jane Daniels'), await lookup('Jane Walker'), await lookup('@jane.doe')],
+          expected: [
+            [{ id: jane2Id, kind: 'dm', label: 'Jane Daniel', detail: '@jdaniel', likely: true }, abbreviated],
+            [],
+            [],
+          ],
+        })
+      },
+    )
+  }
+})
 
 test('parseDmInput parses self, person names, group lists, URLs, and IDs', () => {
   assert({

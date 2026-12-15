@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { normalizeGmailReceiptUrl } from '#lib/google/gmailLinks.ts'
 import { WritingDraftId } from './draftId.ts'
 import {
   DraftInputSchema,
@@ -17,6 +18,50 @@ export const DraftVersionSchema = z.object({
   created: z.string(),
   direction: z.string().max(4000),
   accepted: z.boolean(),
+  /** Private copies in Slack's composer, separate from the confirmed and attempted sends below. */
+  slackDrafts: z
+    .array(
+      z.object({
+        id: z.string().min(1),
+        label: z.string(),
+        url: z.string().regex(/^https:\/\/[a-z0-9.-]+\.slack(?:-gov)?\.com\/archives\/[CDG][A-Z0-9]+$/),
+      }),
+    )
+    .optional(),
+  gmailDrafts: z
+    .array(
+      z.object({
+        id: z.string().min(1),
+        account: z.email(),
+        to: z.union([z.email(), z.array(z.email()).min(1)]),
+        url: z.string().regex(/^https:\/\/mail\.google\.com\/mail\/\?authuser=[^#]+#drafts\?compose=[^#]+$/),
+      }),
+    )
+    .optional(),
+  /** Written before dispatch. A missing receipt means the owner must check the conversation before another send. */
+  deliveries: z
+    .array(
+      z.object({
+        provider: z.enum(['slack', 'gmail']),
+        sender: z.string(),
+        workspace: z.string().url().optional(),
+        target: z.string(),
+        label: z.string(),
+        subject: z.string().optional(),
+        url: z
+          .string()
+          .transform(normalizeGmailReceiptUrl)
+          .pipe(
+            z
+              .string()
+              .regex(
+                /^https:\/\/(?:[a-z0-9.-]+\.slack(?:-gov)?\.com\/archives\/[CDG][A-Z0-9]+\/p\d+|mail\.google\.com\/mail\/\?authuser=[^&#/?\s]+#all\/[a-zA-Z0-9_-]+)$/,
+              ),
+          )
+          .optional(),
+      }),
+    )
+    .optional(),
   restoredFrom: z.number().int().positive().optional(),
   /** The version this one is compared with when Sky learns from it. Set for the owner's edits and accepted revisions. */
   learnFrom: z.number().int().positive().optional(),

@@ -301,7 +301,7 @@ export class SlackConnection {
     return this.failure(new SlackConnectionError(issue))
   }
 
-  async run(args: string[]): Promise<SlackCommandResult> {
+  async run(args: string[], expected?: SlackCredentials): Promise<SlackCommandResult> {
     try {
       if (args[0] === 'auth' && args[1] === 'whoami') {
         const config = await this.host.config()
@@ -321,6 +321,19 @@ export class SlackConnection {
       }
       if (args[0] === 'auth' && args[1] !== 'test') throw new SlackConnectionError({ reason: 'paused' })
       const credentials = await this.credentials(this.selector(args))
+      // A reviewed operation must use the same account even if credentials change between CLI calls.
+      if (
+        expected &&
+        (credentials.workspace !== expected.workspace ||
+          credentials.token !== expected.token ||
+          credentials.cookie !== expected.cookie)
+      )
+        return {
+          success: false,
+          code: 1,
+          stdout: '',
+          stderr: 'The Slack account changed. Review the destination again.',
+        }
       return await this.execute(args, credentials)
     } catch (error) {
       return this.failure(error)

@@ -341,3 +341,25 @@ test('a network cooldown expires without prompting or importing credentials', as
     })
   })
 })
+
+test('a reviewed Slack draft cannot follow a switched account', async () => {
+  await fixture(async (host, connection) => {
+    const credentials = await connection.credentials(WORKSPACE)
+    let writes = 0
+    host.run = async () => {
+      writes++
+      return { ...OK }
+    }
+    host.secret = async (account) => (account === 'xoxd' ? 'xoxd-synthetic' : 'xoxc-another')
+    const result = await connection.run(
+      ['message', 'draft', 'create', '--workspace', WORKSPACE, '--', 'C0ATLAS001', 'Hi'],
+      credentials,
+    )
+    assert({
+      given: 'Slack signed in as someone else between the draft check and save',
+      should: 'stop before launching the draft command',
+      actual: [result.success, result.stderr.includes('account changed'), writes],
+      expected: [false, true, 0],
+    })
+  })
+})
