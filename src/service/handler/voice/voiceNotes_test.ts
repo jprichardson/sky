@@ -1,8 +1,12 @@
 import { afterEach } from 'bun:test'
+import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import * as path from 'node:path'
 import { Hono } from 'hono'
 import type { FunctionTool, MediaSessionConfig } from 'openai/resources/live/live'
 import { assert, test } from '#test'
-import type { VoiceCallEvent } from './callLog.ts'
+import type { SpokenTurn } from '../chat/voiceTranscript.ts'
+import { exchangeOf, logVoiceCall, matchPrepared, noteText, type VoiceCallEvent } from './callLog.ts'
 import type { BackgroundResult } from './chatTools.ts'
 import type { VoiceNote } from './liveBackend.ts'
 import { createVoiceRoutes, researchFindings, type VoiceThread, type VoiceToolOutput } from './mod.ts'
@@ -35,7 +39,14 @@ function scripted({
   ignoreAbort = false,
   withChat = false,
   afterTurn,
-}: { failNotes?: number; ignoreAbort?: boolean; withChat?: boolean; afterTurn?: VoiceThread['afterTurn'] } = {}) {
+  backgroundGraceMs = 15,
+}: {
+  failNotes?: number
+  ignoreAbort?: boolean
+  withChat?: boolean
+  afterTurn?: VoiceThread['afterTurn']
+  backgroundGraceMs?: number
+} = {}) {
   const events: VoiceCallEvent[] = []
   const filed: Array<{ chatId: string; result: BackgroundResult }> = []
   const notes: VoiceNote[] = []
@@ -89,6 +100,7 @@ function scripted({
     ...(afterTurn ? { afterTurn } : {}),
   }
   const voice = createVoiceRoutes({
+    backgroundGraceMs,
     // A chat to file into, when the test wants one: the lease itself does nothing here.
     ...(withChat
       ? {
@@ -387,10 +399,10 @@ test('research findings: the lead paragraph to say, the digest to keep, and fail
 })
 
 test('a call that ends within the first second still files its research into the chat', async () => {
-  const call = scripted({ withChat: true })
+  const call = scripted({ withChat: true, backgroundGraceMs: 80 })
   await call.start()
   const asking = call.ask('research-1', { question: 'Atlas status' })
-  await settle(50)
+  await settle(20)
   await call.post('/voice/call/end', {})
   await asking
   call.finish('Atlas ships Friday.')
@@ -558,4 +570,72 @@ test('an answer that follows its acknowledgement continues the same exchange in 
       { end: 1 },
     ],
   })
+})
+
+test('callLog extracts timed exchanges, matches prepared questions, reads note text, and appends JSONL events', async () => {
+  const timed = (who: SpokenTurn['who'], text: string, startMs: number, endMs: number) =>
+    ({ who, text, startMs, endMs }) as SpokenTurn
+  const turns = [
+    timed('you', 'Hi Sky.', 0, 800),
+    timed('sky', 'Hey.', 1200, 1500),
+    timed('you', 'When is the Atlas launch?', 4000, 6000),
+    timed('sky', 'One sec.', 6600, 7000),
+    timed('sky', 'The Atlas launch is on April 1.', 10_200, 12_000),
+    timed('you', 'okay', 13_000, 13_300),
+  ]
+  const dir = await mkdtemp(path.join(tmpdir(), 'sky-voice-call-log-'))
+  const file = path.join(dir, 'logs', 'voice-calls.jsonl')
+  try {
+    await logVoiceCall({ type: 'start', call: 'call-1', chat: 'atlas' }, file)
+    await logVoiceCall({ type: 'end', call: 'call-1', why: 'ended' }, file)
+    const lines = (await readFile(file, 'utf8'))
+      .trim()
+      .split('\n')
+      .map((line) => JSON.parse(line))
+
+    assert({
+      given: 'spoken turns, prepared questions, three note kinds, and two JSONL call events',
+      should: 'time the final exchange, score nearest prepared question, extract note text, and stamp JSONL lines',
+      actual: {
+        exchanges: [
+          exchangeOf(turns),
+          exchangeOf(turns.map(({ who, text }) => ({ who, text }))),
+          exchangeOf([{ who: 'sky', text: 'Hey.' }]),
+        ],
+        prepared: [
+          matchPrepared('When is the Atlas launch?', ['Who is on the Widget-V2 team?', 'When does Atlas launch?']),
+          matchPrepared('When is the Atlas launch?', []),
+        ],
+        notes: [
+          noteText({ type: 'session.thinking.append', content: 'Update at 3:41 PM.' }),
+          noteText({ type: 'session.commentary.append', content: 'The research finished.' }),
+          noteText({
+            type: 'response.item.create',
+            item: { type: 'message', role: 'developer', content: [{ type: 'input_text', text: 'Evidence.' }] },
+          }),
+        ],
+        lines: lines.map(({ ts, ...rest }) => ({ ...rest, stamped: typeof ts === 'string' && ts.length > 0 })),
+      },
+      expected: {
+        exchanges: [
+          {
+            question: 'When is the Atlas launch?',
+            answer: 'One sec. The Atlas launch is on April 1.',
+            firstSoundMs: 600,
+            answerMs: 4200,
+          },
+          { question: 'When is the Atlas launch?', answer: 'One sec. The Atlas launch is on April 1.' },
+          undefined,
+        ],
+        prepared: [{ question: 'When does Atlas launch?', score: 0.75 }, undefined],
+        notes: ['Update at 3:41 PM.', 'The research finished.', 'Evidence.'],
+        lines: [
+          { type: 'start', call: 'call-1', chat: 'atlas', stamped: true },
+          { type: 'end', call: 'call-1', why: 'ended', stamped: true },
+        ],
+      },
+    })
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
 })

@@ -1,12 +1,30 @@
+import { spyOn } from 'bun:test'
+import { rm } from 'node:fs/promises'
+import * as path from 'node:path'
+import { checkDayMeetings } from '#commands/all/day/meeting/lib/meetingCheck.ts'
+import { CALENDAR_READONLY_SCOPE } from '#lib/google/calendar.ts'
 import type { CalendarEvent } from '#lib/google/mod.ts'
+import { saveAccountTokens, saveOAuthClient } from '#lib/google/tokens.ts'
+import { KeychainSecretsProvider } from '#lib/secrets/KeychainSecretsProvider.ts'
+import { TestSecretsProvider } from '#lib/secrets/TestSecretsProvider.ts'
+import * as sys from '#lib/sys/mod.ts'
+import { makeTempDir, outputFile } from '#shared/fs/mod.ts'
 import PeopleStore from '#shared/models/Store/PeopleStore/mod.ts'
+import * as nbfs from '#shared/nbfs/mod.ts'
 import { assert, test } from '#test'
-import { PlainDate } from '#universal/dates/nbdt/mod.ts'
+import { PlainDate, ZonedDateTime } from '#universal/dates/nbdt/mod.ts'
 import { createScanners } from '../../scanner/scan.ts'
 import type { PersonScore } from '../../scoring/ScoringStore.ts'
 import { Store } from '../../store.ts'
+import { keptOwnerAddresses } from './ownerAddresses.ts'
 import type { MeetingRow } from './record.ts'
-import { createScheduleRoutes, type DaySchedule, type ScheduleHost, scheduleOf } from './schedule.ts'
+import {
+  createDayScheduleHost,
+  createScheduleRoutes,
+  type DaySchedule,
+  type ScheduleHost,
+  scheduleOf,
+} from './schedule.ts'
 
 const DAY = '2026-01-27'
 
@@ -503,5 +521,204 @@ test('a recorded meeting is matched to at most one calendar event', () => {
     should: 'include the record once',
     actual: schedule.meetings.map((m) => m.record?.title ?? null),
     expected: ['Planning notes', null],
+  })
+})
+
+async function withMockCalendarHost<T>(
+  options: {
+    prefix: string
+    systemTz: string
+    fetchNow?: ZonedDateTime
+    onFetch: (url: URL) => Response
+  },
+  run: (ctx: { base: string; timeDir: string; secrets: TestSecretsProvider }) => Promise<T>,
+): Promise<T> {
+  const base = await makeTempDir({ prefix: options.prefix })
+  const timeDir = path.join(base, 'time')
+  const secrets = new TestSecretsProvider()
+  const spies = [
+    spyOn(sys, 'readSystemTimezone').mockResolvedValue(options.systemTz),
+    ...(options.fetchNow ? [spyOn(nbfs, 'fetchNow').mockResolvedValue(options.fetchNow)] : []),
+    spyOn(KeychainSecretsProvider.prototype, 'get').mockImplementation((category, name) => secrets.get(category, name)),
+    spyOn(KeychainSecretsProvider.prototype, 'list').mockImplementation((category) => secrets.list(category)),
+    spyOn(globalThis, 'fetch').mockImplementation((async (input: unknown) =>
+      options.onFetch(new URL(String(input)))) as typeof fetch),
+  ]
+  try {
+    await saveOAuthClient(secrets, { clientId: 'mock-client', clientSecret: 'mock-secret' })
+    await saveAccountTokens(secrets, 'owner@example.com', {
+      accessToken: 'mock-access',
+      refreshToken: 'mock-refresh',
+      scopes: [CALENDAR_READONLY_SCOPE],
+    })
+    return await run({ base, timeDir, secrets })
+  } finally {
+    for (const spy of spies) spy.mockRestore()
+    await rm(base, { recursive: true, force: true })
+  }
+}
+
+test('day meetings still answer on a notebook with no started day', async () => {
+  const day = new PlainDate('2026-01-27')
+  await withMockCalendarHost(
+    {
+      prefix: 'sky-schedule-clock-',
+      systemTz: 'America/Chicago',
+      onFetch: (url) => {
+        if (url.pathname === '/graphql') return Response.json({ data: { meetings: [] } })
+        if (url.hostname !== 'www.googleapis.com') throw new Error(`Unexpected request: ${url}`)
+        return Response.json({
+          items: [
+            {
+              id: 'atlas-planning',
+              summary: 'Atlas sync',
+              start: { dateTime: '2026-01-27T10:00:00-06:00' },
+              end: { dateTime: '2026-01-27T10:30:00-06:00' },
+              attendees: [{ email: 'jane@example.com', displayName: 'Jane Doe', responseStatus: 'accepted' }],
+            },
+          ],
+        })
+      },
+    },
+    async ({ base, timeDir }) => {
+      await outputFile(
+        path.join(timeDir, nbfs.dayFile(day)),
+        '---\ndate: 2026-01-27\n---\n\n## Professional Todos\n\n- Call Jane\n',
+      )
+      const schedule = await createDayScheduleHost({ timeDir, markdownBaseDir: base })(day)
+      assert({
+        given: 'a calendar meeting on a day whose notebook has no started day anywhere',
+        should: "answer the schedule against the machine's clock instead of failing the rail",
+        actual: {
+          read: schedule.read,
+          errors: schedule.errors,
+          meetings: schedule.meetings.map(({ title, start, end }) => ({ title, start, end })),
+        },
+        expected: { read: true, errors: [], meetings: [{ title: 'Atlas sync', start: '10:00', end: '10:30' }] },
+      })
+    },
+  )
+})
+
+for (const [ymd, centralOffset, pacificOffset] of [
+  ['2026-01-27', '-06:00', '-08:00'],
+  ['2026-07-14', '-05:00', '-07:00'],
+]) {
+  test(`day meetings keep the starting timezone after travel (${ymd})`, async () => {
+    const day = new PlainDate(ymd)
+    const zones: Array<string | null> = []
+    const recordPath = path.join('time', nbfs.dayDir(day), 'actions/meetings/10-00_Planning.md')
+    await withMockCalendarHost(
+      {
+        prefix: 'sky-meeting-timezone-',
+        systemTz: 'America/Los_Angeles',
+        fetchNow: new ZonedDateTime(`${ymd} 10:15`, 'America/Chicago'),
+        onFetch: (url) => {
+          if (url.pathname === '/graphql') {
+            return Response.json({
+              data: {
+                meetings: [
+                  { who: 'Jane Doe', medium: 'Zoom', when: { datetime: `${ymd} 10:00`, end: `${ymd} 10:30` } },
+                ],
+              },
+            })
+          }
+          if (url.hostname !== 'www.googleapis.com') throw new Error(`Unexpected request: ${url}`)
+          const zone = url.searchParams.get('timeZone')
+          zones.push(zone)
+          const central = zone === 'America/Chicago'
+          const hour = central ? '10' : '08'
+          const offset = central ? centralOffset : pacificOffset
+          return Response.json({
+            items: [
+              {
+                id: 'atlas-planning',
+                summary: 'Atlas sync',
+                start: { dateTime: `${ymd}T${hour}:00:00${offset}` },
+                end: { dateTime: `${ymd}T${hour}:30:00${offset}` },
+                attendees: [{ email: 'jane@example.com', displayName: 'Jane Doe', responseStatus: 'accepted' }],
+              },
+            ],
+          })
+        },
+      },
+      async ({ base, timeDir, secrets }) => {
+        await outputFile(
+          path.join(timeDir, nbfs.dayFile(day)),
+          `---\ndate: ${ymd}\nstarted: 07:00\ntz: America/Chicago\n---\n` +
+            '## Professional Complete\n' +
+            '- 10:00 > Jane Doe Zoom -> [Planning notes](actions/meetings/10-00_Planning.md)\n',
+        )
+        await outputFile(
+          path.join(base, recordPath),
+          `---\nwho: Jane Doe\nwhen: ${ymd} 10:00 - 10:30\n---\n` +
+            '# Planning notes\n\nWe discussed the next release and agreed on the next steps.\n',
+        )
+
+        const schedule = await createDayScheduleHost({ timeDir, markdownBaseDir: base })(day)
+        const check = await checkDayMeetings(secrets, day, timeDir)
+        assert({
+          given: 'a Central-time day and its filed meeting, viewed after moving to Pacific time',
+          should: 'show the meeting at the original time across both the rail and CLI checks',
+          actual: {
+            read: schedule.read,
+            errors: schedule.errors,
+            meetings: schedule.meetings.map(({ start, end, state, record: rec }) => ({
+              start,
+              end,
+              state,
+              record: rec?.path,
+            })),
+            check: [check.timeZone, check.meetings.map((m) => m.record?.who ?? null), check.errors, zones],
+          },
+          expected: {
+            read: true,
+            errors: [],
+            meetings: [{ start: '10:00', end: '10:30', state: 'now', record: recordPath }],
+            check: ['America/Chicago', ['Jane Doe'], [], ['America/Chicago', 'America/Chicago']],
+          },
+        })
+      },
+    )
+  })
+}
+
+test('keptOwnerAddresses caches within window, survives failures, and never blocks slow refreshes', async () => {
+  let clock = 0
+  let asks = 0
+  const answers: Array<() => Promise<string[]>> = [
+    async () => ['jane@example.com'],
+    async () => {
+      throw new Error('offline')
+    },
+    async () => ['jane@example.com', 'jane@example.org'],
+  ]
+  const owner = keptOwnerAddresses(() => answers[asks++](), { reloadMs: 1_000, now: () => clock })
+  const first = await owner()
+  const reused = await owner()
+  clock = 1_000
+  const failed = await owner()
+  clock = 2_000
+  const later = await owner()
+
+  let answer: (addresses: string[]) => void = () => {}
+  const slow = keptOwnerAddresses(() => new Promise((resolve) => (answer = resolve)), { waitMs: 5 })
+  const meanwhile = await slow()
+  answer(['jane@example.com'])
+  const after = await slow()
+
+  assert({
+    given: 'cached, failing, updated, and slow owner-address lookups',
+    should: 'reuse within window, retain prior value on error, refresh after, and avoid blocking on slow loads',
+    actual: { first, reused, failed, later, asks, meanwhile, after },
+    expected: {
+      first: ['jane@example.com'],
+      reused: ['jane@example.com'],
+      failed: ['jane@example.com'],
+      later: ['jane@example.com', 'jane@example.org'],
+      asks: 3,
+      meanwhile: [],
+      after: ['jane@example.com'],
+    },
   })
 })

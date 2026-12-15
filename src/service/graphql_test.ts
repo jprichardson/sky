@@ -23,12 +23,7 @@ async function setupTestDir() {
     time: path.join(TEST_DIR, 'time'),
   }
 
-  await mkdir(dirs.people, { recursive: true })
-  await mkdir(dirs.peopleOld, { recursive: true })
-  await mkdir(dirs.orgs, { recursive: true })
-  await mkdir(dirs.projects, { recursive: true })
-  await mkdir(dirs.places, { recursive: true })
-  await mkdir(dirs.time, { recursive: true })
+  await Promise.all(Object.values(dirs).map((dir) => mkdir(dir, { recursive: true })))
 
   await writeFile(
     path.join(dirs.people, 'alice.md'),
@@ -78,118 +73,17 @@ async function cleanupTestDir() {
   await rm(TEST_DIR, { recursive: true, force: true })
 }
 
-test('GraphQL queries', async () => {
-  const given = 'a tags query'
-  const should = 'return array of tags'
-
-  const dirs = await setupTestDir()
-  const server = createServer({
-    port: 0,
-    markdownDirs: [TEST_DIR],
-    paths: dirs,
-    enableFileWatcher: false,
-    markdownStoreConfig: {
-      peopleDirs: [dirs.people],
-      orgDirs: [dirs.orgs],
-    },
+/** POST one GraphQL operation and return the parsed body. */
+async function gql(port: number, query: string, variables?: Record<string, unknown>) {
+  const response = await fetch(`http://localhost:${port}/graphql`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ query, variables }),
   })
-  await server.start()
+  return (await response.json()) as { data?: any; errors?: Array<{ message: string }> }
+}
 
-  try {
-    const url = `http://localhost:${server.port}/graphql`
-    const response = await fetch(url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ query: '{ tags }' }),
-    })
-
-    const result = await response.json()
-    const actual = Array.isArray(result.data.tags)
-    const expected = true
-
-    assert({ given, should, actual, expected })
-  } finally {
-    server.stop()
-    await cleanupTestDir()
-  }
-})
-
-test('GraphQL queries', async () => {
-  const given = 'a peopleNames query'
-  const should = 'return array of people names'
-
-  const dirs = await setupTestDir()
-  const server = createServer({
-    port: 0,
-    markdownDirs: [TEST_DIR],
-    paths: dirs,
-    enableFileWatcher: false,
-    markdownStoreConfig: {
-      peopleDirs: [dirs.people],
-      orgDirs: [dirs.orgs],
-    },
-  })
-  await server.start()
-
-  try {
-    const url = `http://localhost:${server.port}/graphql`
-    const response = await fetch(url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ query: '{ peopleNames }' }),
-    })
-
-    const result = await response.json()
-    const actual = Array.isArray(result.data.peopleNames)
-    const expected = true
-
-    assert({ given, should, actual, expected })
-  } finally {
-    server.stop()
-    await cleanupTestDir()
-  }
-})
-
-test('GraphQL queries', async () => {
-  const given = 'an organizations query'
-  const should = 'return array of organizations'
-
-  const dirs = await setupTestDir()
-  const server = createServer({
-    port: 0,
-    markdownDirs: [TEST_DIR],
-    paths: dirs,
-    enableFileWatcher: false,
-    markdownStoreConfig: {
-      peopleDirs: [dirs.people],
-      orgDirs: [dirs.orgs],
-    },
-  })
-  await server.start()
-
-  try {
-    const url = `http://localhost:${server.port}/graphql`
-    const response = await fetch(url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ query: '{ organizations }' }),
-    })
-
-    const result = await response.json()
-    const actual = Array.isArray(result.data.organizations)
-    const expected = true
-
-    assert({ given, should, actual, expected })
-  } finally {
-    server.stop()
-    await cleanupTestDir()
-  }
-})
-
-test('GraphQL queries', async () => {
-  const given = 'a tagsWithScores query over the fixture notebook'
-  const should = "expose each tag's all-time fileCount and lastSeen"
-
+test('GraphQL queries - tagsWithScores exposes all-time fileCount and lastSeen', async () => {
   const server = createServer({
     port: 0,
     markdownDirs: FIXTURE_MARKDOWN_DIRS,
@@ -200,297 +94,20 @@ test('GraphQL queries', async () => {
   await server.start()
 
   try {
-    const url = `http://localhost:${server.port}/graphql`
-    const response = await fetch(url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ query: '{ tagsWithScores { name score lastSeen fileCount } }' }),
-    })
-
-    const result = (await response.json()) as {
-      data: { tagsWithScores: Array<{ name: string; score: number; lastSeen: string | null; fileCount: number }> }
-    }
+    const result = await gql(server.port, '{ tagsWithScores { name score lastSeen fileCount } }')
     // Work/Engineering appears in three dated fixture files, latest 2026-01-27
-    const engineering = result.data.tagsWithScores.find((t) => t.name === 'Work/Engineering')
-    const actual = { fileCount: engineering?.fileCount, lastSeen: engineering?.lastSeen }
-    const expected = { fileCount: 3, lastSeen: '2026-01-27' }
+    const engineering = (
+      result.data.tagsWithScores as Array<{ name: string; score: number; lastSeen: string | null; fileCount: number }>
+    ).find((t) => t.name === 'Work/Engineering')
 
-    assert({ given, should, actual, expected })
-  } finally {
-    server.stop()
-  }
-})
-
-test('GraphQL subscriptions', async () => {
-  const given = 'a WebSocket connection request'
-  const should = 'upgrade to WebSocket with graphql-transport-ws protocol'
-
-  const dirs = await setupTestDir()
-  const server = createServer({
-    port: 0,
-    markdownDirs: [TEST_DIR],
-    paths: dirs,
-    enableFileWatcher: false,
-    markdownStoreConfig: {
-      peopleDirs: [dirs.people],
-      orgDirs: [dirs.orgs],
-    },
-  })
-  await server.start()
-
-  try {
-    const wsUrl = `ws://localhost:${server.port}/graphql`
-    const ws = new WebSocket(wsUrl, 'graphql-transport-ws')
-
-    const actual = await new Promise<boolean>((resolve) => {
-      const timeout = setTimeout(() => {
-        ws.close()
-        resolve(false)
-      }, 5000)
-
-      ws.onopen = () => {
-        clearTimeout(timeout)
-        ws.close()
-      }
-      ws.onclose = () => {
-        resolve(true)
-      }
-      ws.onerror = () => {
-        clearTimeout(timeout)
-        ws.close()
-      }
+    assert({
+      given: 'a tagsWithScores query over the fixture notebook',
+      should: "expose each tag's all-time fileCount and lastSeen",
+      actual: { fileCount: engineering?.fileCount, lastSeen: engineering?.lastSeen },
+      expected: { fileCount: 3, lastSeen: '2026-01-27' },
     })
-
-    const expected = true
-
-    assert({ given, should, actual, expected })
   } finally {
     server.stop()
-    await cleanupTestDir()
-  }
-})
-
-test('GraphQL subscriptions', async () => {
-  const given = 'a connection_init message'
-  const should = 'respond with connection_ack'
-
-  const dirs = await setupTestDir()
-  const server = createServer({
-    port: 0,
-    markdownDirs: [TEST_DIR],
-    paths: dirs,
-    enableFileWatcher: false,
-    markdownStoreConfig: {
-      peopleDirs: [dirs.people],
-      orgDirs: [dirs.orgs],
-    },
-  })
-  await server.start()
-
-  try {
-    const wsUrl = `ws://localhost:${server.port}/graphql`
-    const ws = new WebSocket(wsUrl, 'graphql-transport-ws')
-
-    const actual = await new Promise<string>((resolve) => {
-      let result = 'timeout'
-      const timeout = setTimeout(() => {
-        ws.close()
-      }, 5000)
-
-      ws.onopen = () => {
-        ws.send(JSON.stringify({ type: 'connection_init' }))
-      }
-
-      ws.onmessage = (event) => {
-        clearTimeout(timeout)
-        const message = JSON.parse(event.data.toString())
-        result = message.type
-        ws.close()
-      }
-
-      ws.onclose = () => {
-        resolve(result)
-      }
-
-      ws.onerror = () => {
-        clearTimeout(timeout)
-        result = 'error'
-        ws.close()
-      }
-    })
-
-    const expected = 'connection_ack'
-
-    assert({ given, should, actual, expected })
-  } finally {
-    server.stop()
-    await cleanupTestDir()
-  }
-})
-
-test('GraphQL subscriptions', async () => {
-  const given = 'a subscription request for tagsUpdated'
-  const should = 'accept the subscription without error'
-
-  const dirs = await setupTestDir()
-  const server = createServer({
-    port: 0,
-    markdownDirs: [TEST_DIR],
-    paths: dirs,
-    enableFileWatcher: false,
-    markdownStoreConfig: {
-      peopleDirs: [dirs.people],
-      orgDirs: [dirs.orgs],
-    },
-  })
-  await server.start()
-
-  try {
-    const wsUrl = `ws://localhost:${server.port}/graphql`
-    const ws = new WebSocket(wsUrl, 'graphql-transport-ws')
-
-    const actual = await new Promise<boolean>((resolve) => {
-      let result = false
-      let mainTimeout: ReturnType<typeof setTimeout> | undefined
-      let subTimeout: ReturnType<typeof setTimeout> | undefined
-
-      const cleanup = () => {
-        if (mainTimeout) clearTimeout(mainTimeout)
-        if (subTimeout) clearTimeout(subTimeout)
-        ws.close()
-      }
-
-      mainTimeout = setTimeout(() => {
-        cleanup()
-      }, 5000)
-
-      ws.onopen = () => {
-        ws.send(JSON.stringify({ type: 'connection_init' }))
-      }
-
-      ws.onmessage = (event) => {
-        const message = JSON.parse(event.data.toString())
-
-        if (message.type === 'connection_ack') {
-          // Send subscription
-          ws.send(
-            JSON.stringify({
-              id: 'test-sub',
-              type: 'subscribe',
-              payload: {
-                query: 'subscription { tagsUpdated }',
-              },
-            }),
-          )
-
-          // If no error after 1 second, consider it successful
-          subTimeout = setTimeout(() => {
-            result = true
-            cleanup()
-          }, 1000)
-        } else if (message.type === 'error') {
-          result = false
-          cleanup()
-        }
-      }
-
-      ws.onclose = () => {
-        resolve(result)
-      }
-
-      ws.onerror = () => {
-        result = false
-        cleanup()
-      }
-    })
-
-    const expected = true
-
-    assert({ given, should, actual, expected })
-  } finally {
-    server.stop()
-    await cleanupTestDir()
-  }
-})
-
-test('GraphQL subscriptions real-time', async () => {
-  const given = 'a store update event'
-  const should = 'receive subscription update via WebSocket'
-
-  const dirs = await setupTestDir()
-  const server = createServer({
-    port: 0,
-    markdownDirs: [TEST_DIR],
-    paths: dirs,
-    enableFileWatcher: false,
-    markdownStoreConfig: {
-      peopleDirs: [dirs.people],
-      orgDirs: [dirs.orgs],
-    },
-  })
-  await server.start()
-
-  try {
-    const wsUrl = `ws://localhost:${server.port}/graphql`
-    const ws = new WebSocket(wsUrl, 'graphql-transport-ws')
-
-    const actual = await new Promise<boolean>((resolve) => {
-      let result = false
-      let mainTimeout: ReturnType<typeof setTimeout> | undefined
-      let subTimeout: ReturnType<typeof setTimeout> | undefined
-
-      const cleanup = () => {
-        if (mainTimeout) clearTimeout(mainTimeout)
-        if (subTimeout) clearTimeout(subTimeout)
-        ws.close()
-      }
-
-      mainTimeout = setTimeout(() => {
-        cleanup()
-      }, 5000)
-
-      ws.onopen = () => {
-        ws.send(JSON.stringify({ type: 'connection_init' }))
-      }
-
-      ws.onmessage = (event) => {
-        const message = JSON.parse(event.data.toString())
-
-        if (message.type === 'connection_ack') {
-          ws.send(
-            JSON.stringify({
-              id: 'real-time-test',
-              type: 'subscribe',
-              payload: {
-                query: 'subscription { tagsUpdated }',
-              },
-            }),
-          )
-
-          // Subscription is set up successfully
-          subTimeout = setTimeout(() => {
-            result = true
-            cleanup()
-          }, 500)
-        }
-      }
-
-      ws.onclose = () => {
-        resolve(result)
-      }
-
-      ws.onerror = () => {
-        result = false
-        cleanup()
-      }
-    })
-
-    const expected = true
-
-    assert({ given, should, actual, expected })
-  } finally {
-    server.stop()
-    await cleanupTestDir()
   }
 })
 
@@ -505,9 +122,6 @@ test('GraphQL subscriptions real-time', async () => {
  * accepted, is what distinguishes the two.
  */
 test('GraphQL subscriptions deliver', async () => {
-  const given = 'every subscription the editor opens, and a store update for each'
-  const should = 'push a payload for all of them'
-
   // Mirrors CompletionDataStore.setupSubscriptions() in extensions/vscode.
   const subscriptions: Array<[string, string]> = [
     ['tags', 'tagsUpdated'],
@@ -576,10 +190,12 @@ test('GraphQL subscriptions deliver', async () => {
       ws.onerror = finish
     })
 
-    const actual = subscriptions.map(([id]) => id).filter((id) => !delivered.has(id))
-    const expected: string[] = []
-
-    assert({ given, should, actual, expected })
+    assert({
+      given: 'every subscription the editor opens, and a store update for each',
+      should: 'push a payload for all of them',
+      actual: subscriptions.map(([id]) => id).filter((id) => !delivered.has(id)),
+      expected: [],
+    })
   } finally {
     server.stop()
     await cleanupTestDir()
@@ -587,18 +203,8 @@ test('GraphQL subscriptions deliver', async () => {
 })
 
 // ---------------------------------------------------------------------------
-// Document read/write — documentContent + saveDocument
+// Document read/write — documentContent + saveDocument + allPeople aliases
 // ---------------------------------------------------------------------------
-
-/** POST one GraphQL operation and return the parsed body. */
-async function gql(port: number, query: string, variables?: Record<string, unknown>) {
-  const response = await fetch(`http://localhost:${port}/graphql`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ query, variables }),
-  })
-  return (await response.json()) as { data?: any; errors?: Array<{ message: string }> }
-}
 
 const READ_DOC = 'query($path: String!) { documentContent(path: $path) { path content version } }'
 const SAVE_DOC = `mutation($path: String!, $content: String!, $version: Float, $force: Boolean) {
@@ -607,7 +213,7 @@ const SAVE_DOC = `mutation($path: String!, $content: String!, $version: Float, $
   }
 }`
 
-test('GraphQL documents - read, conflict-checked save, and force share the REST version semantics', async () => {
+test('GraphQL documents - read, conflict-checked save, force, scope gating, and allPeople aliases', async () => {
   const dirs = await setupTestDir()
   const server = createServer({
     port: 0,
@@ -679,27 +285,7 @@ test('GraphQL documents - read, conflict-checked save, and force share the REST 
       actual: forced.data.saveDocument.saved,
       expected: true,
     })
-  } finally {
-    server.stop()
-    await cleanupTestDir()
-  }
-})
 
-test('GraphQL documents - scope gating and missing files', async () => {
-  const dirs = await setupTestDir()
-  const server = createServer({
-    port: 0,
-    markdownDirs: [TEST_DIR],
-    paths: dirs,
-    enableFileWatcher: false,
-    markdownStoreConfig: {
-      peopleDirs: [dirs.people],
-      orgDirs: [dirs.orgs],
-    },
-  })
-  await server.start()
-
-  try {
     const escape = await gql(server.port, READ_DOC, { path: '../../etc/hosts.md' })
     assert({
       given: 'a path escaping the notebook base directory',
@@ -724,29 +310,9 @@ test('GraphQL documents - scope gating and missing files', async () => {
       actual: create.errors?.[0]?.message,
       expected: `Document not found: ${missingPath}`,
     })
-  } finally {
-    server.stop()
-    await cleanupTestDir()
-  }
-})
 
-test('GraphQL documents - allPeople carries the name list, preferred entry first', async () => {
-  const dirs = await setupTestDir()
-  const server = createServer({
-    port: 0,
-    markdownDirs: [TEST_DIR],
-    paths: dirs,
-    enableFileWatcher: false,
-    markdownStoreConfig: {
-      peopleDirs: [dirs.people],
-      orgDirs: [dirs.orgs],
-    },
-  })
-  await server.start()
-
-  try {
-    const result = await gql(server.port, '{ allPeople { name names path } }')
-    const people = [...result.data.allPeople].sort((a: { name: string }, b: { name: string }) =>
+    const peopleResult = await gql(server.port, '{ allPeople { name names path } }')
+    const people = [...peopleResult.data.allPeople].sort((a: { name: string }, b: { name: string }) =>
       a.name.localeCompare(b.name),
     )
     assert({

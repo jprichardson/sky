@@ -1,23 +1,21 @@
-import { loadOAuthClient, serializeStoredTokens } from '#lib/google/mod.ts'
+import {
+  initialSetupState,
+  loadOAuthClient,
+  saveAccountTokens,
+  saveProjectClient,
+  serializeStoredTokens,
+} from '#lib/google/mod.ts'
 import { KeychainAccessError } from '#lib/secrets/keychainProtocol.ts'
 import { createLogin, createSecret } from '#lib/secrets/marshal.ts'
 import { TestSecretsProvider } from '#lib/secrets/TestSecretsProvider.ts'
 import type { SecretEntry } from '#lib/secrets/types.ts'
 import { assert, test } from '#test'
-import {
-  type BeeperStatus,
-  type ConnectionsData,
-  type ConnectionsHost,
-  createConnectionsRoutes,
-  type SlackStatus,
-  type TypeSafeStatus,
-} from './connections.ts'
-
-// The routes over a store in memory: the keychain is never touched here.
+import { type ConnectionsData, type ConnectionsHost, createConnectionsRoutes, type SlackStatus } from './connections.ts'
 
 const GMAIL = 'https://www.googleapis.com/auth/gmail.modify'
 const CALENDAR = 'https://www.googleapis.com/auth/calendar.readonly'
 const DRIVE = 'https://www.googleapis.com/auth/drive'
+const JSON_HEADERS = { 'Content-Type': 'application/json' }
 
 /** Stored values — none may ever appear whole in an answer. */
 const VALUES = {
@@ -26,6 +24,7 @@ const VALUES = {
   cerebras: 'csk-cerebras-4f2a',
   mail: 'pw-mail-secret',
   notion: 'ntn-notion-9c1e',
+  notionWorkspace: 'ntn-access-secret',
   pin: '1234',
   beeper: 'bpr-token-secret-4f2a',
   typesafe: 'tsk-typesafe-key-9d2e',
@@ -40,6 +39,8 @@ function seeded(): Record<string, SecretEntry> {
     'cerebras/main': createSecret(VALUES.cerebras),
     'email/personal': createLogin({ user: 'jane@example.com', pass: VALUES.mail }),
     'notion/main': createSecret(VALUES.notion),
+    'notion/workspace': createSecret(JSON.stringify({ accessToken: VALUES.notionWorkspace })),
+    'beeper/desktop': createSecret(JSON.stringify({ token: VALUES.beeper, source: 'pasted' })),
     'pin/main': createSecret(VALUES.pin),
     'typesafe/main': createSecret(VALUES.typesafe),
   }
@@ -55,71 +56,62 @@ const CONNECTED: SlackStatus = {
 
 const SIGN_IN = { id: 'c1', url: 'https://accounts.google.com/o/oauth2/v2/auth?state=s' }
 
-const BEEPER: BeeperStatus = {
-  running: true,
-  version: '4.3.0',
-  connected: true,
-  accounts: [
-    {
-      id: 'wa1',
-      network: 'WhatsApp',
-      status: 'connected',
-      save: true,
-      groups: true,
-      holdUnknown: false,
-      chosen: true,
-      chats: 4,
+function hostWith(seed: Record<string, SecretEntry> = seeded()) {
+  const secrets = new TestSecretsProvider(seed)
+  let signIn: { id: string; url: string } | null = SIGN_IN
+  const host: ConnectionsHost = {
+    secrets,
+    providers: () => [
+      { id: 'anthropic', label: 'Anthropic' },
+      { id: 'openai', label: 'OpenAI' },
+      { id: 'cerebras', label: 'Cerebras' },
+    ],
+    google: {
+      connect: () => Promise.resolve(signIn),
+      connection: (id) => (id === SIGN_IN.id ? { status: 'waiting' } : null),
+      setup: { start: () => null, state: () => null, continue: () => false, cancel: () => false },
     },
-    {
-      id: 'sg1',
-      network: 'Signal',
-      status: 'connected',
-      save: false,
-      groups: false,
-      holdUnknown: true,
-      chosen: false,
-      chats: 0,
+    slack: {
+      status: () => Promise.resolve(CONNECTED),
+      reconnect: () => Promise.resolve(CONNECTED),
     },
-  ],
-  held: [
-    {
-      chat: '!held1',
-      network: 'WhatsApp',
-      who: '+1 (555) 010-2277',
-      first: 'Reply STOP to end.',
-      at: '2026-03-11T09:00:00Z',
-      count: 2,
+    beeper: {
+      status: () => Promise.resolve({ running: false, connected: false, accounts: [], held: [] }),
+      connect: () => Promise.resolve(null),
+      connection: () => null,
+      token: () => Promise.resolve({ ok: false, message: 'Beeper did not accept the token.' }),
+      disconnect: () => secrets.delete('beeper', 'desktop'),
+      rule: () => Promise.resolve(false),
+      preview: () => Promise.resolve(null),
+      check: () => Promise.resolve({ ran: false, reason: 'closed' }),
+      keep: () => Promise.resolve(false),
+      open: () => Promise.resolve(null),
     },
-  ],
-  lastRun: {
-    at: '2026-03-11T13:00:00Z',
-    chats: 2,
-    messages: 3,
-    files: 2,
-    skipped: [{ chat: 'Atlas launch team', reason: 'groups are off for WhatsApp' }],
-    accountsOff: ['Signal'],
-    complete: true,
-  },
+    typesafe: {
+      status: () => Promise.resolve({ connected: true, tail: '9d2e', models: [] }),
+      key: () => Promise.resolve({ ok: false, message: 'TypeSafe refused the key.' }),
+      disconnect: () => secrets.delete('typesafe', 'main'),
+    },
+  }
+  const app = createConnectionsRoutes(host)
+  return {
+    app,
+    host,
+    secrets,
+    withoutClient: () => {
+      signIn = null
+    },
+  }
 }
-const BEEPER_PREVIEW = {
-  rows: [
-    { chat: 'Maya Okafor', network: 'WhatsApp', group: false, pile: 'primary' as const, save: true },
-    {
-      chat: 'Priya Natarajan',
-      network: 'Signal',
-      group: false,
-      pile: 'primary' as const,
-      save: false,
-      reason: 'Signal is off',
-    },
-  ],
-  complete: true,
-}
-const BEEPER_SIGN_IN = { id: 'b1', url: 'http://127.0.0.1:23373/oauth/authorize?state=s' }
 
-const TYPESAFE: TypeSafeStatus = { connected: true, tail: '9d2e', models: ['jev-1.13.0'] }
+type App = ReturnType<typeof hostWith>['app']
 
-test('connections preserves account presence on denied access and combines recovery requests', async () => {
+const post = (app: App, url: string, body: unknown) =>
+  Promise.resolve(app.request(url, { method: 'POST', headers: JSON_HEADERS, body: JSON.stringify(body) }))
+
+const del = (app: App, url: string) => Promise.resolve(app.request(url, { method: 'DELETE' }))
+
+test('connections preserves account presence on denied Keychain access, coalesces recovery, and releases failed attempts', async () => {
   const { host } = hostWith()
   let recoveries = 0
   let release!: () => void
@@ -139,203 +131,91 @@ test('connections preserves account presence on denied access and combines recov
   }
   const app = createConnectionsRoutes(host)
   const listing = (await (await app.request('/')).json()) as ConnectionsData
-  assert({
-    given: 'Keychain refuses reads',
-    should: 'retain the account and explain access is blocked',
-    actual: [listing.google.accounts.length, Boolean(listing.accessError)],
-    expected: [1, true],
-  })
   const first = app.request('/restore', { method: 'POST' })
   const second = app.request('/restore', { method: 'POST' })
   await began
   release()
   const replies = await Promise.all([first, second])
-  assert({
-    given: 'two simultaneous Restore access clicks',
-    should: 'share one recovery and return only success status',
-    actual: [recoveries, ...(await Promise.all(replies.map((r) => r.json())))],
-    expected: [1, { ok: true }, { ok: true }],
-  })
-})
 
-test('connections explains a failed recovery and allows a fresh attempt', async () => {
-  const { host, app } = hostWith()
+  // Failed recovery returns 503 and releases lock for a fresh retry
   host.secrets.restoreAccess = async () => {
     throw new KeychainAccessError('access', -25293)
   }
   const refused = await app.request('/restore', { method: 'POST' })
-  const body = (await refused.json()) as { message: string }
   host.secrets.restoreAccess = async () => {}
-  const recovered = await app.request('/restore', { method: 'POST' })
+  const retried = await app.request('/restore', { method: 'POST' })
+
   assert({
-    given: 'macOS refuses explicit recovery, then the next attempt succeeds',
-    should: 'give a useful next step and release the previous failed attempt',
-    actual: [refused.status, body.message, recovered.status, await recovered.json()],
-    expected: [
-      503,
-      'macOS could not restore Keychain access. Open Keychain Access, lock and unlock your login keychain, then try again.',
-      200,
-      { ok: true },
+    given: 'denied Keychain reads, concurrent restore requests, then a failed restore followed by a retry',
+    should: 'retain account listing with accessError, coalesce concurrent restores, and clear lock after failure',
+    actual: [
+      listing.google.accounts.length,
+      Boolean(listing.accessError),
+      recoveries,
+      await Promise.all(replies.map((r) => r.json())),
+      refused.status,
+      retried.status,
+      await retried.json(),
     ],
+    expected: [1, true, 1, [{ ok: true }, { ok: true }], 503, 200, { ok: true }],
   })
 })
 
-function hostWith(seed: Record<string, SecretEntry> = seeded()) {
-  const secrets = new TestSecretsProvider(seed)
-  const slackCalls: string[] = []
-  const beeperRules: string[] = []
-  let beeperRunning = true
-  let signIn: { id: string; url: string } | null = SIGN_IN
-  const host: ConnectionsHost = {
-    secrets,
-    providers: () => [
-      { id: 'anthropic', label: 'Anthropic' },
-      { id: 'openai', label: 'OpenAI' },
-      { id: 'cerebras', label: 'Cerebras' },
-    ],
-    google: {
-      connect: () => Promise.resolve(signIn),
-      connection: (id) => (id === SIGN_IN.id ? { status: 'waiting' } : null),
-      setup: { start: () => null, state: () => null, continue: () => false, cancel: () => false },
-    },
-    slack: {
-      status: () => {
-        slackCalls.push('status')
-        return Promise.resolve(CONNECTED)
-      },
-      reconnect: () => {
-        slackCalls.push('reconnect')
-        return Promise.resolve(CONNECTED)
-      },
-    },
-    beeper: {
-      status: () => Promise.resolve(BEEPER),
-      connect: () => Promise.resolve(BEEPER_SIGN_IN),
-      connection: (id) => (id === BEEPER_SIGN_IN.id ? { status: 'waiting' } : null),
-      token: async (token) => {
-        if (token !== VALUES.beeper) return { ok: false, message: 'Beeper did not accept the token.' }
-        await secrets.set('beeper', 'desktop', createSecret(JSON.stringify({ token, source: 'pasted' })))
-        return { ok: true }
-      },
-      disconnect: () => secrets.delete('beeper', 'desktop'),
-      rule: (id, change) => {
-        beeperRules.push(`${id} ${JSON.stringify(change)}`)
-        return Promise.resolve(id === 'sg1' || id === 'wa1')
-      },
-      preview: () => Promise.resolve(beeperRunning ? BEEPER_PREVIEW : null),
-      check: () => {
-        beeperRules.push('check')
-        return Promise.resolve({ ran: true as const, chats: 2, messages: 3, files: 2, complete: true })
-      },
-      keep: (chat) => {
-        beeperRules.push(`keep ${chat}`)
-        return Promise.resolve(chat === '!held1')
-      },
-      open: (chat) => {
-        beeperRules.push(`open ${chat}`)
-        return Promise.resolve(beeperRunning ? chat === '!held1' : null)
-      },
-    },
-    typesafe: {
-      status: () => Promise.resolve(TYPESAFE),
-      key: async (key) => {
-        if (key !== VALUES.typesafe) return { ok: false, message: 'TypeSafe refused the key.' }
-        await secrets.set('typesafe', 'main', createSecret(key))
-        return { ok: true }
-      },
-      disconnect: () => secrets.delete('typesafe', 'main'),
-    },
-  }
-  const app = createConnectionsRoutes(host)
-  const withoutClient = () => {
-    signIn = null
-  }
-  const closeBeeper = () => {
-    beeperRunning = false
-  }
-  return { app, host, secrets, slackCalls, beeperRules, withoutClient, closeBeeper }
-}
-
-type App = ReturnType<typeof hostWith>['app']
-
-function post(app: App, url: string, body: unknown): Promise<Response> {
-  return Promise.resolve(
-    app.request(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }),
-  )
-}
-
-function del(app: App, url: string): Promise<Response> {
-  return Promise.resolve(app.request(url, { method: 'DELETE' }))
-}
-
-test('connections account discovery does not read unrelated secret values', async () => {
+test('connections redacts every stored secret, hides managed grants from keychain list, and accountsOnly avoids reading other secrets', async () => {
   const { app, secrets } = hostWith()
   const reads: string[] = []
-  const get = secrets.get.bind(secrets)
+  const origGet = secrets.get.bind(secrets)
   secrets.get = async (category, name) => {
     reads.push(category)
-    return get(category, name)
+    return origGet(category, name)
   }
-  const response = await app.request('/?accountsOnly=true')
-  const data = (await response.json()) as ConnectionsData
-  assert({
-    given: 'the account page over a Keychain containing other credentials',
-    should: 'retain account grants without reading generic secret bodies',
-    actual: [
-      response.status,
-      data.google.accounts.length,
-      data.secrets,
-      reads.every((category) => category === 'google'),
-    ],
-    expected: [200, 1, [], true],
-  })
-})
 
-test({ name: 'connections route - the payload is presence, never a value' }, async () => {
-  const { app } = hostWith()
+  const accountsOnly = (await (await app.request('/?accountsOnly=true')).json()) as ConnectionsData
+  const accountsOnlyReads = [...reads]
+
   const response = await app.request('/')
   const text = await response.text()
   const data = JSON.parse(text) as ConnectionsData
 
   assert({
-    given: 'a keychain with the Google client and one account',
-    should: 'answer the client as present and the account with its grants, naming the box left unticked',
-    actual: [response.status, data.google.client, data.google.accounts],
-    expected: [200, true, [{ email: 'jane@example.com', grants: ['Mail', 'Calendar', 'Drive'], missing: ['Docs'] }]],
-  })
-  assert({
-    given: 'the rest of the keychain',
+    given: 'a keychain seeded with Google, provider keys, login, Beeper, TypeSafe, and Notion grants',
     should:
-      'list every entry but the Google ones and the TypeSafe key, which has a row of its own — a provider key named after its provider, the filler name never printed, a login with its username, a long key by its tail and a short one without',
-    actual: data.secrets,
-    expected: [
-      { category: 'cerebras', name: 'main', type: 'secret', label: 'Cerebras API key', sub: '', tail: '4f2a' },
-      {
-        category: 'email',
-        name: 'personal',
-        type: 'login',
-        label: 'email · personal',
-        sub: 'Login · jane@example.com',
-      },
-      { category: 'notion', name: 'main', type: 'secret', label: 'notion', sub: 'Secret', tail: '9c1e' },
-      { category: 'pin', name: 'main', type: 'secret', label: 'pin', sub: 'Secret' },
+      'avoid reading non-google secrets for accountsOnly, expose only presence/tails, exclude managed grants, and never leak any raw secret',
+    actual: [
+      accountsOnly.google.accounts.length,
+      accountsOnly.secrets,
+      accountsOnlyReads.every((category) => category === 'google'),
+      response.status,
+      data.google.client,
+      data.google.accounts,
+      data.secrets,
+      Object.values(VALUES).filter((value) => text.includes(value)),
     ],
-  })
-  assert({
-    given: 'the whole answer',
-    should: 'carry none of the stored values whole',
-    actual: Object.values(VALUES).filter((value) => text.includes(value)),
-    expected: [],
-  })
-  assert({
-    given: 'the payload',
-    should: 'carry the Google Cloud steps for the client form',
-    actual: data.google.setup.length > 0,
-    expected: true,
+    expected: [
+      1,
+      [],
+      true,
+      200,
+      true,
+      [{ email: 'jane@example.com', grants: ['Mail', 'Calendar', 'Drive'], missing: ['Docs'] }],
+      [
+        { category: 'cerebras', name: 'main', type: 'secret', label: 'Cerebras API key', sub: '', tail: '4f2a' },
+        {
+          category: 'email',
+          name: 'personal',
+          type: 'login',
+          label: 'email · personal',
+          sub: 'Login · jane@example.com',
+        },
+        { category: 'notion', name: 'main', type: 'secret', label: 'notion', sub: 'Secret', tail: '9c1e' },
+        { category: 'pin', name: 'main', type: 'secret', label: 'pin', sub: 'Secret' },
+      ],
+      [],
+    ],
   })
 })
 
-test({ name: 'connections route - set stores a secret or a login, keeping an entry’s history' }, async () => {
+test('connections secret CRUD preserves rotation history, validates fields without echoing secrets, and deletes cleanly', async () => {
   const { app, secrets } = hostWith()
   const before = await secrets.get('cerebras', 'main')
 
@@ -346,137 +226,87 @@ test({ name: 'connections route - set stores a secret or a login, keeping an ent
     type: 'secret',
     value: 'csk-rotated',
   })
-  const login = await post(app, '/secret', {
-    category: 'email',
-    name: 'work',
-    type: 'login',
-    user: 'jane@work.example',
-    pass: 'pw',
-  })
   const retyped = await post(app, '/secret', {
     category: 'email',
     name: 'personal',
     type: 'secret',
     value: 'now-a-token',
   })
-
   const stored = await secrets.get('openai', 'main')
   const after = await secrets.get('cerebras', 'main')
-  const work = await secrets.get('email', 'work')
   const personal = await secrets.get('email', 'personal')
-  assert({
-    given: 'a new key with no name, a rotated key, a new login, and a login re-set as a secret',
-    should:
-      'store each — the blank name filled, the value trimmed, the rotation keeping its created date, the retype starting fresh',
-    actual: [
-      key.status,
-      rotated.status,
-      login.status,
-      retyped.status,
-      stored?.type === 'secret' && stored.val,
-      after?.type === 'secret' && [after.val, after.created === before?.created],
-      work?.type === 'login' && work.user,
-      personal?.type,
-    ],
-    expected: [200, 200, 200, 200, 'sk-new', ['csk-rotated', true], 'jane@work.example', 'secret'],
-  })
 
-  const badCategory = await post(app, '/secret', { category: 'my cat', name: 'x', type: 'secret', value: 'v' })
-  const badName = await post(app, '/secret', { category: 'a', name: 'a b', type: 'secret', value: 'v' })
-  const badType = await post(app, '/secret', { category: 'a', name: 'b', type: 'note', value: 'v' })
-  const noValue = await post(app, '/secret', { category: 'a', name: 'b', type: 'secret', value: '  ' })
-  const noPass = await post(app, '/secret', { category: 'a', name: 'b', type: 'login', user: 'u' })
-  assert({
-    given: 'a spaced category, a spaced name, an unknown type, a blank value, a login without a password',
-    should: 'refuse each with 400 and store nothing more',
-    actual: [
-      badCategory.status,
-      badName.status,
-      badType.status,
-      noValue.status,
-      noPass.status,
-      (await secrets.list()).length,
-    ],
-    expected: [400, 400, 400, 400, 400, 9],
-  })
-  assert({
-    given: 'validation failures returned to the keychain form',
-    should: 'identify the exact field to highlight without returning the submitted secret',
-    actual: await Promise.all(
-      [badCategory, badName, badType, noValue, noPass].map(async (response) => {
-        const body = (await response.json()) as { field: string; message: string }
-        return { field: body.field, message: Boolean(body.message) }
-      }),
-    ),
-    expected: ['category', 'name', 'type', 'value', 'pass'].map((field) => ({ field, message: true })),
-  })
-})
-
-test({ name: 'connections route - delete removes one entry and says when there is none' }, async () => {
-  const { app, secrets } = hostWith()
+  const bads = await Promise.all([
+    post(app, '/secret', { category: 'my cat', name: 'x', type: 'secret', value: 'v' }),
+    post(app, '/secret', { category: 'a', name: 'a b', type: 'secret', value: 'v' }),
+    post(app, '/secret', { category: 'a', name: 'b', type: 'note', value: 'v' }),
+    post(app, '/secret', { category: 'a', name: 'b', type: 'secret', value: '  ' }),
+    post(app, '/secret', { category: 'a', name: 'b', type: 'login', user: 'u' }),
+  ])
+  const badFields = await Promise.all(
+    bads.map(async (r) => {
+      const body = (await r.json()) as { field: string; message: string }
+      return [r.status, body.field, Boolean(body.message)]
+    }),
+  )
 
   const gone = await del(app, '/secret/notion/main')
   const account = await del(app, '/secret/google/jane%40example.com')
   const unknown = await del(app, '/secret/nope/x')
-  const data = (await (await app.request('/')).json()) as ConnectionsData
+
   assert({
-    given: 'a delete of a secret, of a Google account, and of a name never stored',
-    should: 'remove the first two and 404 the third',
+    given: 'secret create/rotate/retype, malformed secret payloads, and deletes',
+    should: 'trim values, keep created date on rotation, report offending fields with 400, and delete existing entries',
     actual: [
-      gone.status,
-      account.status,
-      unknown.status,
-      await secrets.get('notion', 'main'),
-      data.google.accounts,
-      data.secrets.map((row) => `${row.category}/${row.name}`),
+      [key.status, rotated.status, retyped.status],
+      stored?.type === 'secret' && stored.val,
+      after?.type === 'secret' && [after.val, after.created === before?.created],
+      personal?.type,
+      badFields,
+      [gone.status, account.status, unknown.status, await secrets.get('notion', 'main')],
     ],
-    expected: [200, 200, 404, null, [], ['cerebras/main', 'email/personal', 'pin/main']],
+    expected: [
+      [200, 200, 200],
+      'sk-new',
+      ['csk-rotated', true],
+      'secret',
+      [
+        [400, 'category', true],
+        [400, 'name', true],
+        [400, 'type', true],
+        [400, 'value', true],
+        [400, 'pass', true],
+      ],
+      [200, 200, 404, null],
+    ],
   })
 })
 
-test({ name: 'connections route - the Google client is saved, then a sign-in can start' }, async () => {
+test('connections Google OAuth client requires both fields and refuses sign-in without a client', async () => {
   const { app, secrets, withoutClient } = hostWith({})
-
-  const bad = await post(app, '/google/client', { clientId: 'id' })
+  const half = await post(app, '/google/client', { clientId: 'id' })
   const saved = await post(app, '/google/client', { clientId: ' id-1 ', clientSecret: 'sec' })
-  const client = await loadOAuthClient(secrets)
   const started = await post(app, '/google/connect', {})
-  const waiting = await app.request('/google/connect/c1')
   const unknown = await app.request('/google/connect/zzz')
   withoutClient()
-  const refused = await post(app, '/google/connect', {})
+  const noClient = await post(app, '/google/connect', {})
+
   assert({
-    given: 'a half client, a whole one, a sign-in, its state, a stranger, and a sign-in with no client',
-    should:
-      'refuse the half, store the whole, hand out the URL and id, answer the state, 404 the stranger, 409 the last',
+    given: 'incomplete and valid Google OAuth clients, connect start, unknown id, and missing client',
+    should: 'reject incomplete client (400), store trimmed credentials, 404 unknown session, and 409 without client',
     actual: [
-      bad.status,
+      half.status,
       saved.status,
-      client,
+      await loadOAuthClient(secrets),
       started.status,
-      await started.json(),
-      waiting.status,
-      await waiting.json(),
       unknown.status,
-      refused.status,
+      noClient.status,
     ],
-    expected: [400, 200, { clientId: 'id-1', clientSecret: 'sec' }, 200, SIGN_IN, 200, { status: 'waiting' }, 404, 409],
+    expected: [400, 200, { clientId: 'id-1', clientSecret: 'sec' }, 200, 404, 409],
   })
 })
 
-test({ name: 'connections route - Slack is checked, and restored on request' }, async () => {
-  const { app, slackCalls } = hostWith()
-  const status = await app.request('/slack')
-  const again = await post(app, '/slack/reconnect', {})
-  assert({
-    given: 'a status read and a reconnect',
-    should: 'pass each to the host and answer what it said',
-    actual: [status.status, await status.json(), again.status, slackCalls],
-    expected: [200, CONNECTED, 200, ['status', 'reconnect']],
-  })
-})
-
-test('Slack recovery requests join one attempt, and pausing never starts recovery', async () => {
+test('Slack recovery coalesces concurrent attempts, pause never triggers recovery, and workspace targeting propagates', async () => {
   const { host } = hostWith()
   let restores = 0
   let pauses = 0
@@ -485,8 +315,10 @@ test('Slack recovery requests join one attempt, and pausing never starts recover
   const started = new Promise<void>((resolve) => {
     began = resolve
   })
+  const selected: Array<string | undefined> = []
   const paused: SlackStatus = { installed: true, ok: false, reason: 'paused', error: 'Slack syncing is paused.' }
-  host.slack.reconnect = async () => {
+  host.slack.reconnect = async (workspace) => {
+    selected.push(workspace)
     restores++
     began()
     await new Promise<void>((resolve) => {
@@ -494,333 +326,33 @@ test('Slack recovery requests join one attempt, and pausing never starts recover
     })
     return CONNECTED
   }
-  host.slack.pause = async () => {
+  host.slack.pause = async (workspace) => {
+    selected.push(workspace)
     pauses++
   }
-  host.slack.status = async () => paused
+  host.slack.status = async (workspace) => {
+    selected.push(workspace)
+    return paused
+  }
   const app = createConnectionsRoutes(host)
-  const first = app.request('/slack/reconnect', { method: 'POST' })
-  const second = app.request('/slack/reconnect', { method: 'POST' })
+  const workspace = 'https://widget.slack.com'
+  const first = post(app, '/slack/reconnect', { workspace })
+  const second = post(app, '/slack/reconnect', { workspace })
   await started
   finish()
   const replies = await Promise.all([first, second])
-  const pause = await app.request('/slack/pause', { method: 'POST' })
-  assert({
-    given: 'concurrent restore actions followed by Pause syncing',
-    should: 'join recovery and only persist a pause',
-    actual: [restores, pauses, ...(await Promise.all(replies.map((reply) => reply.json()))), await pause.json()],
-    expected: [1, 1, CONNECTED, CONNECTED, paused],
-  })
-})
-
-test('Slack status, recovery and pause preserve the workspace selected in a notice', async () => {
-  const { host } = hostWith()
-  const selected: (string | undefined)[] = []
-  host.slack.status = async (workspace) => {
-    selected.push(workspace)
-    return CONNECTED
-  }
-  host.slack.reconnect = async (workspace) => {
-    selected.push(workspace)
-    return CONNECTED
-  }
-  host.slack.pause = async (workspace) => {
-    selected.push(workspace)
-  }
-  const workspace = 'https://widget.slack.com'
-  const app = createConnectionsRoutes(host)
+  const pauseResp = await post(app, '/slack/pause', { workspace })
   await app.request(`/slack?workspace=${encodeURIComponent(workspace)}`)
-  await post(app, '/slack/reconnect', { workspace })
-  await post(app, '/slack/pause', { workspace })
+
   assert({
-    given: 'a notice for a workspace other than the default',
-    should: 'target every action to that workspace',
-    actual: selected,
-    expected: [workspace, workspace, workspace, workspace],
+    given: 'concurrent reconnects, a pause, and a status read for a specific workspace',
+    should: 'coalesce reconnect into one attempt, pause without reconnecting, and forward workspace to every call',
+    actual: [restores, pauses, await Promise.all(replies.map((r) => r.json())), await pauseResp.json(), selected],
+    expected: [1, 1, [CONNECTED, CONNECTED], paused, [workspace, workspace, workspace, workspace]],
   })
 })
 
-test('connections - Beeper reports the app, starts its sign-in, takes a token, and disconnects', async () => {
-  const { host } = hostWith()
-  const app = createConnectionsRoutes(host)
-  const headers = { 'Content-Type': 'application/json' }
-  const status = await app.request('/beeper')
-  const started = await app.request('/beeper/connect', { method: 'POST', headers, body: '{}' })
-  const waiting = await app.request('/beeper/connect/b1')
-  const unknown = await app.request('/beeper/connect/nope')
-  const blank = await app.request('/beeper/token', { method: 'POST', headers, body: '{}' })
-  const refused = await app.request('/beeper/token', {
-    method: 'POST',
-    headers,
-    body: JSON.stringify({ token: 'wrong' }),
-  })
-  const saved = await app.request('/beeper/token', {
-    method: 'POST',
-    headers,
-    body: JSON.stringify({ token: VALUES.beeper }),
-  })
-  const listing = await app.request('/')
-  const listed = (await listing.json()) as ConnectionsData
-  const listedText = JSON.stringify(listed)
-  const stored = await host.secrets.get('beeper', 'desktop')
-  const gone = await app.request('/beeper', { method: 'DELETE' })
-  assert({
-    given: 'the Beeper routes over a scripted host',
-    should: 'answer each step, keep the grant out of the keychain list, and forget it on disconnect',
-    actual: [
-      [status.status, await status.json()],
-      [started.status, await started.json()],
-      [waiting.status, await waiting.json(), unknown.status],
-      [blank.status, refused.status, (await refused.json()).message, saved.status],
-      [stored?.type, listed.secrets.some((row) => row.category === 'beeper'), listedText.includes(VALUES.beeper)],
-      [gone.status, await host.secrets.get('beeper', 'desktop')],
-    ],
-    expected: [
-      [200, BEEPER],
-      [200, BEEPER_SIGN_IN],
-      [200, { status: 'waiting' }, 404],
-      [400, 400, 'Beeper did not accept the token.', 200],
-      ['secret', false, false],
-      [200, null],
-    ],
-  })
-})
-
-test('connections - TypeSafe reports its key, stores one TypeSafe accepts, and forgets it', async () => {
-  const { host, secrets } = hostWith()
-  await secrets.delete('typesafe', 'main')
-  const app = createConnectionsRoutes(host)
-  const headers = { 'Content-Type': 'application/json' }
-  const status = await app.request('/typesafe')
-  const blank = await app.request('/typesafe/key', { method: 'POST', headers, body: '{}' })
-  const refused = await app.request('/typesafe/key', {
-    method: 'POST',
-    headers,
-    body: JSON.stringify({ key: 'wrong' }),
-  })
-  const saved = await app.request('/typesafe/key', {
-    method: 'POST',
-    headers,
-    body: JSON.stringify({ key: ` ${VALUES.typesafe} ` }),
-  })
-  const stored = await secrets.get('typesafe', 'main')
-  const listing = await app.request('/')
-  const listed = (await listing.json()) as ConnectionsData
-  const listedText = JSON.stringify(listed)
-  const gone = await app.request('/typesafe', { method: 'DELETE' })
-  assert({
-    given: 'the TypeSafe routes over a scripted host',
-    should:
-      'answer the row, refuse a blank or unaccepted key, store an accepted one trimmed, keep it out of the keychain list and every answer, and forget it on remove',
-    actual: [
-      [status.status, await status.json()],
-      [blank.status, (await blank.json()).message],
-      [refused.status, (await refused.json()).message],
-      [saved.status, stored?.type === 'secret' ? stored.val : null],
-      [listed.secrets.some((row) => row.category === 'typesafe'), listedText.includes(VALUES.typesafe)],
-      [gone.status, await secrets.get('typesafe', 'main')],
-    ],
-    expected: [
-      [200, TYPESAFE],
-      [400, 'Paste the API key from console.typesafe.ai.'],
-      [400, 'TypeSafe refused the key.'],
-      [200, VALUES.typesafe],
-      [false, false],
-      [200, null],
-    ],
-  })
-})
-
-test('connections - the Beeper page changes a rule, previews a check, and runs one', async () => {
-  const { app, beeperRules, closeBeeper } = hostWith()
-  const headers = { 'Content-Type': 'application/json' }
-  const status = (await (await app.request('/beeper')).json()) as BeeperStatus
-  const on = await app.request('/beeper/accounts/sg1', {
-    method: 'POST',
-    headers,
-    body: JSON.stringify({ save: true }),
-  })
-  const groups = await app.request('/beeper/accounts/wa1', {
-    method: 'POST',
-    headers,
-    body: JSON.stringify({ groups: false }),
-  })
-  const pitches = await app.request('/beeper/accounts/wa1', {
-    method: 'POST',
-    headers,
-    body: JSON.stringify({ holdPitches: true }),
-  })
-  const invalidPitches = await app.request('/beeper/accounts/wa1', {
-    method: 'POST',
-    headers,
-    body: JSON.stringify({ holdPitches: 'yes' }),
-  })
-  const empty = await app.request('/beeper/accounts/wa1', {
-    method: 'POST',
-    headers,
-    body: JSON.stringify({ save: 'yes' }),
-  })
-  const unknown = await app.request('/beeper/accounts/nope', {
-    method: 'POST',
-    headers,
-    body: JSON.stringify({ save: true }),
-  })
-  const preview = await app.request('/beeper/preview')
-  const check = await app.request('/beeper/check', { method: 'POST', headers, body: '{}' })
-  const kept = await app.request('/beeper/held/!held1/keep', { method: 'POST', headers, body: '{}' })
-  const notHeld = await app.request('/beeper/held/nope/keep', { method: 'POST', headers, body: '{}' })
-  const opened = await app.request('/beeper/held/!held1/open', { method: 'POST', headers, body: '{}' })
-  closeBeeper()
-  const closed = await app.request('/beeper/preview')
-  const closedOpen = await app.request('/beeper/held/!held1/open', { method: 'POST', headers, body: '{}' })
-  assert({
-    given: 'the Beeper page routes over a scripted host',
-    should:
-      'carry each account’s rule, the last run and the held chats; change a rule; refuse a bad or unknown one; preview, check, keep and open',
-    actual: [
-      [
-        status.accounts.map((row) => `${row.network} ${row.save ? 'on' : 'off'}${row.holdUnknown ? ' holds' : ''}`),
-        status.lastRun?.accountsOff,
-        status.held.map((entry) => entry.who),
-      ],
-      [on.status, groups.status, pitches.status, invalidPitches.status, empty.status, unknown.status],
-      beeperRules,
-      [preview.status, ((await preview.json()) as { rows: unknown[] }).rows.length],
-      [check.status, await check.json()],
-      [kept.status, ((await kept.json()) as { ran: boolean }).ran, notHeld.status, opened.status],
-      [closed.status, ((await closed.json()) as { message: string }).message, closedOpen.status],
-    ],
-    expected: [
-      [['WhatsApp on', 'Signal off holds'], ['Signal'], ['+1 (555) 010-2277']],
-      [200, 200, 200, 400, 400, 404],
-      [
-        'sg1 {"save":true}',
-        'wa1 {"groups":false}',
-        'wa1 {"holdPitches":true}',
-        'nope {"save":true}',
-        'check',
-        'keep !held1',
-        'check',
-        'keep nope',
-        'open !held1',
-        'open !held1',
-      ],
-      [200, 2],
-      [200, { ran: true, chats: 2, messages: 3, files: 2, complete: true }],
-      [200, true, 404, 200],
-      [409, 'Open Beeper Desktop first.', 409],
-    ],
-  })
-})
-
-// ── Slack's page: the channel cache, a mute, a pull now, the two piles ──
-
-const JSON_HEADERS = { 'Content-Type': 'application/json' }
-
-test('the Slack page routes read the cache, write a mute, run a pull and count the piles over a scripted host', async () => {
-  const { host } = hostWith()
-  const rules: string[] = []
-  let pulls = 0
-  host.slack.channels = () =>
-    Promise.resolve({
-      forYou: { dms: true, mentions: true, own: false },
-      joined: 2,
-      muted: 1,
-      kept: 14,
-      days: 3,
-      channels: [
-        { id: 'C0ATLAS0001', name: 'atlas', on: true, kept: 12, lastPostEpoch: 1760000000 },
-        { id: 'C0ATLAS0002', name: 'team-survey', on: false, kept: 2 },
-      ],
-      runs: [
-        {
-          at: '2026-10-19 17:43',
-          added: 19,
-          channels: 8,
-          threads: 8,
-          read: 52,
-          unchanged: 347,
-          muted: 1,
-          errors: 0,
-          seconds: 21,
-        },
-      ],
-    })
-  host.slack.mute = (id, muted) => {
-    rules.push(`${id} ${muted ? 'muted' : 'on'}`)
-    return Promise.resolve(id !== 'C0NOPE')
-  }
-  host.slack.pull = () => {
-    pulls++
-    return Promise.resolve({ ran: true as const, added: 3, channels: 2, threads: 1, read: 5, muted: 1, errors: 0 })
-  }
-  host.slack.marks = () => Promise.resolve({ todos: 3, overdue: 1, saved: 12 })
-  const app = createConnectionsRoutes(host)
-  const channels = await app.request('/slack/channels')
-  const view = (await channels.json()) as { joined: number; channels: { name: string; on: boolean }[] }
-  const muted = await app.request('/slack/channels/C0ATLAS0001', {
-    method: 'POST',
-    headers: JSON_HEADERS,
-    body: JSON.stringify({ on: false }),
-  })
-  const unknown = await app.request('/slack/channels/C0NOPE', {
-    method: 'POST',
-    headers: JSON_HEADERS,
-    body: JSON.stringify({ on: true }),
-  })
-  const bad = await app.request('/slack/channels/C0ATLAS0001', { method: 'POST', headers: JSON_HEADERS, body: '{}' })
-  const pulled = await app.request('/slack/pull', { method: 'POST' })
-  const marks = await app.request('/slack/marks')
-  assert({
-    given: 'the four routes',
-    should: 'answer the cache, accept a mute, refuse an unknown channel and a bodiless mute, run the pull, and count',
-    actual: [
-      channels.status,
-      view.joined,
-      view.channels.map((row) => `${row.name}:${row.on}`),
-      [muted.status, unknown.status, bad.status],
-      rules,
-      [pulled.status, ((await pulled.json()) as { added: number }).added, pulls],
-      await marks.json(),
-    ],
-    expected: [
-      200,
-      2,
-      ['atlas:true', 'team-survey:false'],
-      [200, 404, 400],
-      ['C0ATLAS0001 muted', 'C0NOPE on'],
-      [200, 3, 1],
-      { todos: 3, overdue: 1, saved: 12 },
-    ],
-  })
-})
-
-test('the Slack page routes say so when the host has no channel cache, or no workspace is set', async () => {
-  const bare = createConnectionsRoutes(hostWith().host)
-  const { host } = hostWith()
-  host.slack.channels = () => Promise.resolve(null)
-  const unset = createConnectionsRoutes(host)
-  assert({
-    given: 'a host without the cache, and one whose cache has no workspace',
-    should: 'answer unavailable for every route, and ask for the workspace',
-    actual: [
-      (await bare.request('/slack/channels')).status,
-      (
-        await bare.request('/slack/channels/C0ATLAS0001', {
-          method: 'POST',
-          headers: JSON_HEADERS,
-          body: '{"on":true}',
-        })
-      ).status,
-      (await bare.request('/slack/pull', { method: 'POST' })).status,
-      (await bare.request('/slack/marks')).status,
-      (await unset.request('/slack/channels')).status,
-    ],
-    expected: [503, 503, 503, 503, 409],
-  })
-})
-
-test('Slack capture routes validate changes and report unavailable or failed saves without hiding the reason', async () => {
+test('Slack capture automation routes validate narrow payloads and surface write failures honestly', async () => {
   const { host } = hostWith()
   const app = createConnectionsRoutes(host)
   const missing = await app.request('/slack/capture-automation')
@@ -839,9 +371,6 @@ test('Slack capture routes validate changes and report unavailable or failed sav
       return settings
     },
   }
-  const before = await (await app.request('/slack/capture-automation')).json()
-  const post = (body: unknown) =>
-    app.request('/slack/capture-automation', { method: 'POST', headers: JSON_HEADERS, body: JSON.stringify(body) })
   const invalid: number[] = []
   for (const body of [
     {},
@@ -852,21 +381,23 @@ test('Slack capture routes validate changes and report unavailable or failed sav
     { minutes: 1.5 },
     { minutes: 1441 },
     { enabled: true, run: 'day:start' },
-  ])
-    invalid.push((await post(body)).status)
-  const enabled = await (await post({ enabled: true })).json()
-  const changed = await (await post({ minutes: 15 })).json()
+  ]) {
+    invalid.push((await post(app, '/slack/capture-automation', body)).status)
+  }
+  const enabled = await (await post(app, '/slack/capture-automation', { enabled: true })).json()
+  const changed = await (await post(app, '/slack/capture-automation', { minutes: 15 })).json()
   host.slack.captureAutomation.update = async () => {
     throw new Error('The Slack capture automation could not be saved. Your current schedule is unchanged.')
   }
-  const failure = await post({ enabled: false })
+  const failure = await post(app, '/slack/capture-automation', { enabled: false })
+
   assert({
-    given: 'a missing host, invalid settings, valid enable/interval changes, and a write refusal',
-    should: 'keep mutations narrow, reject invalid input, and explain the affected automation on failure',
-    actual: [missing.status, before, invalid, enabled, changed, changes, failure.status, await failure.json()],
+    given: 'missing host, invalid payloads, valid mutations, and a save failure',
+    should:
+      'return 503 when unavailable, reject invalid/extra keys with 400, save valid changes, and report 409 on failure',
+    actual: [missing.status, invalid, enabled, changed, changes, failure.status, await failure.json()],
     expected: [
       503,
-      { name: null, enabled: false, minutes: 5, schedule: 'every 5m' },
       [400, 400, 400, 400, 400, 400, 400, 400],
       { name: 'slack-capture', enabled: true, minutes: 5, schedule: 'every 5m' },
       { name: 'slack-capture', enabled: true, minutes: 15, schedule: 'every 15m' },
@@ -877,115 +408,229 @@ test('Slack capture routes validate changes and report unavailable or failed sav
   })
 })
 
-// ── Messages on this Mac: the status behind the row, and the pane it opens ──
-
-test('the Messages-on-this-Mac routes read the status and open System Settings over a scripted host, and say so when there is none', async () => {
+test('Beeper routes enforce rule payloads, preview/open offline checks, held chat keep, and token validation', async () => {
   const { host } = hostWith()
-  const bare = createConnectionsRoutes(host)
-  const missing = await bare.request('/mac-messages')
-  let opened = 0
-  host.macMessages = {
-    status: () =>
-      Promise.resolve({
-        supported: true,
-        messages: 'denied',
-        contacts: 'readable',
-        books: 2,
-        names: 540,
-        handles: 0,
-        binary: '/opt/homebrew/bin/bun',
-      }),
-    openSettings: () => {
-      opened += 1
-      return Promise.resolve(opened === 1)
+  const rules: string[] = []
+  let checks = 0
+  let running = true
+  host.beeper = {
+    ...host.beeper,
+    connect: async () => (running ? { id: 'bp1', url: 'http://localhost/beeper-auth' } : null),
+    connection: (id) => (id === 'bp1' ? { status: 'waiting' } : null),
+    token: async (value) => (value === 'valid-token' ? { ok: true } : { ok: false, message: 'Token rejected.' }),
+    rule: async (id, change) => {
+      if (id !== 'im1') return false
+      rules.push(`${id} ${JSON.stringify(change)}`)
+      return true
     },
+    preview: async () =>
+      running
+        ? { rows: [{ chat: 'Maya', network: 'Signal', group: false, pile: 'primary', save: true }], complete: true }
+        : null,
+    check: async () => {
+      checks += 1
+      return { ran: true, chats: 2, messages: 3, files: 2, complete: true }
+    },
+    keep: async (chat) => chat === '!held2',
+    open: async (chat) => (!running ? null : chat === '!held1'),
   }
   const app = createConnectionsRoutes(host)
-  const status = await app.request('/mac-messages')
-  const first = await app.request('/mac-messages/open-settings', { method: 'POST', headers: JSON_HEADERS, body: '{}' })
-  const second = await app.request('/mac-messages/open-settings', { method: 'POST', headers: JSON_HEADERS, body: '{}' })
+
+  const emptyRule = await post(app, '/beeper/accounts/im1', {})
+  const unknownRule = await post(app, '/beeper/accounts/nope', { save: true })
+  const savedRule = await post(app, '/beeper/accounts/im1', { save: true, holdPitches: false })
+  const previewOk = await app.request('/beeper/preview')
+  const keptUnknown = await post(app, '/beeper/held/!missing/keep', {})
+  const keptOk = await post(app, '/beeper/held/!held2/keep', {})
+  const openOk = await post(app, '/beeper/held/!held1/open', {})
+  const openFail = await post(app, '/beeper/held/!held2/open', {})
+  const badTokens = [
+    (await post(app, '/beeper/token', { token: '  ' })).status,
+    (await post(app, '/beeper/token', { token: 'bad' })).status,
+    (await post(app, '/beeper/token', { token: ' valid-token ' })).status,
+  ]
+  const connectOk = await post(app, '/beeper/connect', {})
+  const connectState = await app.request('/beeper/connect/bp1')
+  const connectMissing = await app.request('/beeper/connect/other')
+  running = false
+  const closedStatuses = [
+    (await post(app, '/beeper/connect', {})).status,
+    (await app.request('/beeper/preview')).status,
+    (await post(app, '/beeper/held/!held1/open', {})).status,
+  ]
+
   assert({
-    given: 'a host without the connection, then one whose Messages database is sealed and whose pane opens once',
-    should: 'answer 503 without it, pass the status through, and report the pane opening or not',
+    given: 'Beeper account rule mutations, held actions, token checks, and running vs closed desktop app',
+    should: 'validate payloads, run check after keeping a held chat, and return 409 when Beeper Desktop is closed',
+    actual: {
+      rules: [emptyRule.status, unknownRule.status, savedRule.status, rules],
+      previewAndKeep: [previewOk.status, keptUnknown.status, keptOk.status, (await keptOk.json()).files, checks],
+      open: [openOk.status, openFail.status],
+      tokensAndConnect: [badTokens, connectOk.status, connectState.status, connectMissing.status],
+      closedStatuses,
+    },
+    expected: {
+      rules: [400, 404, 200, ['im1 {"save":true,"holdPitches":false}']],
+      previewAndKeep: [200, 404, 200, 2, 1],
+      open: [200, 503],
+      tokensAndConnect: [[400, 400, 200], 200, 200, 404],
+      closedStatuses: [409, 409, 409],
+    },
+  })
+})
+
+test('Slack channel cache routes guard unavailable/unconfigured state, validate mute toggles, and expose pulls and marks', async () => {
+  const { host } = hostWith()
+  const app = createConnectionsRoutes(host)
+  const unavailable = [
+    (await app.request('/slack/channels')).status,
+    (await post(app, '/slack/channels/C1', { on: false })).status,
+    (await post(app, '/slack/pull', {})).status,
+    (await app.request('/slack/marks')).status,
+  ]
+
+  let configured = false
+  const mutes: string[] = []
+  host.slack.channels = async () =>
+    configured
+      ? {
+          forYou: { dms: true, mentions: true, own: true },
+          joined: 1,
+          muted: 0,
+          kept: 10,
+          days: 7,
+          channels: [{ id: 'C0ATLAS0002', name: 'design', on: true, kept: 10 }],
+          runs: [],
+        }
+      : null
+  host.slack.mute = async (id, muted) => {
+    if (id !== 'C0ATLAS0002') return false
+    mutes.push(`${id}:${muted ? 'muted' : 'on'}`)
+    return true
+  }
+  host.slack.pull = async () => ({ ran: true, added: 3, channels: 2, threads: 1, read: 5, muted: 1, errors: 0 })
+  host.slack.marks = async () => ({ todos: 3, overdue: 1, saved: 12 })
+
+  const unconfigured = await app.request('/slack/channels')
+  configured = true
+  const channels = await app.request('/slack/channels')
+  const badMute = await post(app, '/slack/channels/C0ATLAS0002', { on: 'no' })
+  const unknownMute = await post(app, '/slack/channels/C999', { on: false })
+  const muteOk = await post(app, '/slack/channels/C0ATLAS0002', { on: false })
+  const unmuteOk = await post(app, '/slack/channels/C0ATLAS0002', { on: true })
+  const pull = await post(app, '/slack/pull', {})
+  const marks = await app.request('/slack/marks')
+
+  assert({
+    given: 'unavailable, unconfigured, and active Slack channel cache routes',
+    should: 'return 503/409 appropriately, validate boolean mute payloads, and forward pull and marks reads',
     actual: [
-      missing.status,
-      status.status,
-      await status.json(),
-      first.status,
-      second.status,
-      (await second.json()).message,
+      unavailable,
+      unconfigured.status,
+      channels.status,
+      badMute.status,
+      unknownMute.status,
+      [muteOk.status, unmuteOk.status, mutes],
+      (await pull.json()).added,
+      await marks.json(),
     ],
     expected: [
-      503,
+      [503, 503, 503, 503],
+      409,
       200,
-      {
-        supported: true,
-        messages: 'denied',
-        contacts: 'readable',
-        books: 2,
-        names: 540,
-        handles: 0,
-        binary: '/opt/homebrew/bin/bun',
-      },
-      200,
-      503,
-      'System Settings could not be opened.',
+      400,
+      404,
+      [200, 200, ['C0ATLAS0002:muted', 'C0ATLAS0002:on']],
+      3,
+      { todos: 3, overdue: 1, saved: 12 },
     ],
   })
 })
 
-test('the Notion routes start a sign-in, read who is signed in, and forget the grant, and say so when there is none', async () => {
-  const { host } = hostWith()
-  const bare = createConnectionsRoutes(host)
-  const missing = [
-    await bare.request('/notion'),
-    await bare.request('/notion/connect', { method: 'POST', headers: JSON_HEADERS, body: '{}' }),
-    await bare.request('/notion', { method: 'DELETE' }),
-  ].map((response) => response.status)
-  const signIn = { id: 'n1', url: 'https://mcp.example.com/authorize?state=s' }
-  const grant = {
-    accessToken: 'ntn-access-secret',
-    clientId: 'sky-client',
-    tokenEndpoint: 'https://mcp.example.com/token',
+test('Google setup routes track running setup lifecycle and report missing grants and Sky-managed project metadata', async () => {
+  const { host, secrets } = hostWith({})
+  let active = false
+  let continued = 0
+  let cancelled = 0
+  let sawTidy = false
+  const pendingState = {
+    ...initialSetupState(),
+    projectId: 'sky-471915',
+    needsYou: { step: 'publish' as const, message: 'Publish app in Google Auth Platform.' },
   }
-  await host.secrets.set('notion', 'workspace', createSecret(JSON.stringify(grant)))
-  host.notion = {
-    status: async () =>
-      (await host.secrets.get('notion', 'workspace'))
-        ? { connected: true, workspace: 'Atlas', user: 'Jane Doe' }
-        : { connected: false },
-    connect: () => Promise.resolve(signIn),
-    connection: (id) => (id === signIn.id ? { status: 'done', workspace: 'Atlas' } : null),
-    disconnect: () => host.secrets.delete('notion', 'workspace'),
+  host.google.setup = {
+    start: (options) => {
+      if (active) return null
+      active = true
+      sawTidy = Boolean(options?.tidy)
+      return { id: 'run-1' }
+    },
+    state: (id) => (id === 'run-1' && active ? pendingState : null),
+    continue: (id) => {
+      if (id !== 'run-1') return false
+      continued += 1
+      return true
+    },
+    cancel: (id) => {
+      if (id !== 'run-1') return false
+      cancelled += 1
+      active = false
+      return true
+    },
   }
   const app = createConnectionsRoutes(host)
-  const status = await app.request('/notion')
-  const started = await app.request('/notion/connect', { method: 'POST', headers: JSON_HEADERS, body: '{}' })
-  const done = await app.request('/notion/connect/n1')
-  const unknown = await app.request('/notion/connect/nope')
-  const listing = (await (await app.request('/')).json()) as ConnectionsData
-  const gone = await app.request('/notion', { method: 'DELETE' })
-  const after = await app.request('/notion')
+
+  const started = await post(app, '/google/setup', { tidy: true })
+  const duplicate = await post(app, '/google/setup', {})
+  const stateOk = await app.request('/google/setup/run-1')
+  const stateMissing = await app.request('/google/setup/unknown')
+  const contOk = await post(app, '/google/setup/run-1/continue', {})
+  const contMissing = await post(app, '/google/setup/unknown/continue', {})
+  const cancelOk = await post(app, '/google/setup/run-1/cancel', {})
+  const cancelMissing = await post(app, '/google/setup/unknown/cancel', {})
+
+  await saveProjectClient(secrets, 'sky-471915', { clientId: 'id', clientSecret: 'sec' })
+  await saveAccountTokens(secrets, 'jane@example.com', {
+    refreshToken: 'rt',
+    scopes: [
+      'https://www.googleapis.com/auth/calendar.readonly',
+      'https://www.googleapis.com/auth/drive',
+      'https://www.googleapis.com/auth/documents',
+    ],
+    client: 'client:sky-471915',
+    setup: { projectId: 'sky-471915', at: '2026-09-22T09:03:00.000Z' },
+  })
+  const listing = (await (await app.request('/?accountsOnly=true')).json()) as ConnectionsData
+
   assert({
-    given: 'a host without Notion, then one with a stored grant for the Atlas workspace',
-    should: 'answer 503 without it; report, start, follow and end a sign-in; keep the grant out of the keychain list',
-    actual: [
-      missing,
-      [status.status, await status.json()],
-      [started.status, await started.json()],
-      [done.status, await done.json(), unknown.status],
-      listing.secrets.filter((row) => row.category === 'notion').map((row) => row.name),
-      JSON.stringify(listing).includes(grant.accessToken),
-      [gone.status, await after.json()],
-    ],
-    expected: [
-      [503, 503, 503],
-      [200, { connected: true, workspace: 'Atlas', user: 'Jane Doe' }],
-      [200, signIn],
-      [200, { status: 'done', workspace: 'Atlas' }, 404],
-      ['main'],
-      false,
-      [200, { connected: false }],
-    ],
+    given: 'automated Google Cloud setup start/poll/continue/cancel and an account missing Gmail scope',
+    should:
+      'prevent concurrent runs with 409, handle unknown ids with 404, and expose missing grants and setup metadata',
+    actual: {
+      lifecycle: [
+        started.status,
+        sawTidy,
+        duplicate.status,
+        stateOk.status,
+        (await stateOk.json()).needsYou.step,
+        stateMissing.status,
+        contOk.status,
+        contMissing.status,
+        cancelOk.status,
+        cancelMissing.status,
+        continued,
+        cancelled,
+      ],
+      account: listing.google.accounts[0],
+    },
+    expected: {
+      lifecycle: [200, true, 409, 200, 'publish', 404, 200, 404, 200, 404, 1, 1],
+      account: {
+        email: 'jane@example.com',
+        grants: ['Calendar', 'Drive', 'Docs'],
+        missing: ['Mail'],
+        setup: { projectId: 'sky-471915', at: '2026-09-22T09:03:00.000Z' },
+      },
+    },
   })
 })

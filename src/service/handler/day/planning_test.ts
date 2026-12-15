@@ -9,7 +9,14 @@ import { dayFile } from '#shared/nbfs/mod.ts'
 import { assert, test } from '#test'
 import { PlainDate } from '#universal/dates/nbdt/mod.ts'
 import { createDayRoutes, type DayRoutesOptions, type DayView } from './mod.ts'
-import type { DayPlanResult, NextDayItem, NextDeleteResult } from './planningTypes.ts'
+import {
+  type DayPlanResult,
+  entryLengthMinutes,
+  type NextDayItem,
+  type NextDeleteResult,
+  normalizeEntryLength,
+  splitItemTime,
+} from './planningTypes.ts'
 
 const DAY = new PlainDate('2026-01-27')
 const EMPTY = `---
@@ -661,5 +668,57 @@ test('Next delete removes single-line items, supports idempotent retries and exa
       ],
       expected: [false, true, true, 409, 200, 200, true],
     })
+  })
+})
+
+test('planningTypes parses and normalizes typed entry lengths and splits Complete times without altering plan rows', () => {
+  assert({
+    given: 'typed durations, invalid strings, and normalized outputs',
+    should: 'parse whole minutes, reject non-durations, and normalize hours vs minutes',
+    actual: [
+      ['45m', '45 min', '2h', '2 hours', '1h 30m', '1h30m', '1h30', '1.5h', '1:30', '(4h)', '4H'].map(
+        entryLengthMinutes,
+      ),
+      ['90', '', '0h', 'soon', '2 days', '1h tomorrow'].map(entryLengthMinutes),
+      ['2 hours', '1h 30m', '45 min', '0.5h', 'later'].map(normalizeEntryLength),
+    ],
+    expected: [
+      [45, 45, 120, 120, 90, 90, 90, 90, 90, 240, 240],
+      [null, null, null, null, null, null],
+      ['2h', '90m', '45m', '30m', null],
+    ],
+  })
+  assert({
+    given: 'Complete entries with/without durations alongside Commitments and Incomplete rows',
+    should: 'extract minutes only for Complete rows and keep non-Complete words verbatim',
+    actual: [
+      ['08:30 4h > Ran the bake sale', '08:30(4h) > Ran the bake sale', '08:30 (1h 30m) > Ran the bake sale'].map(
+        (text) => splitItemTime(text, 'Personal Complete'),
+      ),
+      ['08:30 > Lunch', '08:30 - 12:30 > Workshop', '08:30 Call Jane > notes', 'Lunch'].map((text) =>
+        splitItemTime(text, 'Professional Complete'),
+      ),
+      [
+        splitItemTime('09:00 1h > Standup', 'Professional Commitments'),
+        splitItemTime('09:00 1h > Standup', 'Professional Incomplete'),
+      ],
+    ],
+    expected: [
+      [
+        { time: '08:30', minutes: 240, text: 'Ran the bake sale' },
+        { time: '08:30', minutes: 240, text: 'Ran the bake sale' },
+        { time: '08:30', minutes: 90, text: 'Ran the bake sale' },
+      ],
+      [
+        { time: '08:30', minutes: null, text: 'Lunch' },
+        { time: '08:30', minutes: null, text: '- 12:30 > Workshop' },
+        { time: '08:30', minutes: null, text: 'Call Jane > notes' },
+        { time: null, minutes: null, text: 'Lunch' },
+      ],
+      [
+        { time: '09:00', minutes: null, text: '1h > Standup' },
+        { time: '09:00', minutes: null, text: '1h > Standup' },
+      ],
+    ],
   })
 })

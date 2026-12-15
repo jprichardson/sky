@@ -1,19 +1,21 @@
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import * as path from 'node:path'
-import { setPlanOrder } from '#lib/nbfs/planOrder.ts'
+import { removeBlock } from '#lib/nbfs/listBlocks.ts'
+import { orderPlanList, setPlanOrder } from '#lib/nbfs/planOrder.ts'
 import { priorityOrderRows, type PriorityGroup } from '#lib/nbfs/priorityOrder.ts'
 import { createSecret } from '#lib/secrets/marshal.ts'
 import { TestSecretsProvider } from '#lib/secrets/TestSecretsProvider.ts'
 import { decisionModel } from '#shared/ai/decisions.ts'
 import type { AIUsageRecord } from '#shared/ai/usageLog.ts'
-import { dayFile } from '#shared/nbfs/mod.ts'
+import { dayDir, dayFile, weekDir } from '#shared/nbfs/mod.ts'
 import { assert, test } from '#test'
-import { PlainDate } from '#universal/dates/nbdt/mod.ts'
+import { PlainDate, Week } from '#universal/dates/nbdt/mod.ts'
 import { createItemRoutes } from './item.ts'
-import { buildDayView } from './mod.ts'
+import { buildDayView, createDayRoutes, type DayView } from './mod.ts'
 import { createDayPriority } from './priority.ts'
 import { createDayPrioritizer, MAX_PRIORITY_ITEMS, type PriorityEvidence } from './priorityAI.ts'
 import { priorityContextSources, readPriorityContext } from './priorityContext.ts'
+import { prioritySnapshot, reusePrioritySnapshot } from './prioritySnapshot.ts'
 
 const DAY = new PlainDate('2031-03-17')
 const CONTENT =
@@ -642,6 +644,264 @@ test('more than 100 open items explains the ranking limit without retry and resu
         withinWarning: undefined,
         withinSource: 'sky',
         calls: 1,
+      },
+    })
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('priority snapshots track duplicate titles by full notes and invalidate only when ranking evidence changes', () => {
+  const snapContent = `---
+started: 08:00
+tz: UTC
+---
+
+## Most Important
+
+- Decide the Atlas scope
+
+## Professional Todos
+
+- Review notes
+  Notes for the first copy.
+- Review notes
+  Notes for the second copy.
+- Send the agenda
+
+## Reminders
+
+- Pause before replying
+`
+  const ctx = [
+    { path: 'goals/Focus.md', text: 'Prepare for the review.', excerpt: false },
+    { path: 'projects/Atlas/notes.md', text: 'The review notes.', excerpt: false },
+  ]
+  const sources = ['goals/', 'projects/Atlas/notes.md']
+  const saved = prioritySnapshot(snapContent, ctx)
+  const original = priorityOrderRows(snapContent)
+  const deleted = removeBlock(snapContent, 'Professional Todos', 'Review notes', 0)
+  const toggled = orderPlanList(
+    snapContent.replace(
+      '- Review notes\n  Notes for the second copy.',
+      '- ~~Review notes~~\n  Notes for the second copy.',
+    ),
+    'Professional Todos',
+  )
+  const removed = reusePrioritySnapshot(saved, prioritySnapshot(deleted, ctx), sources)
+  const completed = reusePrioritySnapshot(saved, prioritySnapshot(toggled, ctx), sources)
+  const afterDeletion = priorityOrderRows(deleted)
+  const afterCompletion = priorityOrderRows(toggled)
+  const reusable = (content: string, context = ctx, src = sources) =>
+    Boolean(reusePrioritySnapshot(saved, prioritySnapshot(content, context), src))
+  const overrides = setPlanOrder(
+    snapContent,
+    'todo-order',
+    [...original].reverse().map((row) => ({ ...row.entry, manual: true })),
+  )
+
+  assert({
+    given: 'duplicate items after deletion/completion, manual reordering, and evidence edits',
+    should: 'preserve each duplicate copy identity and reuse snapshots only while evidence is unchanged',
+    actual: {
+      deletedSurvivor: removed?.get(JSON.stringify(afterDeletion[0].entry)),
+      completedCopy: completed?.get(JSON.stringify(afterCompletion.find((row) => row.done)!.entry)),
+      firstCopy: completed?.get(JSON.stringify(afterCompletion.find((row) => row.block.includes('first copy'))!.entry)),
+      unchanged: reusable(snapContent),
+      cleared: reusable(deleted),
+      manual: reusable(overrides),
+      linkedItemRemoved: reusable(deleted, ctx.slice(0, 1), ['goals/']),
+      contextFileDeleted: reusable(deleted, ctx.slice(0, 1)),
+      contextEdited: reusable(snapContent, [{ ...ctx[0], text: 'The review moved.' }, ctx[1]]),
+      added: reusable(snapContent + '\n- Leave space between meetings\n'),
+      notesEdited: reusable(snapContent.replace('first copy.', 'updated copy.')),
+      categoryEdited: reusable(snapContent.replace('Professional Todos', 'Personal Todos')),
+      mostImportantEdited: reusable(snapContent.replace('Decide the Atlas scope', 'Prepare the Atlas launch')),
+      otherDayContent: reusable(snapContent + '\nA new reflection on the day.\n'),
+    },
+    expected: {
+      deletedSurvivor: JSON.stringify(original[1].entry),
+      completedCopy: JSON.stringify(original[1].entry),
+      firstCopy: JSON.stringify(original[0].entry),
+      unchanged: true,
+      cleared: true,
+      manual: true,
+      linkedItemRemoved: true,
+      contextFileDeleted: false,
+      contextEdited: false,
+      added: false,
+      notesEdited: false,
+      categoryEdited: false,
+      mostImportantEdited: false,
+      otherDayContent: false,
+    },
+  })
+})
+
+test('priority routes refresh both lists for every selected context source, ignore unlinked files, and guard requests', async () => {
+  const root = await mkdtemp('/tmp/sky-priority-routes-')
+  const timeDir = path.join(root, 'time')
+  const file = path.join(timeDir, dayFile(DAY))
+  const project = 'projects/Atlas/brief.md'
+  const projectLink = path.relative('time/' + dayDir(DAY), project)
+  const dayMarkdown = `---
+started: 08:00
+tz: UTC
+---
+
+## Most Important
+
+- [Decide the Atlas scope](${projectLink})
+
+## Professional Todos
+
+- Draft the Atlas brief
+- Send the agenda
+
+## Reminders
+
+- Pause before replying
+- Keep the long-term goal in mind
+`
+  await mkdir(path.dirname(file), { recursive: true })
+  await writeFile(file, dayMarkdown)
+  for (const [relative, body] of [
+    ['goals/Focus.md', '# Focus\n\nKeep the review focused.\n'],
+    ['me/about.md', '# About\n\nMake time for important work.\n'],
+    [project, '# Brief\n\nPrepare the Atlas scope.\n'],
+  ]) {
+    const target = path.join(root, relative)
+    await mkdir(path.dirname(target), { recursive: true })
+    await writeFile(target, body)
+  }
+  const calls = { todos: 0, reminders: 0 }
+  let failTodos = false
+  const app = createDayRoutes({
+    markdownBaseDir: root,
+    timeDir,
+    today: () => DAY,
+    ownerNames: [],
+    files: { userDataDir: path.join(root, '.user-data'), timeDir, markdownBaseDir: root },
+    todoPriority: {
+      rank: async ({ tasks }) => {
+        calls.todos++
+        if (failTodos) throw new Error('Synthetic outage')
+        return tasks.map((_, index) => index)
+      },
+    },
+    reminderPriority: {
+      rank: async ({ tasks }) => {
+        calls.reminders++
+        return tasks.map((_, index) => index)
+      },
+    },
+  })
+  const postPriority = (
+    endpoint: 'todo-priority' | 'reminder-priority',
+    body: unknown = {},
+    headers: Record<string, string> = {},
+    ymd = DAY.ymd,
+  ) =>
+    app.request(`http://localhost/${ymd}/${endpoint}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', ...headers },
+      body: JSON.stringify(body),
+    })
+  const refreshBoth = async () => {
+    const [todoRes, reminderRes] = await Promise.all([postPriority('todo-priority'), postPriority('reminder-priority')])
+    return [
+      ((await todoRes.json()) as { view: DayView }).view,
+      ((await reminderRes.json()) as { view: DayView }).view,
+    ] as const
+  }
+  const getView = async () => (await (await app.request(`http://localhost/${DAY.ymd}`)).json()) as DayView
+  try {
+    await refreshBoth()
+    const afterInitial = await getView()
+    await writeFile(path.join(root, 'projects/Atlas/unrelated.md'), '# Unrelated notes\n')
+    await refreshBoth()
+    assert({
+      given: 'initial rankings followed by an edit to an unlinked file outside priority context',
+      should: 'keep both rankings current without another model call',
+      actual: [
+        afterInitial.record.todoPriority?.revision === afterInitial.record.todoPriority?.inputRevision,
+        afterInitial.record.reminderPriority?.revision === afterInitial.record.reminderPriority?.inputRevision,
+        calls,
+      ],
+      expected: [true, true, { todos: 1, reminders: 1 }],
+    })
+
+    let expectedCalls = 1
+    const journal = `time/${dayDir(DAY.addDays(-1))}/journal/Reflection.md`
+    for (const [source, content] of [
+      ['goals/Focus.md', '# Focus\n\nUpdated goal.\n'],
+      ['me/about.md', '# About\n\nMake room for reflection.\n'],
+      [`time/${weekDir(Week.of(DAY).startInYear)}/week.md`, '# Week\n\nReview the launch scope.\n'],
+      ['time/commitments.md', '# Commitments\n\n- Send the agreed review.\n'],
+      [`time/${dayDir(DAY)}/most-important/Focus.md`, '# Focus\n\nSettle the main decision.\n'],
+      [project, '# Brief\n\nThe review deadline moved.\n'],
+      [`time/${dayDir(DAY.addDays(-1))}/summary.md`, '# Summary\n\nLeave time between decisions.\n'],
+      [journal, '# Reflection\n\nPause before replying.\n'],
+    ]) {
+      const target = path.join(root, source)
+      await mkdir(path.dirname(target), { recursive: true })
+      await writeFile(target, content)
+      const stale = await getView()
+      await refreshBoth()
+      expectedCalls++
+      assert({
+        given: `a change to priority context in ${source}`,
+        should: 'invalidate and refresh both lists once',
+        actual: [
+          stale.record.todoPriority?.revision !== stale.record.todoPriority?.inputRevision,
+          stale.record.reminderPriority?.revision !== stale.record.reminderPriority?.inputRevision,
+          calls,
+        ],
+        expected: [true, true, { todos: expectedCalls, reminders: expectedCalls }],
+      })
+    }
+
+    await rm(path.join(root, journal))
+    await refreshBoth()
+    expectedCalls++
+    assert({
+      given: 'a recent journal used for priority is removed',
+      should: 'refresh both lists once with the remaining context',
+      actual: calls,
+      expected: { todos: expectedCalls, reminders: expectedCalls },
+    })
+
+    // Failure cooldown skips automatic re-tries until explicit retry: true.
+    failTodos = true
+    await writeFile(path.join(root, 'goals/Focus.md'), '# Focus\n\nRetry test.\n')
+    const failedBody = (await (await postPriority('todo-priority')).json()) as { view: DayView }
+    const callsAfterFail = calls.todos
+    await postPriority('todo-priority')
+    const callsDuringCooldown = calls.todos
+    failTodos = false
+    const retriedBody = (await (await postPriority('todo-priority', { retry: true })).json()) as { view: DayView }
+    const guards = [
+      (await postPriority('todo-priority', {}, { origin: 'https://example.com' })).status,
+      (await postPriority('todo-priority', {}, { 'sec-fetch-site': 'cross-site' })).status,
+      (await postPriority('todo-priority', {}, { 'content-type': 'text/plain' })).status,
+      (await postPriority('todo-priority', {}, {}, '2031-99-99')).status,
+    ]
+    assert({
+      given: 'a transient ranking failure followed by cooldown, explicit retry, and unsafe requests',
+      should: 'hold during cooldown, recover on retry: true, and reject cross-origin or invalid requests',
+      actual: {
+        hasWarning: Boolean(failedBody.view.record.todoPriority?.warning),
+        skippedInCooldown: callsDuringCooldown === callsAfterFail,
+        recoveredCalls: calls.todos - callsAfterFail,
+        recoveredWarning: retriedBody.view.record.todoPriority?.warning,
+        guards,
+      },
+      expected: {
+        hasWarning: true,
+        skippedInCooldown: true,
+        recoveredCalls: 1,
+        recoveredWarning: undefined,
+        guards: [403, 403, 400, 400],
       },
     })
   } finally {

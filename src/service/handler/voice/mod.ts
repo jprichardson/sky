@@ -188,6 +188,8 @@ export interface VoiceRoutesOptions {
    * passes logVoiceCall, and tests that build the routes themselves record nothing.
    */
   callLog?: (event: VoiceCallEvent) => void | Promise<void>
+  /** Grace window before a background tool returns its "running in the background" placeholder (defaults to 1000ms). */
+  backgroundGraceMs?: number
 }
 
 /** Mirrors ai:chat's tool-boundary clamp: an error must never carry megabytes. */
@@ -944,7 +946,7 @@ export function createVoiceRoutes(options: VoiceRoutesOptions): Hono {
         const early = await Promise.race([
           execution,
           new Promise<undefined>((resolve) => {
-            timer = setTimeout(() => resolve(undefined), BACKGROUND_GRACE_MS)
+            timer = setTimeout(() => resolve(undefined), options.backgroundGraceMs ?? BACKGROUND_GRACE_MS)
           }),
         ])
         clearTimeout(timer)

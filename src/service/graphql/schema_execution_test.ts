@@ -1,23 +1,42 @@
+import { parse } from 'graphql'
 import { DEFAULT_QUERY_LIMIT } from '#shared/models/DomainCollection/query/resolvers/shared.ts'
 import { Document } from '#shared/models/Markdown/mod.ts'
 import type MarkdownStore from '#shared/models/Markdown/Store/mod.ts'
 import PeopleStore from '#shared/models/Store/PeopleStore/mod.ts'
 import { assert, test } from '#test'
 import type { Store } from '../store.ts'
-import { createYogaInstance } from './schema.ts'
+import { createResolvers, createYogaInstance, typeDefs } from './schema.ts'
 
 /**
- * Execution smoke test for the service GraphQL layer.
+ * Execution and resolver-coverage test for the service GraphQL layer.
  *
- * schema_test.ts guards resolver *presence*; this guards resolver *behavior*:
- * every DomainCollection root field is executed through the real yoga
- * instance with a discriminating filter that only returns the expected row
- * when args arrive in the right parameter position. DC resolvers take
- * (args) root-value style while createSchema passes (parent, args) — the
- * delegates in schema.ts adapt between them. If that adaptation is ever
- * miswired (args read from the parent slot, or dropped entirely so filters
- * are ignored), these assertions fail even though the resolver exists.
+ * First guards resolver *presence* (every `Query` field in `typeDefs` has a
+ * resolver), then guards resolver *behavior*: every DomainCollection root field
+ * is executed through the real yoga instance with a discriminating filter that
+ * only returns the expected row when args arrive in the right parameter
+ * position. DC resolvers take (args) root-value style while createSchema passes
+ * (parent, args) — the delegates in schema.ts adapt between them.
  */
+
+test('every schema Query field has a service resolver', () => {
+  // A Query field without a resolver returns null, which violates the
+  // non-null list types ([Chat!]! etc.) and surfaces to clients as the
+  // masked "Unexpected error." — exactly how the chats query broke ai:chat.
+  const doc = parse(typeDefs)
+  const fields: string[] = []
+  for (const def of doc.definitions) {
+    if ((def.kind === 'ObjectTypeDefinition' || def.kind === 'ObjectTypeExtension') && def.name.value === 'Query') {
+      for (const field of def.fields ?? []) fields.push(field.name.value)
+    }
+  }
+  const resolvers = createResolvers({} as Store, null)
+  assert({
+    given: 'the service GraphQL schema and its resolver map',
+    should: 'define a resolver for every Query field',
+    actual: fields.filter((name) => !(name in resolvers.Query)),
+    expected: [],
+  })
+})
 
 // =============================================================================
 // Fixture store — two docs per type; each case's filter must select exactly one

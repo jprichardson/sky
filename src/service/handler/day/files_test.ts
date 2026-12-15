@@ -3,12 +3,13 @@ import * as path from 'node:path'
 import { exists, makeTempDir } from '#shared/fs/mod.ts'
 import { dayDir } from '#shared/nbfs/mod.ts'
 import { assert, test } from '#test'
-import { PlainDate } from '#universal/dates/nbdt/mod.ts'
+import { Instant, PlainDate } from '#universal/dates/nbdt/mod.ts'
 import { cleanRelativePath, kindOf, listFiles, type LocateAnswer, placeFile } from '../attachments/keep.ts'
 import { createDayFilesRoutes, type DayListing, noteTitle } from './files.ts'
 
 const YMD = '2026-03-05'
-const MODIFIED = new Date('2026-03-05T14:22:31.575Z')
+const MODIFIED_MS = Instant.from('2026-03-05T14:22:31.575Z').epochMilliseconds
+const MODIFIED_SEC = MODIFIED_MS / 1000
 
 interface World {
   userData: string
@@ -70,11 +71,11 @@ const listing = async (w: World, dir = ''): Promise<DayListing> =>
 async function fileOn(dir: string, name: string, bytes: string): Promise<string> {
   const file = path.join(dir, name)
   await writeFile(file, bytes)
-  await utimes(file, MODIFIED, MODIFIED)
+  await utimes(file, MODIFIED_SEC, MODIFIED_SEC)
   return file
 }
 
-const facts = (name: string, size: number) => ({ name, size, lastModified: MODIFIED.getTime() })
+const facts = (name: string, size: number) => ({ name, size, lastModified: MODIFIED_MS })
 
 const json = (body: unknown) => ({
   method: 'POST',

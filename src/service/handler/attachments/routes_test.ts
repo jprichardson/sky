@@ -6,14 +6,15 @@ import * as path from 'node:path'
 import { exists, makeTempDir } from '#shared/fs/mod.ts'
 import dayDir from '#shared/nbfs/dayDir.ts'
 import { assert, test } from '#test'
-import { PlainDate } from '#universal/dates/nbdt/mod.ts'
+import { Instant, PlainDate } from '#universal/dates/nbdt/mod.ts'
 import type { LocateAnswer } from './keep.ts'
 import { ATTACHMENT_MOUNT, createAttachmentRoutes } from './routes.ts'
 
 const DAY = new PlainDate('2026-03-05')
 const DAY_DOC = path.posix.join('time', dayDir(DAY), 'standup.md')
 const GUIDE_DOC = 'library/guides/spreadsheets.md'
-const MODIFIED = new Date('2026-03-05T14:22:31.575Z')
+const MODIFIED_MS = Instant.from('2026-03-05T14:22:31.575Z').epochMilliseconds
+const MODIFIED_SEC = MODIFIED_MS / 1000
 
 interface World {
   notebook: string
@@ -45,11 +46,11 @@ async function world(): Promise<World> {
 async function fileOn(dir: string, name: string, bytes: string): Promise<string> {
   const file = path.join(dir, name)
   await writeFile(file, bytes)
-  await utimes(file, MODIFIED, MODIFIED)
+  await utimes(file, MODIFIED_SEC, MODIFIED_SEC)
   return file
 }
 
-const facts = (name: string, size: number) => ({ name, size, lastModified: MODIFIED.getTime() })
+const facts = (name: string, size: number) => ({ name, size, lastModified: MODIFIED_MS })
 
 const json = (body: unknown) => ({
   method: 'POST',

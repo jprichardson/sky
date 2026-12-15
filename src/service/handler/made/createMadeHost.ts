@@ -40,6 +40,8 @@ export interface MadeHostOptions {
   trashDir?: string
   /** Where "Copy to the Desktop" puts its copy */
   desktopDir?: string
+  /** Monotonic millisecond clock for cache and undo expiry (defaults to `performance.now`) */
+  now?: () => number
 }
 
 /** What one delete did, kept for a while so it can be undone. */
@@ -169,6 +171,7 @@ export function createMadeHost(
     options.firstPage ?? ((pdf: string) => firstPagePng(pdf, path.join(madeDir(config.DIR_STATE), 'previews')))
   const trashDir = options.trashDir ?? defaultTrashDir(config.DIR_USER_DATA)
   const desktopDir = options.desktopDir ?? path.join(home, 'Desktop')
+  const now = options.now ?? (() => performance.now())
   const removals = new Map<string, Removal>()
 
   let facts: NotebookFacts | null = null
@@ -199,10 +202,10 @@ export function createMadeHost(
   // Several rows and tabs ask at once; one reading answers them all.
   let kept: { at: number; report: Promise<MadeReportView> } | null = null
   const report = (): Promise<MadeReportView> => {
-    const now = performance.now()
-    if (kept && now - kept.at < REPORT_KEPT_MS) return kept.report
+    const at = now()
+    if (kept && at - kept.at < REPORT_KEPT_MS) return kept.report
     const next = build()
-    kept = { at: now, report: next }
+    kept = { at, report: next }
     next.catch(() => {
       if (kept?.report === next) kept = null
     })
@@ -353,15 +356,15 @@ export function createMadeHost(
       }
       await store.hide(hide)
       kept = null
-      const now = performance.now()
-      for (const [token, removal] of removals) if (removal.expires < now) removals.delete(token)
+      const at = now()
+      for (const [token, removal] of removals) if (removal.expires < at) removals.delete(token)
       const undo = randomUUID()
-      removals.set(undo, { records, hidden: hide, moves, expires: now + UNDO_KEPT_MS })
+      removals.set(undo, { records, hidden: hide, moves, expires: at + UNDO_KEPT_MS })
       return { undo, trashed: moves.length }
     },
     async undo(token) {
       const removal = removals.get(token)
-      if (!removal || removal.expires < performance.now()) return 'nothing'
+      if (!removal || removal.expires < now()) return 'nothing'
       removals.delete(token)
       let whole = true
       for (const move of removal.moves.toReversed()) {

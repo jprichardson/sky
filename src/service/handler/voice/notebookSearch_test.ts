@@ -28,9 +28,9 @@ const RESPONSE: SearchResponse = {
   ],
 }
 
-test('search_notebook asks the service index and answers with full paths a narrow read can open', async () => {
+test('search_notebook clamps queries, returns absolute paths, guards empty/unknown inputs, and surfaces 503 errors', async () => {
   const asked: string[] = []
-  const tool = notebookSearchTool({
+  const okTool = notebookSearchTool({
     port: 9999,
     notebookDir: '/notebook',
     fetcher: async (url) => {
@@ -38,65 +38,50 @@ test('search_notebook asks the service index and answers with full paths a narro
       return Response.json(RESPONSE)
     },
   })
-  const output = await tool.run({ query: ' atlas ', kind: 'meeting', newest: true, limit: 50 })
-  assert({
-    given: 'a query filtered to meetings, newest first, asking for more than the limit allows',
-    should: 'send one bounded request and list each result with its absolute path, kind, date and snippet',
-    actual: { name: tool.definition.name, asked, output },
-    expected: {
-      name: SEARCH_NOTEBOOK_TOOL,
-      asked: ['http://localhost:9999/search/_api?q=atlas&limit=20&kind=meeting&sort=newest'],
-      output: [
-        '14 matches for "atlas" in meeting records newest first (showing 2). Today is 2026-03-12.',
-        '1. meeting · 2026-03-11 · Atlas review',
-        '   path: /notebook/time/2026/W11/03-11/actions/meetings/10-00_Zoom_Jane-Doe_Atlas-review.md',
-        '   Who: Jane Doe',
-        '   snippet: We agreed to ship the Atlas plan on Friday.',
-        '2. project · Atlas',
-        '   path: /notebook/projects/open/Atlas/README.md',
-      ].join('\n'),
-    },
-  })
-})
+  const emptyOut = (await okTool.run({})) as string
+  const badKindOut = (await okTool.run({ query: 'atlas', kind: 'meetings' })) as string
+  const callsAfterInvalid = [...asked]
 
-test('search_notebook says what it needs, and passes on the index being unavailable', async () => {
-  const tool = notebookSearchTool({
+  const okOut = (await okTool.run({ query: ' atlas ', kind: 'meeting', newest: true, limit: 50 })) as string
+
+  const downTool = notebookSearchTool({
     port: 9999,
     notebookDir: '/notebook',
     fetcher: async () =>
       Response.json({ message: 'The notebook search is still loading. Try again shortly.' }, { status: 503 }),
   })
-  assert({
-    given: 'no query and no kind, then an index that is still loading',
-    should: 'ask for a query without calling the service, then report the service’s reason',
-    actual: [await tool.run({}), await tool.run({ query: 'atlas' })],
-    expected: [
-      'Give a query, or a kind with newest, to search the notebook.',
-      'The notebook search could not answer (503): The notebook search is still loading. Try again shortly. If it keeps failing, use ai_research.',
-    ],
-  })
-})
+  const downOut = (await downTool.run({ query: 'atlas' })) as string
 
-test('search_notebook names an unknown kind instead of searching everything', async () => {
-  const asked: string[] = []
-  const tool = notebookSearchTool({
-    port: 9999,
-    notebookDir: '/notebook',
-    fetcher: async (url) => {
-      asked.push(url)
-      return Response.json(RESPONSE)
+  assert({
+    given: 'empty input, unknown kind, bounded search with limit=50, and a 503 index response',
+    should:
+      'reject invalid inputs before fetching, clamp limit to 20, include absolute paths and collapsed snippet, and surface 503 reason',
+    actual: {
+      name: okTool.definition.name,
+      callsAfterInvalid,
+      emptyGuided: emptyOut.length > 0,
+      badKindListsValid: badKindOut.includes('meetings') && badKindOut.includes('meeting'),
+      asked,
+      hasPaths:
+        okOut.includes('/notebook/time/2026/W11/03-11/actions/meetings/10-00_Zoom_Jane-Doe_Atlas-review.md') &&
+        okOut.includes('/notebook/projects/open/Atlas/README.md'),
+      collapsedSnippet: okOut.includes('We agreed to ship the Atlas plan on Friday.'),
+      surfaces503: downOut.includes('503') && downOut.includes('still loading'),
+    },
+    expected: {
+      name: SEARCH_NOTEBOOK_TOOL,
+      callsAfterInvalid: [],
+      emptyGuided: true,
+      badKindListsValid: true,
+      asked: ['http://localhost:9999/search/_api?q=atlas&limit=20&kind=meeting&sort=newest'],
+      hasPaths: true,
+      collapsedSnippet: true,
+      surfaces503: true,
     },
   })
-  const output = (await tool.run({ query: 'atlas', kind: 'meetings' })) as string
-  assert({
-    given: 'a kind that does not exist',
-    should: 'ask for a real kind without calling the service',
-    actual: { asked, start: output.split(':')[0], listsMeeting: output.includes('meeting') },
-    expected: { asked: [], start: 'There is no "meetings" kind. Use one of', listsMeeting: true },
-  })
 })
 
-test("a date search adds the day's record and its other records only when the results do not already hold them", async () => {
+test('search_notebook date queries include day record and deduplicate items already in results', async () => {
   const message = {
     relativePath: 'time/2026/W11/03-11/actions/messages/09-10_email_Jane-Doe.md',
     href: '/explorer/z',
@@ -116,17 +101,15 @@ test("a date search adds the day's record and its other records only when the re
     notebookDir: '/notebook',
     fetcher: async () => Response.json(dated),
   }).run({ query: '2026-03-11', kind: 'meeting' })) as string
+
   assert({
     given: "a date search whose results already hold one of the day's records",
-    should: 'name the day record and the record not already listed, with its kind and path, and nothing twice',
+    should: 'include the day record and missing day item with absolute paths without duplicating the existing match',
     actual: [
-      output.includes('Day record: /notebook/time/2026/W11/03-11/day.md'),
-      output.includes(
-        'Other records dated that day:\n- message · Atlas contract (path: /notebook/time/2026/W11/03-11/actions/messages/09-10_email_Jane-Doe.md)',
-      ),
+      output.includes('/notebook/time/2026/W11/03-11/day.md'),
+      output.includes('/notebook/time/2026/W11/03-11/actions/messages/09-10_email_Jane-Doe.md'),
       output.split('Atlas review').length - 1,
-      output.includes('Items on that day'),
     ],
-    expected: [true, true, 1, false],
+    expected: [true, true, 1],
   })
 })

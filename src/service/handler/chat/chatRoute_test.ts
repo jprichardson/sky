@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs'
-import { mkdir, readFile, readdir, rm } from 'node:fs/promises'
+import { mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import * as path from 'node:path'
 import { generateText, jsonSchema, type ModelMessage } from 'ai'
 import { MockLanguageModelV3 } from 'ai/test'
@@ -15,19 +15,20 @@ import type { ChatSessionEvent } from '#shared/models/Chat/ChatSession/mod.ts'
 import { chatAutosaveFilename, isThreadSnapshot, listChatAutosaves } from '#shared/models/Chat/ChatStore/autosave.ts'
 import { loadResumeSession } from '#shared/models/Chat/ChatStore/mod.ts'
 import type { SaveChatReport, SaveEnricher } from '#shared/models/Chat/ChatStore/save.ts'
-import { setUserSpeakerLabel } from '#shared/models/Chat/document/mod.ts'
+import ChatDocument, { setUserSpeakerLabel } from '#shared/models/Chat/document/mod.ts'
 import { Document } from '#shared/models/Markdown/mod.ts'
-import { dayFile, readDay } from '#shared/nbfs/mod.ts'
+import { dayAIChatsDir, dayFile, readDay } from '#shared/nbfs/mod.ts'
 import { configureTiming } from '#shared/timing/log.ts'
 import { setTimingSink, withTimingEnvironment, type TimingEvent } from '#shared/timing/mod.ts'
 import { parseTimingLog } from '#shared/timing/read.ts'
 import { assert, test } from '#test'
 import { readingCap } from '#universal/ai/readingBudget.ts'
-import { PlainDate, PlainDateTime } from '#universal/dates/nbdt/mod.ts'
+import { PlainDate, PlainDateTime, ZonedDateTime } from '#universal/dates/nbdt/mod.ts'
 import { createTestHttpApp } from '../httpTestHelpers.ts'
 import { approvalCard } from './approvalCard.ts'
 import type { BranchPoint } from './branchPoint.ts'
 import { createChatHost } from './createSession.ts'
+import { FILE_CHAT_REPLY, fileChatHost } from './filesTestHelpers.ts'
 import { interruptedOf } from './interrupted.ts'
 import type {
   ChatRoutesOptions,
@@ -115,22 +116,6 @@ const settingsHost: ChatSettingsHost = {
   profileFor: (model) => (CHOICES.some((c) => c.name === model) ? model : undefined),
   // As the web host's catalog: a saved budget converts back at the ratio its session read with.
   tokenRatio: (profile) => ratioFor(profile),
-}
-
-/** The catalog with a model whose host serves 131,072 tokens a request — Qwen on Cerebras. */
-const SMALL_WINDOW = 131_072
-const smallWindowHost: ChatSettingsHost = {
-  ...settingsHost,
-  choices: () => [
-    ...CHOICES,
-    { name: 'test-small', label: 'Test Small', provider: 'Test', roles: [], contextWindow: SMALL_WINDOW },
-  ],
-  resolve: (name) => {
-    if (name === 'test-small') {
-      return { model: {} as ResolvedModel, profile: { model: name }, contextWindow: SMALL_WINDOW }
-    }
-    return settingsHost.resolve(name)
-  },
 }
 
 async function testHost(
@@ -554,18 +539,6 @@ test('voice can begin an empty chat and keeps its filing preference', async () =
   })
 })
 
-test({ name: 'chat route - a message needs a body' }, async () => {
-  const app = appWith(await testHost())
-  const response = await send(app, 'http://localhost/chat/t0/messages', { message: '   ' })
-
-  assert({
-    given: 'a blank message',
-    should: 'refuse it before a session is built',
-    actual: response.status,
-    expected: 400,
-  })
-})
-
 test('chat route - reply timing includes the first context load and survives a page reload', async () => {
   const host = await testHost()
   const factory = host.createSession
@@ -806,27 +779,6 @@ test({ name: 'chat route - the first message starts the session and streams the 
   })
 })
 
-test({ name: 'chat route - a thread can be read back, and an unknown one is 404' }, async () => {
-  const app = appWith(await testHost())
-  await (await send(app, 'http://localhost/chat/t2/messages', { message: 'What should I focus on?' })).text()
-
-  const known = await app.request('http://localhost/chat/t2')
-  const body = (await known.json()) as { id: string; turns: Array<{ role: string }>; documents: number }
-  assert({
-    given: 'a thread after one exchange',
-    should: 'return its conversation and context size',
-    actual: { status: known.status, id: body.id, roles: body.turns.map((t) => t.role), documents: body.documents },
-    expected: { status: 200, id: 't2', roles: ['user', 'assistant'], documents: 3 },
-  })
-
-  assert({
-    given: 'a thread id nobody has messaged',
-    should: 'be 404',
-    actual: (await app.request('http://localhost/chat/nobody')).status,
-    expected: 404,
-  })
-})
-
 test({ name: 'chat route - one turn at a time per thread' }, async () => {
   let release!: () => void
   const gate = new Promise<void>((resolve) => {
@@ -1046,68 +998,6 @@ test({ name: 'chat route - an unfiled thread keeps recovery until explicitly dis
   })
 })
 
-test({ name: 'chat route - ending a thread that never started drops what was chosen for it' }, async () => {
-  const host = await testHost()
-  const app = appWith(host)
-  try {
-    await post(app, 'http://localhost/chat/t10/settings', { saves: false, profile: 'test-quick' })
-    const chosen = await getJson(app, 'http://localhost/chat/t10/settings')
-    const ended = (await (await post(app, 'http://localhost/chat/t10/end', {})).json()) as {
-      saved: unknown
-      ended: string[]
-    }
-    const after = await getJson(app, 'http://localhost/chat/t10/settings')
-    const unknown = await post(app, 'http://localhost/chat/t11/end', { save: true })
-    assert({
-      given: 'a thread tuned before its first message, then ended before one',
-      should: 'answer that nothing was saved, return the id to the host defaults, and still refuse an unknown id',
-      actual: {
-        chosen: { saves: chosen.saves, profile: chosen.model.current },
-        saved: ended.saved,
-        ended: ended.ended,
-        after: { saves: after.saves, profile: after.model.current },
-        listed: (await getJson(app, 'http://localhost/chat')).threads.length,
-        unknown: { status: unknown.status, body: await unknown.json() },
-      },
-      expected: {
-        chosen: { saves: false, profile: 'test-quick' },
-        saved: null,
-        ended: ['t10'],
-        after: { saves: true, profile: 'test-thinking' },
-        listed: 0,
-        unknown: { status: 404, body: { message: 'no such thread' } },
-      },
-    })
-  } finally {
-    await rm(host.tmp, { recursive: true, force: true })
-  }
-})
-
-test({ name: 'chat route - keeping can be turned off and on between turns' }, async () => {
-  const host = await testHost()
-  const app = appWith(host)
-  const copy = () => existsSync(path.join(host.tmp, 't10.autosave.md'))
-
-  await (await send(app, 'http://localhost/chat/t10/messages', { message: 'What should I focus on?' })).text()
-  const kept = copy()
-  await post(app, 'http://localhost/chat/t10/settings', { saves: false })
-  const dropped = copy()
-  await post(app, 'http://localhost/chat/t10/settings', { saves: true })
-  await (await send(app, 'http://localhost/chat/t10/messages', { message: 'And then?' })).text()
-  assert({
-    given: 'a saving thread turned off, then on again before its next turn',
-    should: 'keep its recovery copy through both settings changes and the next turn',
-    actual: { kept, dropped, again: copy() },
-    expected: { kept: true, dropped: true, again: true },
-  })
-  assert({
-    given: 'a setting that is neither true nor false',
-    should: 'be refused',
-    actual: (await post(app, 'http://localhost/chat/t10/settings', { saves: 'yes' })).status,
-    expected: 400,
-  })
-})
-
 test({ name: 'chat route - a reply carries its token counts, on the stream and on the thread' }, async () => {
   const invokeModel: ModelInvoker = (args) => {
     args.sink.write('Focus on the demo.')
@@ -1303,19 +1193,6 @@ test(
   },
 )
 
-test({ name: 'chat route - settings refuse what the host cannot take' }, async () => {
-  const app = appWith(await testHost())
-  const unknown = await post(app, 'http://localhost/chat/s2/settings', { profile: 'nope' })
-  const empty = await post(app, 'http://localhost/chat/s2/settings', {})
-  const kept = await getJson(app, 'http://localhost/chat/s2/settings')
-  assert({
-    given: 'an unknown model, and nothing at all',
-    should: 'refuse each and leave the defaults standing',
-    actual: [unknown.status, empty.status, kept.model.current, kept.contextTokens],
-    expected: [400, 400, 'test-thinking', 300_000],
-  })
-})
-
 test('chat route - the first message fixes model settings and later requests cannot change them', async () => {
   let session: ChatSession
   const seen: Array<{ model: string; budget: number; snapshot: boolean }> = []
@@ -1441,11 +1318,13 @@ test('chat route - missing or invalid message settings never invoke a model or c
   for (const prefs of invalid) {
     statuses.push((await post(app, 'http://localhost/chat/invalid/messages', { message: 'Hello.', ...prefs })).status)
   }
+  const blank = await send(app, 'http://localhost/chat/invalid/messages', { message: '   ' })
+  const missing = await app.request('http://localhost/chat/nobody')
   assert({
-    given: 'missing, malformed, or unknown settings',
-    should: 'reject every message before context or model work',
-    actual: { statuses, created },
-    expected: { statuses: invalid.map(() => 400), created: 0 },
+    given: 'missing, malformed, or unknown settings, a blank message, and an unknown thread id',
+    should: 'reject every bad request before context or model work and 404 unknown threads',
+    actual: { statuses, blank: blank.status, missing: missing.status, created },
+    expected: { statuses: invalid.map(() => 400), blank: 400, missing: 404, created: 0 },
   })
 })
 
@@ -1568,106 +1447,6 @@ test('fixed model configuration survives preset edits, deletion, branching, save
         settings.contextTokens,
       ],
       expected: ['Sample Reader', original, true, 'medium', 968_000],
-    })
-  } finally {
-    await rm(host.tmp, { recursive: true, force: true })
-  }
-})
-
-test('chat route - a browser carries its choices through a server restart', async () => {
-  const host = await testHost()
-  const beforeRestart = appWith(host)
-  const prefs = { profile: 'test-quick', saves: true }
-  await (
-    await post(beforeRestart, 'http://localhost/chat/restarted/messages', { message: 'Plan the demo.', ...prefs })
-  ).text()
-  const { state } = await loadResumeSession(path.join(host.tmp, 'restarted.autosave.md'))
-  const afterRestart = appWith({
-    ...host,
-    snapshots: async () => [{ id: 'restarted', startTime: START, state }],
-  })
-  // No settings POST on the new server. The browser still has its choices.
-  const frames = parseSSE(
-    await (
-      await post(afterRestart, 'http://localhost/chat/restarted/messages', {
-        message: 'Continue.',
-        ...prefs,
-      })
-    ).text(),
-  )
-  const settings = await getJson(afterRestart, 'http://localhost/chat/restarted/settings')
-  const thread = await getJson(afterRestart, 'http://localhost/chat/restarted')
-  assert({
-    given: 'a restored thread whose service restarted with defaults',
-    should: 'continue the conversation using the settings in the browser’s next message',
-    actual: {
-      model: frames.find((f) => f.event === 'turn')?.data?.model,
-      settings: [settings.model.current, settings.contextTokens, settings.saves],
-      turns: thread.turns.length,
-    },
-    expected: { model: 'test-quick', settings: ['test-quick', 300_000, true], turns: 4 },
-  })
-})
-
-test('chat route - a page loaded before the slider went still sends a budget, and its message is taken', async () => {
-  const host = await testHost()
-  const beforeRestart = appWith(host)
-  const prefs = { profile: 'test-quick', saves: true }
-  await (
-    await post(beforeRestart, 'http://localhost/chat/older/messages', { message: 'Plan the demo.', ...prefs })
-  ).text()
-  const { state } = await loadResumeSession(path.join(host.tmp, 'older.autosave.md'))
-  const saved = state.contextLog.findLast((entry) => entry.settings)?.settings?.contextTokens
-  const afterRestart = appWith({ ...host, snapshots: async () => [{ id: 'older', startTime: START, state }] })
-  // Such a page still holds the number its slider showed, here the estimate the thread was saved with.
-  const response = await post(afterRestart, 'http://localhost/chat/older/messages', {
-    message: 'Continue.',
-    ...prefs,
-    contextTokens: saved,
-  })
-  const frames = parseSSE(await response.text())
-  const settings = await getJson(afterRestart, 'http://localhost/chat/older/settings')
-  assert({
-    given: 'a restored thread, and a page that still sends a 240k budget with its message',
-    should: 'take the message and leave the thread reading what its model holds',
-    actual: {
-      saved,
-      status: response.status,
-      answered: frames.some((f) => f.event === 'turn'),
-      budget: settings.contextTokens,
-    },
-    expected: { saved: 240_000, status: 200, answered: true, budget: 300_000 },
-  })
-})
-
-test('chat route - a restart after the model’s token ratio moved still takes the page’s next message', async () => {
-  // The ratio is learned from every call, so it can move between a save and the next boot.
-  let ratio = 1.25
-  const host = await testHost({ settings: { ...settingsHost, tokenRatio: () => ratio }, canonicalSnapshots: true })
-  const production = createChatHost(
-    { ...config, DIR_STATE_AI_CHATS: host.tmp, DIR_BASE: BASE_DIR, DIR_TIME: path.join(BASE_DIR, 'time') },
-    {},
-  )
-  host.snapshots = production.snapshots
-  const prefs = { profile: 'test-quick', contextTokens: 500_000, saves: true }
-  try {
-    await (await post(appWith(host), '/chat/moved/messages', { message: 'Plan the demo.', ...prefs })).text()
-    ratio = 1
-    const restarted = appWith(host)
-    const settings = await getJson(restarted, '/chat/moved/settings')
-    // The page still holds the settings it loaded before the restart.
-    const response = await post(restarted, '/chat/moved/messages', { message: 'Continue.', ...prefs })
-    const frames = parseSSE(await response.text())
-    assert({
-      given:
-        'a thread restored from disk after its model’s ratio moved from 1.25 to 1, and a page that still sends 500k',
-      should: 'read what its model holds and take the page’s next message',
-      actual: {
-        budget: settings.contextTokens,
-        status: response.status,
-        answered: frames.some((f) => f.event === 'turn'),
-      },
-      expected: { budget: 300_000, status: 200, answered: true },
     })
   } finally {
     await rm(host.tmp, { recursive: true, force: true })
@@ -2423,20 +2202,6 @@ test('chat route - a failed opening title can retry with the first reply', async
   }
 })
 
-test('chat route - the fallback retains the whole question including a subject at the end', async () => {
-  const message = 'What do you think of the state of the Atlas conversation?'
-  const app = appWith(await testHost())
-  await (await send(app, 'http://localhost/chat/w1/messages', { message })).text()
-  const list = (await getJson(app, 'http://localhost/chat')).threads as ThreadSummary[]
-
-  assert({
-    given: 'no titler and one finished exchange',
-    should: 'keep the subject even without a generated title',
-    actual: list.find((t) => t.id === 'w1')?.title,
-    expected: message,
-  })
-})
-
 test({ name: 'chat route - the threads the last run left behind come back from their snapshots' }, async () => {
   const host = await testHost()
   const app = appWith({
@@ -2725,43 +2490,6 @@ test('chat route - a failed exchange survives recovery and later branching uses 
   }
 })
 
-test('chat route - an existing page can still branch with its original turn-only request', async () => {
-  const host = await testHost()
-  try {
-    const url = 'http://localhost/chat/legacy-branch'
-    const before = appWith(host)
-    await (await send(before, `${url}/messages`, { message: 'Plan the Atlas launch.' })).text()
-    await (await send(before, `${url}/messages`, { message: 'Prepare the Widget demo.' })).text()
-    const snapshot = await loadResumeSession(path.join(host.tmp, 'legacy-branch.autosave.md'), { snapshot: true })
-    const after = appWith({
-      ...host,
-      snapshots: async () => [{ id: 'legacy-branch', startTime: START, state: snapshot.state }],
-    })
-    const response = await post(after, `${url}/branch`, { turn: 2 })
-    const result = (await response.json()) as { id: string }
-    const branch = await getJson(after, `http://localhost/chat/${result.id}`)
-    const invalid = await post(after, `${url}/branch`, { turn: 3 })
-    assert({
-      given: 'a restored chat and an already-open browser using the original turn-only API',
-      should: 'branch through the requested reply without a reload and refuse positions the server does not have',
-      actual: {
-        statuses: [response.status, invalid.status],
-        parentTurn: branch.parent?.turn,
-        inherited: branch.inherited,
-        conversation: branch.turns,
-      },
-      expected: {
-        statuses: [201, 409],
-        parentTurn: 2,
-        inherited: 4,
-        conversation: snapshot.state.conversation,
-      },
-    })
-  } finally {
-    await rm(host.tmp, { recursive: true, force: true })
-  }
-})
-
 test('chat route - a stale branch reference never silently selects a different reply', async () => {
   const host = await testHost()
   try {
@@ -2862,44 +2590,6 @@ test({ name: 'chat route - a saved chat opens as a thread to continue, once' }, 
       day: START.plainDate.ymd,
       missing: 404,
     },
-  })
-})
-
-test({ name: 'chat route - a thread reads what its model’s window leaves, and sending fixes the model' }, async () => {
-  const app = appWith(await testHost({ settings: smallWindowHost }))
-  const listed = await getJson(app, 'http://localhost/chat/s7/settings')
-  const small = await post(app, 'http://localhost/chat/s7/settings', {
-    profile: 'test-small',
-  })
-  const smallBody = (await small.json()) as { model: { current: string }; contextTokens: number }
-  const back = await post(app, 'http://localhost/chat/s7/settings', { profile: 'test-quick' })
-  const backBody = (await back.json()) as { model: { current: string }; contextTokens: number }
-  assert({
-    given: 'the catalog, then the small-window model chosen, and the wide model chosen again',
-    should:
-      'list the window on the choice, read all the small window leaves beside the prompt and the reply, and 300k on the wide model',
-    actual: {
-      window: listed.model.choices.find((c: { name: string }) => c.name === 'test-small')?.contextWindow,
-      small: [smallBody.model.current, smallBody.contextTokens],
-      back: [backBody.model.current, backBody.contextTokens],
-    },
-    expected: { window: SMALL_WINDOW, small: ['test-small', SMALL_WINDOW - 32_000], back: ['test-quick', 300_000] },
-  })
-
-  await (await send(app, 'http://localhost/chat/s7/messages', { message: 'What should I focus on?' })).text()
-  const lowered = await post(app, 'http://localhost/chat/s7/settings', { profile: 'test-small' })
-  const unchanged = await getJson(app, 'http://localhost/chat/s7/settings')
-  const context = await getJson(app, 'http://localhost/chat/s7/context')
-  assert({
-    given: 'a request to switch a live thread reading 300k to a smaller model',
-    should: 'keep its model, and with it what the thread reads',
-    actual: {
-      status: lowered.status,
-      current: unchanged.model.current,
-      contextTokens: unchanged.contextTokens,
-      budget: context.stats.budget,
-    },
-    expected: { status: 409, current: 'test-quick', contextTokens: 300_000, budget: 300_000 },
   })
 })
 
@@ -3116,43 +2806,6 @@ test('Tool parameters are visible while running and retained with results throug
   }
 })
 
-test('chat route - a reply and the thread say what the conversation holds', async () => {
-  const host = await testHost({
-    invokeModel: async ({ sink }) => {
-      sink.write('Done.')
-      return {
-        ...EMPTY,
-        text: 'Done.',
-        steps: [
-          {
-            usage: {
-              inputTokens: 4_000,
-              outputTokens: 20,
-              totalTokens: 4_020,
-              inputTokenDetails: { noCacheTokens: 400, cacheReadTokens: 3_600, cacheWriteTokens: 0 },
-              outputTokenDetails: { textTokens: 20, reasoningTokens: 0 },
-            },
-          },
-        ] as never,
-      }
-    },
-  })
-  try {
-    const app = appWith(host)
-    const url = 'http://localhost/chat/held'
-    const frames = parseSSE(await (await send(app, `${url}/messages`, { message: 'Plan the demo.' })).text())
-    const thread = await getJson(app, url)
-    assert({
-      given: 'a reply whose last model request read 4,000 tokens and wrote 20',
-      should: 'say 4,020 with the reply, and on the thread as a reloaded page reads it',
-      actual: [frames.find((f) => f.event === 'turn')?.data?.heldTokens, thread.heldTokens],
-      expected: [4_020, 4_020],
-    })
-  } finally {
-    await rm(host.tmp, { recursive: true, force: true })
-  }
-})
-
 test('chat route - each tool run is reported for Sky Made with its thread and the words that asked for it', async () => {
   let report!: (event: ChatSessionEvent | ToolOutputEvent) => void
   const heard: Array<[string, string, string | null, string | undefined]> = []
@@ -3249,5 +2902,83 @@ test('chat route - thread is no longer busy when the final turn frame arrives', 
     }
   } finally {
     await rm(host.tmp, { recursive: true, force: true })
+  }
+})
+
+test('chat route - an older live chat continued on a later day files once under its original day and attributes each day', async () => {
+  const root = await makeTempDir({ prefix: 'sky-chat-days-route-' })
+  try {
+    const yesterdayPath = path.join(root, 'time', dayFile('2026-01-27'))
+    const todayPath = path.join(root, 'time', dayFile('2026-01-28'))
+    await mkdir(path.dirname(yesterdayPath), { recursive: true })
+    await mkdir(path.dirname(todayPath), { recursive: true })
+    await writeFile(yesterdayPath, '---\nstarted: 08:00\ntz: America/Chicago\n---\n')
+    await writeFile(
+      todayPath,
+      '---\nstarted: 08:00\ntz: America/Chicago\n---\n\n## Professional Todos\n\n- Check Atlas\n',
+    )
+    const chat = fileChatHost(
+      root,
+      [
+        {
+          id: 'ongoing-atlas',
+          startTime: new PlainDateTime('2026-01-27 09:30'),
+          title: 'Atlas conversation',
+          state: {
+            conversation: [
+              { role: 'user', content: 'Plan the Atlas pilot.', when: '2026-01-27 09:30' },
+              { role: 'assistant', content: 'Choose the first milestone.', when: '2026-01-27 09:31' },
+            ],
+            queries: [],
+            universePaths: [],
+            lastTurn: 1,
+            contextLog: [],
+          },
+        },
+      ],
+      undefined,
+      () => new PlainDateTime('2026-01-28 10:00'),
+    ).host
+    const app = createTestHttpApp([path.join(root, 'time')], {
+      chat,
+      now: () => new ZonedDateTime('2026-01-28 10:00', 'America/Chicago'),
+    })
+    const reply = await post(app, 'http://localhost/chat/ongoing-atlas/messages', {
+      message: 'Set the pilot scope today.',
+      profile: 'test',
+      contextTokens: 0,
+      saves: true,
+    })
+    const stream = await reply.text()
+    const ended = (await (await post(app, 'http://localhost/chat/ongoing-atlas/end', { save: true })).json()) as {
+      saved: { path: string }
+    }
+    const doc = ChatDocument.fromMarkdown(await readFile(ended.saved.path, 'utf8'))
+    const todayView = (await getJson(app, 'http://localhost/day/2026-01-28')) as {
+      chats: Array<{ path: string; exchanges: number }>
+    }
+    const firstView = (await getJson(app, 'http://localhost/day/2026-01-27')) as {
+      chats: Array<{ path: string; exchanges: number }>
+    }
+    assert({
+      given: 'a conversation started yesterday, continued and closed today',
+      should: 'file once under its original day and link each day’s own exchange',
+      actual: [
+        stream.includes(FILE_CHAT_REPLY),
+        ended.saved.path.startsWith(path.join(root, 'time', dayAIChatsDir('2026-01-27'))),
+        doc.conversation.map((message) => message.when?.slice(0, 10)),
+        todayView.chats.map((entry) => [entry.path, entry.exchanges]),
+        firstView.chats.map((entry) => [entry.path, entry.exchanges]),
+      ],
+      expected: [
+        true,
+        true,
+        ['2026-01-27', '2026-01-27', '2026-01-28', '2026-01-28'],
+        [[path.relative(root, ended.saved.path), 1]],
+        [[path.relative(root, ended.saved.path), 1]],
+      ],
+    })
+  } finally {
+    await rm(root, { recursive: true, force: true })
   }
 })

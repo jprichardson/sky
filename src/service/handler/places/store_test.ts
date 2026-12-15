@@ -6,7 +6,7 @@ import { assert, test } from '#test'
 import { ZonedDateTime } from '#universal/dates/nbdt/mod.ts'
 import { createTestHttpApp } from '../httpTestHelpers.ts'
 import { createPlacesStore } from './store.ts'
-import { blankPlace, isWithinPlace, type PlacesOptions } from './types.ts'
+import { blankPlace, isWithinPlace, placeMapHref, type PlacesOptions } from './types.ts'
 
 async function fixture() {
   const root = await mkdtemp(path.join(tmpdir(), 'sky-places-test-'))
@@ -511,4 +511,49 @@ test('Locations: saved places and countries to choose, Google Maps cities saved 
   } finally {
     await f.close()
   }
+})
+
+test('placeMapHref keeps valid saved Maps links and falls back safely for javascript: or credentialed URLs', () => {
+  const validLinks = [
+    'https://maps.google.com/?cid=424242',
+    'http://maps.google.com/?cid=424242',
+    'https://www.google.com/maps?cid=424242',
+    'https://www.google.co.uk/maps/place/Atlas+Cafe',
+    'https://maps.app.goo.gl/ExampleAtlasPlace',
+    'https://goo.gl/maps/ExampleAtlasPlace',
+  ]
+  const place = {
+    ...blankPlace(),
+    name: 'Atlas Cafe',
+    address: '12 Example Street',
+    googlePlaceId: 'sample-place-id',
+    coordinates: { latitude: 48.85837, longitude: 2.294481 },
+  }
+  const rejectedFallbacks = ['', 'not a URL', 'javascript:alert(1)', 'https://user:password@example.com/'].map(
+    (googleMapsUrl) => {
+      const url = new URL(placeMapHref({ ...place, googleMapsUrl }))
+      return [url.origin, url.pathname, url.searchParams.get('query'), url.searchParams.get('query_place_id')]
+    },
+  )
+  const nameOnly = new URL(placeMapHref({ ...place, coordinates: null, googlePlaceId: '' }))
+
+  assert({
+    given: 'valid Google Maps URLs, unsafe/unusable URLs (including javascript: XSS), and a place without coordinates',
+    should: 'preserve valid Maps links, reject unsafe links to coordinate search, and fall back to name+address search',
+    actual: [
+      validLinks.map((googleMapsUrl) => placeMapHref({ ...place, googleMapsUrl })),
+      rejectedFallbacks,
+      nameOnly.searchParams.get('query'),
+    ],
+    expected: [
+      validLinks,
+      Array.from({ length: 4 }, () => [
+        'https://www.google.com',
+        '/maps/search/',
+        '48.85837,2.294481',
+        'sample-place-id',
+      ]),
+      'Atlas Cafe, 12 Example Street',
+    ],
+  })
 })

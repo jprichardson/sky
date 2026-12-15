@@ -1,336 +1,83 @@
-/**
- * Tests for standalone ScoringStore.
- */
-
 import { assert, test } from '#test'
 import { PlainDate } from '#universal/dates/nbdt/mod.ts'
-import { INTERACTION_WEIGHTS, ScoringStore } from './mod.ts'
+import type { Store } from '../store.ts'
+import { createContactLookup, createScoreLookup } from './contacts.ts'
+import { isFamily } from './familiarity.ts'
+import { INTERACTION_WEIGHTS, RECENCY_MULTIPLIERS, ScoringStore } from './mod.ts'
 
 const referenceDate = new PlainDate('2026-02-01')
 
-test('ScoringStore - records person interaction with full weight for recent date', () => {
-  const scoring = new ScoringStore()
-  scoring.recordPersonInteraction('Alice', '2026-02-01', INTERACTION_WEIGHTS.meeting, referenceDate)
-
-  const score = scoring.personScores.get('Alice')
-  assert({
-    given: 'a meeting interaction today',
-    should: 'have full weight score (10)',
-    actual: score?.score,
-    expected: 10,
-  })
-  assert({
-    given: 'a meeting interaction today',
-    should: 'have 1 interaction count',
-    actual: score?.interactionCount,
-    expected: 1,
-  })
-  assert({
-    given: 'a meeting interaction today',
-    should: 'track the interaction date',
-    actual: score?.lastInteraction,
-    expected: '2026-02-01',
-  })
-})
-
-test('ScoringStore - records org interaction with full weight for recent date', () => {
-  const scoring = new ScoringStore()
-  scoring.recordOrgInteraction('Acme Inc', '2026-02-01', INTERACTION_WEIGHTS.project, referenceDate)
-
-  const score = scoring.orgScores.get('Acme Inc')
-  assert({
-    given: 'a project interaction today',
-    should: 'have full weight score (10)',
-    actual: score?.score,
-    expected: 10,
-  })
-  assert({
-    given: 'a project interaction today',
-    should: 'have 1 interaction count',
-    actual: score?.interactionCount,
-    expected: 1,
-  })
-})
-
-test('ScoringStore - compounds multiple interactions', () => {
+test('ScoringStore - recency tiers, compounding, sorting, and clear across people, orgs, and tags', () => {
   const scoring = new ScoringStore()
 
-  // Two meetings in the same week
+  // Recency boundaries (week, month, quarter, year, older, and >2yr halving per year)
+  const recency = [0, 7, 8, 30, 31, 90, 91, 365, 366, 730, 731, 1096].map((daysAgo) =>
+    scoring.calculateRecencyMultiplier(referenceDate.addDays(-daysAgo).ymd, referenceDate),
+  )
+  assert({
+    given: 'interaction ages spanning every recency tier including multi-year decay',
+    should: 'return exact tier multipliers and halve each year past two years',
+    actual: recency,
+    expected: [
+      RECENCY_MULTIPLIERS.week,
+      RECENCY_MULTIPLIERS.week,
+      RECENCY_MULTIPLIERS.month,
+      RECENCY_MULTIPLIERS.month,
+      RECENCY_MULTIPLIERS.quarter,
+      RECENCY_MULTIPLIERS.quarter,
+      RECENCY_MULTIPLIERS.year,
+      RECENCY_MULTIPLIERS.year,
+      RECENCY_MULTIPLIERS.older,
+      RECENCY_MULTIPLIERS.older,
+      RECENCY_MULTIPLIERS.older / 2,
+      RECENCY_MULTIPLIERS.older / 4,
+    ],
+  })
+
+  // Compounding, decay, and zero-score inclusion + sort order
   scoring.recordPersonInteraction('Bob', '2026-02-01', INTERACTION_WEIGHTS.meeting, referenceDate)
   scoring.recordPersonInteraction('Bob', '2026-01-28', INTERACTION_WEIGHTS.meeting, referenceDate)
-
-  const score = scoring.personScores.get('Bob')
-  assert({
-    given: 'two meetings in the same week',
-    should: 'compound the scores (10 + 10)',
-    actual: score?.score,
-    expected: 20,
-  })
-  assert({
-    given: 'two interactions',
-    should: 'count both interactions',
-    actual: score?.interactionCount,
-    expected: 2,
-  })
-  assert({
-    given: 'two interactions',
-    should: 'track the most recent date',
-    actual: score?.lastInteraction,
-    expected: '2026-02-01',
-  })
-})
-
-test('ScoringStore - applies recency decay to older interactions', () => {
-  const scoring = new ScoringStore()
-
-  // Meeting 15 days ago (month tier: 0.5x)
   scoring.recordPersonInteraction('Carol', '2026-01-17', INTERACTION_WEIGHTS.meeting, referenceDate)
-
-  const score = scoring.personScores.get('Carol')
-  assert({
-    given: 'a meeting 15 days ago',
-    should: 'apply 0.5x recency multiplier (10 × 0.5 = 5)',
-    actual: score?.score,
-    expected: 5,
-  })
-})
-
-test('ScoringStore - getPeopleWithScores includes all people even without scores', () => {
-  const scoring = new ScoringStore()
-  scoring.recordPersonInteraction('Alice', '2026-02-01', INTERACTION_WEIGHTS.meeting, referenceDate)
-
-  const allPeople = ['Alice', 'Bob', 'Carol']
-  const scores = scoring.getPeopleWithScores(allPeople)
-
-  assert({
-    given: 'a list of 3 people with only 1 having interactions',
-    should: 'return all 3 people',
-    actual: scores.length,
-    expected: 3,
-  })
-  assert({
-    given: 'Alice has the highest score',
-    should: 'sort Alice first',
-    actual: scores[0].name,
-    expected: 'Alice',
-  })
-  assert({
-    given: 'Bob has no interactions',
-    should: 'have zero score',
-    actual: scores[1].score,
-    expected: 0,
-  })
-})
-
-test('ScoringStore - getOrgsWithScores sorts by score descending', () => {
-  const scoring = new ScoringStore()
-  scoring.recordOrgInteraction('Small Co', '2026-02-01', INTERACTION_WEIGHTS.day, referenceDate) // 2 points
-  scoring.recordOrgInteraction('Big Corp', '2026-02-01', INTERACTION_WEIGHTS.meeting, referenceDate) // 10 points
-
-  const allOrgs = ['Small Co', 'Big Corp']
-  const scores = scoring.getOrgsWithScores(allOrgs)
-
-  assert({
-    given: 'Big Corp has higher score',
-    should: 'sort Big Corp first',
-    actual: scores[0].name,
-    expected: 'Big Corp',
-  })
-  assert({
-    given: 'Big Corp meeting interaction',
-    should: 'have score of 10',
-    actual: scores[0].score,
-    expected: 10,
-  })
-  assert({
-    given: 'Small Co day mention',
-    should: 'have score of 2',
-    actual: scores[1].score,
-    expected: 2,
-  })
-})
-
-test('ScoringStore - clear() removes all scores', () => {
-  const scoring = new ScoringStore()
-  scoring.recordPersonInteraction('Alice', '2026-02-01', INTERACTION_WEIGHTS.meeting, referenceDate)
-  scoring.recordOrgInteraction('Acme', '2026-02-01', INTERACTION_WEIGHTS.project, referenceDate)
-
-  assert({
-    given: 'recorded person and org interactions',
-    should: 'have 1 person score',
-    actual: scoring.personScores.size,
-    expected: 1,
-  })
-  assert({
-    given: 'recorded person and org interactions',
-    should: 'have 1 org score',
-    actual: scoring.orgScores.size,
-    expected: 1,
-  })
-
-  scoring.clear()
-
-  assert({
-    given: 'clear() called',
-    should: 'have no person scores',
-    actual: scoring.personScores.size,
-    expected: 0,
-  })
-  assert({
-    given: 'clear() called',
-    should: 'have no org scores',
-    actual: scoring.orgScores.size,
-    expected: 0,
-  })
-})
-
-// --- Tag scoring tests ---
-
-test('ScoringStore - records tag interaction with recency multiplier', () => {
-  const scoring = new ScoringStore()
-  scoring.recordTagInteraction('project', '2026-02-01', referenceDate)
-
-  const score = scoring.tagScores.get('project')
-  assert({
-    given: 'a tag used today',
-    should: 'have full weight score (1.0)',
-    actual: score?.score,
-    expected: 1.0,
-  })
-  assert({
-    given: 'a tag used today',
-    should: 'have 1 file count',
-    actual: score?.fileCount,
-    expected: 1,
-  })
-  assert({
-    given: 'a tag used today',
-    should: 'track the last seen date',
-    actual: score?.lastSeen,
-    expected: '2026-02-01',
-  })
-})
-
-test('ScoringStore - compounds tag usage across files', () => {
-  const scoring = new ScoringStore()
-
-  scoring.recordTagInteraction('daily', '2026-02-01', referenceDate)
-  scoring.recordTagInteraction('daily', '2026-01-31', referenceDate)
-  scoring.recordTagInteraction('daily', '2026-01-30', referenceDate)
-
-  const score = scoring.tagScores.get('daily')
-  assert({
-    given: 'a tag used in 3 files this week',
-    should: 'compound the scores (1.0 + 1.0 + 1.0)',
-    actual: score?.score,
-    expected: 3.0,
-  })
-  assert({
-    given: '3 file appearances',
-    should: 'count all files',
-    actual: score?.fileCount,
-    expected: 3,
-  })
-})
-
-test('ScoringStore - applies recency decay to older tag usage', () => {
-  const scoring = new ScoringStore()
-
-  // Tag used 15 days ago (month tier: 0.5x)
-  scoring.recordTagInteraction('old-tag', '2026-01-17', referenceDate)
-
-  const score = scoring.tagScores.get('old-tag')
-  assert({
-    given: 'a tag used 15 days ago',
-    should: 'apply 0.5x recency multiplier',
-    actual: score?.score,
-    expected: 0.5,
-  })
-})
-
-test('ScoringStore - getTagsWithScores sorts by score descending', () => {
-  const scoring = new ScoringStore()
-
-  // 'rare' used once 15 days ago = 0.5
+  scoring.recordOrgInteraction('Small Co', '2026-02-01', INTERACTION_WEIGHTS.day, referenceDate)
+  scoring.recordOrgInteraction('Big Corp', '2026-02-01', INTERACTION_WEIGHTS.project, referenceDate)
   scoring.recordTagInteraction('rare', '2026-01-17', referenceDate)
-  // 'common' used 3 times this week = 3.0
   scoring.recordTagInteraction('common', '2026-02-01', referenceDate)
   scoring.recordTagInteraction('common', '2026-01-31', referenceDate)
-  scoring.recordTagInteraction('common', '2026-01-30', referenceDate)
-
-  const allTags = ['common', 'rare', 'unused']
-  const scores = scoring.getTagsWithScores(allTags)
 
   assert({
-    given: '3 tags (2 with scores, 1 without)',
-    should: 'return all 3',
-    actual: scores.length,
-    expected: 3,
-  })
-  assert({
-    given: 'common has highest score',
-    should: 'sort common first',
-    actual: scores[0].name,
-    expected: 'common',
-  })
-  assert({
-    given: 'rare has second highest score',
-    should: 'sort rare second',
-    actual: scores[1].name,
-    expected: 'rare',
-  })
-  assert({
-    given: 'unused has no score',
-    should: 'have zero score',
-    actual: scores[2].score,
-    expected: 0,
-  })
-})
-
-test('ScoringStore - clear removes tag scores', () => {
-  const scoring = new ScoringStore()
-  scoring.recordTagInteraction('test', '2026-02-01', referenceDate)
-
-  assert({
-    given: 'recorded tag interaction',
-    should: 'have 1 tag score',
-    actual: scoring.tagScores.size,
-    expected: 1,
+    given: 'scored and unscored people, orgs, and tags',
+    should: 'compound weights with recency decay, sort descending then by name, and include unscored entries at 0',
+    actual: {
+      people: scoring
+        .getPeopleWithScores(['Carol', 'Bob', 'Alice'])
+        .map((p) => [p.name, p.score, p.interactionCount, p.lastInteraction]),
+      orgs: scoring.getOrgsWithScores(['Small Co', 'Big Corp']).map((o) => [o.name, o.score]),
+      tags: scoring.getTagsWithScores(['rare', 'common', 'unused']).map((t) => [t.name, t.score, t.fileCount]),
+    },
+    expected: {
+      people: [
+        ['Bob', 20, 2, '2026-02-01'],
+        ['Carol', 5, 1, '2026-01-17'],
+        ['Alice', 0, 0, null],
+      ],
+      orgs: [
+        ['Big Corp', 10],
+        ['Small Co', 2],
+      ],
+      tags: [
+        ['common', 2, 2],
+        ['rare', 0.5, 1],
+        ['unused', 0, 0],
+      ],
+    },
   })
 
   scoring.clear()
-
   assert({
-    given: 'clear() called',
-    should: 'have no tag scores',
-    actual: scoring.tagScores.size,
-    expected: 0,
-  })
-})
-
-test('ScoringStore - can be used independently of Store', () => {
-  // This test verifies ScoringStore is fully standalone
-  const scoring = new ScoringStore()
-
-  // Record some interactions
-  scoring.recordPersonInteraction('Alice', '2026-02-01', 10, referenceDate)
-  scoring.recordOrgInteraction('Acme', '2026-02-01', 10, referenceDate)
-
-  // Get scores with arbitrary name lists (not from Store)
-  const peopleScores = scoring.getPeopleWithScores(['Alice', 'Bob'])
-  const orgScores = scoring.getOrgsWithScores(['Acme', 'Other'])
-
-  assert({
-    given: 'arbitrary people list',
-    should: 'return scores for all',
-    actual: peopleScores.length,
-    expected: 2,
-  })
-  assert({
-    given: 'arbitrary org list',
-    should: 'return scores for all',
-    actual: orgScores.length,
-    expected: 2,
+    given: 'clear() called on a populated store',
+    should: 'empty person, org, and tag score maps',
+    actual: [scoring.personScores.size, scoring.orgScores.size, scoring.tagScores.size],
+    expected: [0, 0, 0],
   })
 })
 
@@ -475,5 +222,54 @@ test('ScoringStore - last contact follows direct contact only, across aliases an
     should: 'have no contact date',
     actual: dates(),
     expected: [['2026-01-30', null]],
+  })
+})
+
+test('family means the Person/Family tag or a tag under it, never one that only looks like it', () => {
+  assert({
+    given: 'the family tag, a tag under it in any case, and lookalike or legacy tags',
+    should: 'count only the Person/Family hierarchy',
+    actual: [
+      ['Person/Family'],
+      ['Person/Family/Spouse'],
+      ['person/family/son'],
+      ['Person/FamilyFriends'],
+      ['Person/Spouse'],
+      ['Organization/Family'],
+      [],
+    ].map(isFamily),
+    expected: [true, true, true, false, false, false, false],
+  })
+})
+
+test('contacts: each person’s place by interaction score, by any of their names', () => {
+  const store = {
+    getPeopleWithScores: () => [
+      { name: 'Jane Doe', score: 120, lastContact: '2026-10-28', lastInteraction: '2026-10-30' },
+      { name: 'Sam Rivera', score: 35, lastContact: null, lastInteraction: '2026-09-01' },
+      { name: 'Alex Kim', score: 0, lastContact: null, lastInteraction: null },
+    ],
+  } as unknown as Store
+  const contactOf = createContactLookup(store)
+  const scoreFor = createScoreLookup(store)
+  assert({
+    given: 'two people with logged contact, one without, a second name, and a stranger',
+    should: 'number the active by score, leave the rest unranked, and take a profile’s best name',
+    actual: [
+      contactOf(['Jane Doe']),
+      contactOf(['Sam Rivera']),
+      contactOf(['Alex Kim']),
+      contactOf(['Samuel', 'sam rivera']),
+      contactOf(['Nobody Here']),
+      [scoreFor('jane doe'), scoreFor('Nobody Here')],
+    ],
+    expected: [
+      { rank: 1, lastContact: '2026-10-28' },
+      { rank: 2, lastContact: null },
+      { lastContact: null },
+      { rank: 2, lastContact: null },
+      null,
+      [120, 0],
+    ],
   })
 })

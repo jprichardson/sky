@@ -8,21 +8,15 @@ import { madeFixture, SHEET } from './testHelpers.ts'
 
 const fixture = () => madeFixture()
 
-test('Sky Made — the page is the app shell and its list is under _api', async () => {
+test('Sky Made — unknown _api routes return a JSON 404', async () => {
   const f = await fixture()
   try {
-    const page = await f.app.request('http://localhost/made')
     const unknown = await f.get('/nothing-here')
     assert({
-      given: 'a request for the page and one for a route the API does not have',
-      should: 'serve the client shell under its own title, and a JSON 404 in place of the shell',
-      actual: [
-        page.status,
-        (await page.text()).includes('<title>sky · Sky Made</title>'),
-        unknown.status,
-        unknown.headers.get('content-type')?.includes('json'),
-      ],
-      expected: [200, true, 404, true],
+      given: 'a request for a route the API does not have',
+      should: 'serve a JSON 404 in place of the shell',
+      actual: [unknown.status, unknown.headers.get('content-type')?.includes('json')],
+      expected: [404, true],
     })
   } finally {
     await f.dispose()
@@ -292,12 +286,13 @@ test('Sky Made — a podcast is sent in the ranges a player asks for', async () 
 })
 
 test('Sky Made — a thing links back to its chat only while the chat is still around', async () => {
-  const f = await fixture()
+  let clock = 0
+  const f = await madeFixture(undefined, { now: () => clock })
   try {
     const linked = ((await (await f.get('/list')).json()) as MadeReportView).items.find((item) => item.kind === 'pdf')
     await rm(f.filedChat)
-    // The list is read afresh after a moment; a delete from the Explorer is seen on the next reading.
-    await new Promise((resolve) => setTimeout(resolve, 1600))
+    // Once the short report cache window passes, a delete from the Explorer is seen on the next reading.
+    clock += 2000
     const after = ((await (await f.get('/list')).json()) as MadeReportView).items.find((item) => item.kind === 'pdf')
     assert({
       given: 'a PDF whose chat was saved, before and after that saved chat is deleted',

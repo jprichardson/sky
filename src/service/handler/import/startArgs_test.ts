@@ -1,6 +1,10 @@
 import { assert, test } from '#test'
+import { PlainDateTime, ZonedDateTime } from '#universal/dates/nbdt/mod.ts'
+import { calendarDurationMinutes, matchedCalendarDuration } from './calendarDuration.ts'
+import { filedPaths } from './createImportHost.ts'
 import type { StartFields } from './jobs.ts'
 import { startArgs } from './startArgs.ts'
+import { startOnSavedDay } from './startOnSavedDay.ts'
 
 const PROPOSED = '2026-01-27 14:05'
 const memo = { source: 'audio' as const, runKey: 'abc123', suggestedWhen: PROPOSED }
@@ -439,5 +443,78 @@ test('startArgs() — calendar duration flows into meeting:new as a fallback whe
       asJournal.args.defaultDuration,
     ],
     expected: [45, 30, 30, undefined, undefined, undefined],
+  })
+})
+
+test('startOnSavedDay places transcript starts on the saved day or prior day across midnight', () => {
+  const localMs = (dt: string) => new ZonedDateTime(dt).epochMilliseconds
+  assert({
+    given: 'a transcript begun same day and one begun before midnight then saved after',
+    should: 'resolve epochMilliseconds and notebook plainDateTime accurately',
+    actual: [
+      startOnSavedDay(localMs('2026-01-27 13:40'), 9 * 3600 + 6).epochMilliseconds,
+      startOnSavedDay(localMs('2026-01-28 00:10'), 23 * 3600 + 30 * 60).epochMilliseconds,
+      startOnSavedDay(localMs('2026-01-27 13:40'), 9 * 3600 + 6).plainDateTime.toString(),
+    ],
+    expected: [localMs('2026-01-27 09:00'), localMs('2026-01-27 23:30'), '2026-01-27 09:00'],
+  })
+})
+
+test('filedPaths preserves ordered notebook-relative paths including absolute paths on a different filing day', () => {
+  const config = { DIR_BASE: '/tmp/mock-notebook', DIR_TIME: '/tmp/mock-notebook/time' }
+  const when = new PlainDateTime('2031-03-17 08:00')
+  const journals = [
+    '/tmp/mock-notebook/time/2031/W11/03-16/journal/Rest.md',
+    '/tmp/mock-notebook/time/2031/W11/03-16/journal/Atlas.md',
+  ]
+  const meeting = '/tmp/mock-notebook/time/2031/W11/03-16/actions/meetings/12-00_Zoom_Jane-Doe_Atlas.md'
+  const note = '/tmp/mock-notebook/time/2031/W11/03-16/actions/notes/Atlas-Notes.md'
+  assert({
+    given: 'journal, meeting, and note command outputs filed on a different day than fields.when',
+    should: 'resolve actual notebook-relative filing paths in order',
+    actual: {
+      journals: filedPaths({ files: journals }, when, config),
+      meeting: filedPaths({ file: meeting }, when, config),
+      note: filedPaths({ filePath: note }, when, config),
+    },
+    expected: {
+      journals: journals.map((file) => file.replace('/tmp/mock-notebook/', '')),
+      meeting: ['time/2031/W11/03-16/actions/meetings/12-00_Zoom_Jane-Doe_Atlas.md'],
+      note: ['time/2031/W11/03-16/actions/notes/Atlas-Notes.md'],
+    },
+  })
+})
+
+test('calendarDurationMinutes and matchedCalendarDuration handle normal, overnight, extended-hour, and moved times', () => {
+  const calendar = { start: '08:15', end: '08:45' }
+  const suggestedWhen = '2026-01-27 08:47'
+  assert({
+    given: 'clock bounds and voice memo calendar match adjustments',
+    should: 'return positive whole minutes only for valid spans and unchanged calendar matches',
+    actual: [
+      [
+        calendarDurationMinutes('09:30', '10:00'),
+        calendarDurationMinutes('08:15', '09:45'),
+        calendarDurationMinutes('23:30', '00:30'),
+        calendarDurationMinutes('23:30', '24:30'),
+        calendarDurationMinutes('10:00', '10:00'),
+        calendarDurationMinutes('10:00', null),
+        calendarDurationMinutes('', '10:30'),
+        calendarDurationMinutes('10:99', '11:00'),
+      ],
+      [
+        matchedCalendarDuration({ calendar, suggestedWhen, when: suggestedWhen }),
+        matchedCalendarDuration({ calendar, suggestedWhen, when: '2026-01-27 08:15' }),
+        matchedCalendarDuration({ calendar, suggestedWhen, when: '2026-01-27 08:25' }),
+        matchedCalendarDuration({ calendar, suggestedWhen, when: '2026-01-27 14:00' }),
+        matchedCalendarDuration({ calendar, suggestedWhen, when: '2026-01-26 08:15' }),
+        matchedCalendarDuration({ calendar, suggestedWhen, when: suggestedWhen, dayStated: true }),
+        matchedCalendarDuration({ calendar: { start: '08:15', end: null }, suggestedWhen, when: suggestedWhen }),
+      ],
+    ],
+    expected: [
+      [30, 90, 60, 60, null, null, null, null],
+      [30, 30, 30, null, null, null, null],
+    ],
   })
 })
