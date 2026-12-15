@@ -906,8 +906,12 @@ test(
           await page.keyboard.press('Escape')
           await afternoon.waitFor()
           await previewStarts('Here are my openings')
+          const planningDetails = page.getByRole('dialog', { name: /^Review Studio planning,/ })
           await planning.click()
+          await planningDetails.getByRole('button', { name: 'Ignore this occurrence' }).waitFor()
+          await page.waitForFunction(() => !!document.activeElement?.closest('[role="dialog"]'))
           await page.keyboard.press('Escape')
+          await planningDetails.waitFor({ state: 'hidden' })
           assert({
             given: 'a flexible request on the other tab',
             should: 'show all three days, both Monday windows on one bullet and the requested display zone',
