@@ -30,7 +30,7 @@ const EMAIL_TARGET = { medium: 'email' as const, account: 'owner@example.com', t
 const EMAIL_RECEIPT = {
   medium: 'email' as const,
   id: 'email-message-1',
-  url: 'https://mail.google.com/mail/u/owner@example.com/#sent/thread-1',
+  url: 'https://mail.google.com/mail/?authuser=owner%40example.com#all/thread-1',
 }
 
 async function fixture(
@@ -319,7 +319,9 @@ test('historical uncertain Gmail sends reconcile read-only and retain their actu
       },
       reconcile: async () => {
         reconciliations++
-        return found ? EMAIL_RECEIPT : null
+        return found
+          ? { ...EMAIL_RECEIPT, url: 'https://mail.google.com/mail/u/owner@example.com/#sent/thread-1' }
+          : null
       },
     },
     [],

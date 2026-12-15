@@ -1,3 +1,4 @@
+import { gmailThreadUrl } from '#lib/google/gmailLinks.ts'
 import type { OutboxRecord } from '#lib/outbox/types.ts'
 
 /**
@@ -94,9 +95,7 @@ export function outboxGlyph(item: OutboxRecord): OutboxGlyph {
 export function outboxSourceLink(item: OutboxRecord): string | null {
   const target = item.conversation.target
   if (!target || target.medium === 'Beeper') return null
-  return target.medium === 'Slack'
-    ? target.link
-    : `https://mail.google.com/mail/u/${encodeURIComponent(target.account)}/#all/${target.thread}`
+  return target.medium === 'Slack' ? target.link : gmailThreadUrl(target.account, target.thread)
 }
 
 export type OutboxTone = 'decide' | 'ready' | 'warn' | 'quiet' | 'done'

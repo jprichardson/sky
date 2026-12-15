@@ -63,6 +63,18 @@ function source(from: string, to: string): OutboxRecord['conversation'] {
   }
 }
 
+test('outbox opens email in the mailbox that owns the thread', () => {
+  const item = record()
+  item.conversation.medium = 'Email'
+  item.conversation.target = { medium: 'Email', account: 'jane+work@example.com', thread: 'abc123' }
+  assert({
+    given: 'a mailbox with a plus in the address',
+    should: 'preserve the mailbox and thread in the Gmail link',
+    actual: outboxSourceLink(item),
+    expected: 'https://mail.google.com/mail/?authuser=jane%2Bwork%40example.com#all/abc123',
+  })
+})
+
 test('outbox presentation - finished and stale review predicates follow delivery, history, and staleness', () => {
   const sent = record({ delivery: { at: '2026-09-13 12:00', evidence: 'Sent it', kind: 'owner_report' } })
   const answered = record({

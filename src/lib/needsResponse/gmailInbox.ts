@@ -1,4 +1,5 @@
 import type { GmailMessage, GmailThreadRef } from '#lib/google/gmail.ts'
+import { gmailThreadUrl } from '#lib/google/gmailLinks.ts'
 import { hash } from '#lib/outbox/files.ts'
 import { Instant } from '#universal/dates/nbdt/mod.ts'
 import { unansweredMessages } from './exchange.ts'
@@ -35,10 +36,6 @@ export interface ScanGmailInboxResult {
   nextCache: Record<string, CachedGmailThread>
   threadsChecked: number
   errors: string[]
-}
-
-function gmailThreadUrl(account: string, threadId: string): string {
-  return `https://mail.google.com/mail/u/?authuser=${encodeURIComponent(account)}#all/${encodeURIComponent(threadId)}`
 }
 
 function messageInstant(msg: GmailMessage): Instant | null {

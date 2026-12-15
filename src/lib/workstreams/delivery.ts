@@ -3,6 +3,7 @@ import { readdir } from 'node:fs/promises'
 import * as path from 'node:path'
 import process from 'node:process'
 import { z } from 'zod'
+import { normalizeGmailReceiptUrl } from '#lib/google/gmailLinks.ts'
 import { atomicWrite, hash, missing, readOptional, withLock } from '#lib/outbox/files.ts'
 import type { OutboxStore } from '#lib/outbox/store.ts'
 import Document from '#shared/models/Markdown/Document/mod.ts'
@@ -60,7 +61,11 @@ const GrantSchema = ReportDeliverySettingsSchema.extend({
   scopeVersion: z.string(),
   updated: z.string(),
 })
-const ReceiptSchema = z.object({ id: z.string().min(1), url: z.string().url(), medium: z.enum(['email', 'slack']) })
+const ReceiptSchema = z.object({
+  id: z.string().min(1),
+  url: z.string().url().transform(normalizeGmailReceiptUrl),
+  medium: z.enum(['email', 'slack']),
+})
 const DeliverySchema = z.object({
   id: Id,
   workstreamId: Id,

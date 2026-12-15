@@ -2,6 +2,7 @@ import process from 'node:process'
 import { WebClient } from '@slack/web-api'
 import { resolveGmailClient } from '#commands/all/google/email/lib/resolveGmailClient.ts'
 import { runAgentSlack } from '#commands/all/slack/lib/agentSlack.ts'
+import { gmailThreadUrl } from '#lib/google/gmailLinks.ts'
 import type { SecretsProvider } from '#lib/secrets/SecretsProvider.ts'
 import {
   ReportSendRejectedError,
@@ -147,7 +148,7 @@ export function createReportTransport(options: {
       return {
         medium: 'email',
         id: message.id,
-        url: `https://mail.google.com/mail/u/${encodeURIComponent(client.email)}/#sent/${message.threadId}`,
+        url: gmailThreadUrl(client.email, message.threadId),
       }
     }
     if (!options.slackToken) return null

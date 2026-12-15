@@ -201,13 +201,13 @@ test('scanGmailInbox scans unlabeled inbox threads, filters noise, caches by his
         id: 'Email:sam@example.com:t1',
         sender: 'Jane Doe',
         summary: 'Atlas board deck',
-        link: 'https://mail.google.com/mail/u/?authuser=sam%40example.com#all/t1',
+        link: 'https://mail.google.com/mail/?authuser=sam%40example.com#all/t1',
       },
       {
         id: 'Email:sam@example.com:t4',
         sender: 'New Vendor',
         summary: 'Venue contract',
-        link: 'https://mail.google.com/mail/u/?authuser=sam%40example.com#all/t4',
+        link: 'https://mail.google.com/mail/?authuser=sam%40example.com#all/t4',
       },
     ],
   })
