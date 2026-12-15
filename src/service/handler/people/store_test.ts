@@ -1182,3 +1182,124 @@ test('People save and edit phone numbers, attach business card photos, and guard
     await rm(root, { recursive: true, force: true })
   }
 })
+
+test('References HTTP routes update old spellings, rename files after a name change, and handle standalone file renames', async () => {
+  const f = await fixture()
+  try {
+    const read = (file: string) => readFile(path.join(f.root, file), 'utf8')
+    const post = (route: string, body: unknown) =>
+      f.app.request(`/people/_api${route}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      })
+    const meeting = 'time/2026/W07/02-10/actions/meetings/09-00_Zoom_Planning.md'
+    const message = 'time/2026/W07/02-11/actions/messages/10-00_Email_Hello.md'
+    const note = 'time/2026/W07/02-12/actions/notes/11-00_Atlas.md'
+    const chat = 'time/2026/W07/02-12/actions/ai-chats/12-00_Planning.md'
+    await f.seed('people/2026/ja/Jane-Doe.md', '---\nname: [Jane Doe, Jane Doh]\ntitle: Designer\n---\n\n# Jane Doe\n')
+    await f.seed(meeting, '---\nwho: Alex Kim, Jane Doh\nsummary: Planning\n---\n\nJane Doh led it.\n')
+    await f.seed(message, '---\nfrom: Jane Doh\nto: Alex Kim\nsummary: Hello\n---\n')
+    await f.seed(note, '---\nsummary: Atlas notes\nrel:\n  - Jane Doh\n  - projects/Atlas\n---\n')
+    await f.seed(
+      chat,
+      '---\ntitle: Planning chat\n---\n\nA question.\n\n<!-- CONTEXT-LOG\n{"turns":[{"universe":[{"path":"people/2026/ja/Jane-Doe.md"}]}]}\n-->\n',
+    )
+    await f.seed('people/2026/sa/Sam-Rivers.md', '---\nname: Sam Rivera\n---\n\n# Sam Rivera\n')
+
+    const jane = (await (await f.app.request('/people/_api/profile?type=person&slug=jane-doe')).json()) as ProfileDetail
+    const previewRes = await post('/references/preview', { type: 'person', id: jane.id, spellings: ['Jane Doh'] })
+    const preview = (await previewRes.json()) as {
+      files: Array<{ id: string; revision: string; kind: string }>
+    }
+    const updateRes = await post('/references', {
+      type: 'person',
+      id: jane.id,
+      spellings: ['Jane Doh'],
+      files: preview.files.map(({ id, revision }) => ({ id, revision })),
+    })
+    const updated = (await updateRes.json()) as { updated: number; skipped: unknown[] }
+
+    const renamedProfile = (await (await post('/profile', { ...jane, name: 'Jane Q. Doe' })).json()) as ProfileDetail
+    const renamePreview = (await (
+      await post('/references/preview', { type: 'person', id: renamedProfile.id, spellings: ['Jane Doe'] })
+    ).json()) as {
+      file?: { from: string; to: string }
+      files: Array<{ id: string; revision: string }>
+    }
+    const renameResult = (await (
+      await post('/references', {
+        type: 'person',
+        id: renamedProfile.id,
+        spellings: ['Jane Doe'],
+        files: renamePreview.files.map(({ id, revision }) => ({ id, revision })),
+        file: renamePreview.file?.to,
+      })
+    ).json()) as { updated: number; file?: string }
+    const stillAtSlug = (await (
+      await f.app.request('/people/_api/profile?type=person&slug=jane-doe')
+    ).json()) as ProfileDetail
+
+    const sam = (await (
+      await f.app.request('/people/_api/profile?type=person&slug=sam-rivera')
+    ).json()) as ProfileDetail
+    const samPreview = (await (
+      await post('/references/preview', { type: 'person', id: sam.id, spellings: [] })
+    ).json()) as { file?: { from: string; to: string }; files: Array<{ id: string; revision: string }> }
+    await post('/references', {
+      type: 'person',
+      id: sam.id,
+      spellings: [],
+      files: samPreview.files.map(({ id, revision }) => ({ id, revision })),
+      file: samPreview.file?.to,
+    })
+
+    const moved = await read('people/2026/ja/Jane-Q-Doe.md').then(
+      () => true,
+      () => false,
+    )
+    const oldLeft = await read('people/2026/ja/Jane-Doe.md').then(
+      () => true,
+      () => false,
+    )
+
+    assert({
+      given: 'HTTP preview and apply requests for old spellings, a profile rename, and a mismatched filename',
+      should: 'update meeting/message/note in place, move files and chat context-log paths, and keep the profile slug',
+      actual: {
+        previewKinds: [previewRes.status, preview.files.map((item) => item.kind).toSorted()],
+        updated: [updateRes.status, updated.updated, updated.skipped.length],
+        renamed: [
+          renamePreview.file,
+          renameResult.updated,
+          renameResult.file,
+          stillAtSlug.name,
+          stillAtSlug.id,
+          (await read(meeting)).split('\n')[1],
+          (await read(message)).split('\n')[1],
+          (await read(chat)).includes('"path":"people/2026/ja/Jane-Q-Doe.md"'),
+          [moved, oldLeft],
+        ],
+        samRenamed: await read('people/2026/sa/Sam-Rivera.md'),
+      },
+      expected: {
+        previewKinds: [200, ['meetings', 'messages', 'notes']],
+        updated: [200, 3, 0],
+        renamed: [
+          { from: 'people/2026/ja/Jane-Doe.md', to: 'people/2026/ja/Jane-Q-Doe.md' },
+          4,
+          'people/2026/ja/Jane-Q-Doe.md',
+          'Jane Q. Doe',
+          'people/2026/ja/Jane-Q-Doe.md',
+          'who: Alex Kim, Jane Q. Doe',
+          'from: Jane Q. Doe',
+          true,
+          [true, false],
+        ],
+        samRenamed: '---\nname: Sam Rivera\n---\n\n# Sam Rivera\n',
+      },
+    })
+  } finally {
+    await f.close()
+  }
+})

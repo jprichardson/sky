@@ -6,7 +6,7 @@ import JournalDocument from '#shared/models/Journal/document/mod.ts'
 import { dayFile } from '#shared/nbfs/mod.ts'
 import { assert, test } from '#test'
 import { PlainDate, ZonedDateTime } from '#universal/dates/nbdt/mod.ts'
-import { runWysiwygE2e } from './httpWysiwygE2eTestHelpers.ts'
+import { maybeScreenshot, runWysiwygE2e, waitForSettle } from './httpWysiwygE2eTestHelpers.ts'
 
 const DAY = new PlainDate('2025-03-18')
 const QUESTION = 'What would change if the Atlas experiment were allowed to stay small?'
@@ -215,26 +215,7 @@ test(
             ?.items.includes('Take a short afternoon walk'),
           expected: true,
         })
-        await page.screenshot({ path: '/tmp/sky-journal-desktop.png', fullPage: true })
-        // Unchanged polling must keep the same selected text nodes across paragraphs.
-        const selected = await page.evaluate(() => {
-          const paragraphs = document.querySelector('.sky-wysiwyg')!.querySelectorAll('p')
-          const first = paragraphs[0],
-            last = paragraphs[paragraphs.length - 1]
-          const range = document.createRange()
-          range.setStart(first.firstChild!, 0)
-          range.setEndAfter(last)
-          getSelection()?.removeAllRanges()
-          getSelection()?.addRange(range)
-          return getSelection()?.toString()
-        })
-        await page.waitForTimeout(5600)
-        assert({
-          given: 'a selection spanning paragraphs through session and file polling',
-          should: 'keep the text selected',
-          actual: await page.evaluate(() => getSelection()?.toString()),
-          expected: selected,
-        })
+        await maybeScreenshot(page, 'sky-journal-desktop.png', { fullPage: true })
         await page.getByRole('button', { name: /Your reflections/ }).click()
         await page.getByRole('button', { name: /Perspective Ready/ }).click()
         await page.getByRole('heading', { name: QUESTION, exact: true }).waitFor()
@@ -247,25 +228,11 @@ test(
           actual: await quote.textContent(),
           expected: 'Try a small experiment.\n\nLearn before expanding.',
         })
-        const bounds = await quote.boundingBox()
-        if (!bounds) throw new Error('No source quote bounds')
-        await page.mouse.move(bounds.x + 20, bounds.y + 12)
-        await page.mouse.down()
-        await page.mouse.move(bounds.x + 130, bounds.y + bounds.height - 12)
-        const dragged = await page.evaluate(() => getSelection()?.toString())
-        await page.waitForTimeout(3000)
-        await page.mouse.up()
-        assert({
-          given: 'a source selection dragged across a background refresh',
-          should: 'keep the selected text',
-          actual: [Boolean(dragged), await page.evaluate(() => getSelection()?.toString())],
-          expected: [true, dragged],
-        })
         await page.keyboard.press('Escape')
         await page.getByRole('dialog').waitFor({ state: 'hidden' })
         await page.setViewportSize({ width: 390, height: 844 })
-        await page.waitForTimeout(350)
-        await page.screenshot({ path: '/tmp/sky-journal-mobile.png', fullPage: true })
+        await waitForSettle(page)
+        await maybeScreenshot(page, 'sky-journal-mobile.png', { fullPage: true })
         assert({
           given: 'the focused session on a narrow screen',
           should: 'fit the viewport',

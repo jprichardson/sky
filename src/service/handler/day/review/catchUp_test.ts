@@ -361,3 +361,58 @@ test('Multi-day Catch-Up surfaces open days, updates streaks/tracking/meetings, 
     await f.dispose()
   }
 })
+
+test('already-summarized stale days stay out of Catch-Up and clear staleness on GET /:ymd/summary after refresh', async () => {
+  const f = await makeFixture({ multiDayCatchUp: true, meetingExpireDays: 7, autoRefreshSummaries: true })
+  try {
+    // Mark 2030-06-08 as already summarized + stale with a late meeting note.
+    const staleDir = path.join(f.timeDir, dayDir('2030-06-08'))
+    const baseSec = Math.floor(Instant.from(instantNow()).epochMilliseconds / 1_000) - 600
+    await writeFile(
+      path.join(staleDir, 'summary.md'),
+      '## Day at a Glance\n\n### Before late notes\n\nInitial recap of Atlas.\n',
+    )
+    await utimes(path.join(staleDir, 'summary.md'), baseSec, baseSec)
+    const lateMeeting = path.join(staleDir, 'actions', 'meetings', '15-00_Atlas.md')
+    await mkdir(path.dirname(lateMeeting), { recursive: true })
+    await writeFile(lateMeeting, '# Late Atlas notes\n')
+    await utimes(lateMeeting, baseSec + 120, baseSec + 120)
+
+    const todayView = (await (await f.dayRoutes.request('/')).json()) as DayView
+    const catchUp = (await (await f.reviewRoutes.request('/catch-up')).json()) as CatchUpView
+    const beforeSummary = (await (await f.dayRoutes.request('/2030-06-08/summary')).json()) as {
+      summary: { headline: string | null; stale?: boolean } | null
+    }
+    const refreshRes = await f.dayRoutes.request('/2030-06-08/summary/refresh', { method: 'POST' })
+    const afterSummary = (await (await f.dayRoutes.request('/2030-06-08/summary')).json()) as {
+      summary: { headline: string | null; stale?: boolean } | null
+    }
+
+    assert({
+      given:
+        'an already-summarized stale day alongside two open days with Catch-Up and Refreshable closed days enabled',
+      should:
+        'exclude the summarized day from Catch-Up and flip GET /:ymd/summary staleness from true to false on refresh',
+      actual: {
+        todayCatchUpDays: todayView.catchUp?.days,
+        catchUpDays: catchUp.days.map((d) => d.ymd),
+        staleBefore: beforeSummary.summary?.stale,
+        headlineBefore: beforeSummary.summary?.headline,
+        refreshStatus: refreshRes.status,
+        staleAfter: afterSummary.summary?.stale,
+        headlineAfter: afterSummary.summary?.headline,
+      },
+      expected: {
+        todayCatchUpDays: ['2030-06-16', '2030-06-17'],
+        catchUpDays: ['2030-06-16', '2030-06-17'],
+        staleBefore: true,
+        headlineBefore: 'Before late notes',
+        refreshStatus: 200,
+        staleAfter: false,
+        headlineAfter: 'Updated headline',
+      },
+    })
+  } finally {
+    await f.dispose()
+  }
+})

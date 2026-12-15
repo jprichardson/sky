@@ -1,7 +1,5 @@
-import * as path from 'node:path'
-import { env } from '#shared/sys/mod.ts'
 import { assert, test } from '#test'
-import { modShortcut, runWysiwygE2e } from './httpWysiwygE2eTestHelpers.ts'
+import { maybeScreenshot, modShortcut, runWysiwygE2e, waitForSettle } from './httpWysiwygE2eTestHelpers.ts'
 
 const DAY = '2026-01-28'
 const PERSON = 'people/Jane-Doe.md'
@@ -53,9 +51,10 @@ test(
         const input = page.getByRole('combobox', { name: 'Search anything' })
         await input.fill('Atlas')
         await page.locator('.sky-search-popover [role="option"]').first().waitFor()
-        const screenshots = env.get('SKY_SEARCH_SCREENSHOTS')
-        if (screenshots)
-          await page.screenshot({ path: path.join(screenshots, 'quick-with-rail.png'), animations: 'disabled' })
+        await maybeScreenshot(page, 'quick-with-rail.png', {
+          animations: 'disabled',
+          envVar: 'SKY_SEARCH_SCREENSHOTS',
+        })
         assert({
           given: 'a search across the notebook',
           should: 'include people, organizations, places, and day content',
@@ -107,8 +106,10 @@ test(
           actual: [await page.locator('.sky-rail').count(), await page.locator('.sky-search-preview').count()],
           expected: [0, 1],
         })
-        if (screenshots)
-          await page.screenshot({ path: path.join(screenshots, 'results-preview.png'), animations: 'disabled' })
+        await maybeScreenshot(page, 'results-preview.png', {
+          animations: 'disabled',
+          envVar: 'SKY_SEARCH_SCREENSHOTS',
+        })
         const selectedText = await page.locator('.sky-search-preview-prose').evaluate((element) => {
           const paragraphs = element.querySelectorAll('p')
           const range = document.createRange()
@@ -120,7 +121,7 @@ test(
           return selection.toString()
         })
         await page.evaluate(() => window.dispatchEvent(new PopStateEvent('popstate')))
-        await page.waitForTimeout(1200)
+        await waitForSettle(page)
         assert({
           given: 'text selected across preview paragraphs during unrelated renders',
           should: 'keep the selection intact',
@@ -175,8 +176,10 @@ test(
           .getByRole('option')
           .filter({ hasText: `Wednesday · ${DAY}` })
           .waitFor()
-        if (screenshots)
-          await page.screenshot({ path: path.join(screenshots, 'mobile-day-search.png'), animations: 'disabled' })
+        await maybeScreenshot(page, 'mobile-day-search.png', {
+          animations: 'disabled',
+          envVar: 'SKY_SEARCH_SCREENSHOTS',
+        })
         assert({
           given: 'search on a phone',
           should: 'fit the viewport',

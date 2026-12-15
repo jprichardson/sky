@@ -1,9 +1,11 @@
-import { mkdtemp, readdir, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import * as os from 'node:os'
 import * as path from 'node:path'
 import { currentDraftVersion, type WritingDraftView } from '#lib/writingVoice/draftTypes.ts'
 import { DraftInputSchema, type VoiceDraftInput } from '#lib/writingVoice/types.ts'
+import { listChatAutosaves } from '#shared/models/Chat/ChatStore/autosave.ts'
 import { loadResumeSession } from '#shared/models/Chat/ChatStore/mod.ts'
+import { serializeContextLog, splitContextLog } from '#shared/models/Chat/document/ContextLog/mod.ts'
 import { assert, test } from '#test'
 import { pendingDraftEdit } from './draftRetry.ts'
 import { correctedOnce, EDITED_DRAFT, ORIGINAL_DRAFT, WARM_DRAFT, writingDraftTestHost } from './draftsTestHelpers.ts'
@@ -554,6 +556,53 @@ test('the drafts list rides with the message after a change, so an edit never re
       },
     })
   } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('a chat restored from large tool history recovers its draft cleanly without leaking recovery JSON', async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'sky-large-draft-recovery-'))
+  const host = writingDraftTestHost(root)
+  try {
+    const prior = createChatRoutes({ ...host, snapshots: async () => [] })
+    await send(prior, 'main', 'Draft an email to Jane.')
+    const snapshot = (await listChatAutosaves(path.join(root, 'state')))[0]!
+    const { body, entries, details } = splitContextLog(await readFile(snapshot.path, 'utf8'))
+    const result = details?.session?.modelMessages?.find((message) => message.role === 'tool')?.content[0]
+    if (
+      result?.type !== 'tool-result' ||
+      result.output.type !== 'json' ||
+      !result.output.value ||
+      typeof result.output.value !== 'object' ||
+      Array.isArray(result.output.value)
+    )
+      throw new Error('Expected the saved writer result')
+    result.output.value = { ...result.output.value, context: 'Mock tool history. '.repeat(150_000) }
+    await writeFile(snapshot.path, body + serializeContextLog(entries, details))
+
+    const recovered = createChatRoutes(host)
+    const restored = await read(recovered, '/main')
+    const draft = await current(recovered)
+    const edited = await post(recovered, `/main/drafts/${draft.id}`, {
+      action: 'edit',
+      revision: draft.revision,
+      text: EDITED_DRAFT,
+    })
+    await host.writingDrafts.idle()
+    assert({
+      given: 'a service recovering a conversation whose tool history spans several megabytes',
+      should: 'keep recovery JSON out of the reply, restore the draft, and accept direct edits',
+      actual: [
+        restored.turns.length,
+        restored.turns.at(-1).content.includes('CONTEXT-LOG'),
+        currentDraftVersion(draft).text,
+        edited.status,
+        currentDraftVersion(await current(recovered)).text,
+      ],
+      expected: [2, false, ORIGINAL_DRAFT, 200, EDITED_DRAFT],
+    })
+  } finally {
+    await host.writingDrafts.idle()
     await rm(root, { recursive: true, force: true })
   }
 })

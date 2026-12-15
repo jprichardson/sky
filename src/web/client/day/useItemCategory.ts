@@ -1,76 +1,125 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useSyncExternalStore } from 'react'
 
-type CategoryStatus = 'idle' | 'pending' | 'unavailable'
+export type CategoryStatus = 'idle' | 'pending' | 'unavailable'
 
-/** Each new draft gets suggestions until the person chooses a category themselves. */
-export function useItemCategory({
-  text,
-  opened,
-  busy,
-  ymd,
-}: {
+export interface ItemCategoryInput {
   text: string
   opened: boolean
   busy: boolean
   ymd: string
-}) {
-  const [category, setCategory] = useState('Professional')
-  const [status, setStatus] = useState<CategoryStatus>('idle')
-  const manual = useRef(false)
-  const request = useRef<AbortController | null>(null)
-  const current = useRef({ text, opened, busy, ymd })
-  current.current = { text, opened, busy, ymd }
+}
 
-  useEffect(() => {
-    manual.current = false
-    setCategory('Professional')
-    setStatus('idle')
-  }, [opened, ymd])
+export interface ItemCategorySnapshot {
+  category: string
+  status: CategoryStatus
+}
 
-  useEffect(() => {
-    setStatus('idle')
-    const value = text.trim()
-    if (!opened || busy || !value || manual.current) return
+type SuggestCategory = (ymd: string, text: string, signal: AbortSignal) => Promise<string | null>
+
+async function fetchCategory(ymd: string, text: string, signal: AbortSignal): Promise<string | null> {
+  const response = await fetch(`/day/${ymd}/item/category`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ text }),
+    signal: AbortSignal.any([signal, AbortSignal.timeout(5000)]),
+  })
+  const data = response.ok ? ((await response.json()) as { category?: unknown }) : null
+  return data?.category === 'Personal' || data?.category === 'Professional' ? data.category : null
+}
+
+/** Debounced draft-category controller: suggests until the person chooses a category themselves. */
+export class ItemCategoryState {
+  private value: ItemCategorySnapshot = { category: 'Professional', status: 'idle' }
+  private listeners = new Set<() => void>()
+  private manual = false
+  private request: AbortController | null = null
+  private timer: ReturnType<typeof setTimeout> | null = null
+  private current: ItemCategoryInput | null = null
+
+  constructor(
+    private suggest: SuggestCategory = fetchCategory,
+    private debounceMs = 600,
+  ) {}
+
+  snapshot = (): ItemCategorySnapshot => this.value
+  subscribe = (listener: () => void): (() => void) => {
+    this.listeners.add(listener)
+    return () => this.listeners.delete(listener)
+  }
+
+  private set(patch: Partial<ItemCategorySnapshot>) {
+    const nextCategory = patch.category ?? this.value.category
+    const nextStatus = patch.status ?? this.value.status
+    if (nextCategory === this.value.category && nextStatus === this.value.status) return
+    this.value = { category: nextCategory, status: nextStatus }
+    for (const listener of this.listeners) listener()
+  }
+
+  cancel = (): void => {
+    if (this.timer) {
+      clearTimeout(this.timer)
+      this.timer = null
+    }
+    this.request?.abort()
+    this.request = null
+  }
+
+  update(input: ItemCategoryInput): void {
+    const previous = this.current
+    const scopeChanged = previous !== null && (previous.opened !== input.opened || previous.ymd !== input.ymd)
+    this.current = input
+    this.cancel()
+    if (scopeChanged) {
+      this.manual = false
+      this.set({ category: 'Professional', status: 'idle' })
+    } else {
+      this.set({ status: 'idle' })
+    }
+    const trimmed = input.text.trim()
+    if (!input.opened || input.busy || !trimmed || this.manual) return
     const controller = new AbortController()
-    request.current = controller
+    this.request = controller
     const active = () =>
       !controller.signal.aborted &&
-      !manual.current &&
-      current.current.opened &&
-      !current.current.busy &&
-      current.current.text === text &&
-      current.current.ymd === ymd
-    const timer = setTimeout(async () => {
-      if (!active()) return
-      setStatus('pending')
-      try {
-        const response = await fetch(`/day/${ymd}/item/category`, {
-          method: 'POST',
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ text: value }),
-          signal: AbortSignal.any([controller.signal, AbortSignal.timeout(5000)]),
-        })
-        const data = response.ok ? ((await response.json()) as { category?: unknown }) : null
+      !this.manual &&
+      this.current?.opened === true &&
+      !this.current.busy &&
+      this.current.text === input.text &&
+      this.current.ymd === input.ymd
+    this.timer = setTimeout(() => {
+      this.timer = null
+      void (async () => {
         if (!active()) return
-        if (data?.category === 'Personal' || data?.category === 'Professional') {
-          setCategory(data.category)
-          setStatus('idle')
-        } else setStatus('unavailable')
-      } catch {
-        if (active()) setStatus('unavailable')
-      }
-    }, 600)
-    return () => {
-      clearTimeout(timer)
-      controller.abort()
-    }
-  }, [text, opened, busy, ymd])
-
-  const chooseCategory = (value: string) => {
-    manual.current = true
-    request.current?.abort()
-    setCategory(value)
-    setStatus('idle')
+        this.set({ status: 'pending' })
+        try {
+          const category = await this.suggest(input.ymd, trimmed, controller.signal)
+          if (!active()) return
+          if (category === 'Personal' || category === 'Professional') {
+            this.set({ category, status: 'idle' })
+          } else this.set({ status: 'unavailable' })
+        } catch {
+          if (active()) this.set({ status: 'unavailable' })
+        }
+      })()
+    }, this.debounceMs)
   }
-  return { category, status, chooseCategory }
+
+  chooseCategory = (category: string): void => {
+    this.manual = true
+    this.cancel()
+    this.set({ category, status: 'idle' })
+  }
+}
+
+/** Each new draft gets suggestions until the person chooses a category themselves. */
+export function useItemCategory({ text, opened, busy, ymd }: ItemCategoryInput) {
+  const state = useMemo(() => new ItemCategoryState(), [])
+  const { category, status } = useSyncExternalStore(state.subscribe, state.snapshot)
+
+  useEffect(() => {
+    state.update({ text, opened, busy, ymd })
+    return () => state.cancel()
+  }, [state, text, opened, busy, ymd])
+
+  return { category, status, chooseCategory: state.chooseCategory }
 }

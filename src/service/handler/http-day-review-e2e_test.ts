@@ -1,12 +1,60 @@
-import { appendFile, mkdir } from 'node:fs/promises'
+import { appendFile, readFile, writeFile } from 'node:fs/promises'
 import * as path from 'node:path'
 import { serve } from '@hono/node-server'
 import { Hono } from 'hono'
-import { chromium } from 'playwright'
+import { dayDir, dayFile } from '#shared/nbfs/mod.ts'
 import { env } from '#shared/sys/mod.ts'
 import { assert, test } from '#test'
+import { PlainDate, ZonedDateTime } from '#universal/dates/nbdt/mod.ts'
 import { reviewFixture, REVIEW_DAY, REVIEW_TODAY } from './day/review/testFixture.ts'
 import { createTestHttpApp } from './httpTestHelpers.ts'
+import {
+  launchSharedBrowser,
+  maybeScreenshot,
+  runWysiwygE2e,
+  type SharedBrowserSession,
+} from './httpWysiwygE2eTestHelpers.ts'
+
+async function withReviewServer(
+  run: (ctx: {
+    f: Awaited<ReturnType<typeof reviewFixture>>
+    origin: string
+    browser: SharedBrowserSession
+  }) => Promise<void>,
+) {
+  const f = await reviewFixture()
+  const app = new Hono()
+  app.route('/day-review/_api', f.app)
+  app.route(
+    '/',
+    createTestHttpApp([f.timeDir], {
+      now: f.now,
+      userDataDir: path.join(f.root, '.state'),
+      chat: {
+        timeDir: f.timeDir,
+        createSession: async () => {
+          throw new Error('No model in this fixture.')
+        },
+      },
+      week: f.dayOptions.commands,
+      tracking: { store: f.tracking },
+      streaks: { store: f.streaks },
+    }),
+  )
+  const server = serve({ fetch: app.fetch, hostname: '127.0.0.1', port: 0 })
+  let browser: SharedBrowserSession | undefined
+  try {
+    const address = server.address()
+    if (!address || typeof address === 'string') throw new Error('No test server port.')
+    const origin = `http://127.0.0.1:${address.port}`
+    browser = await launchSharedBrowser()
+    await run({ f, origin, browser })
+  } finally {
+    await browser?.close()
+    await new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve())))
+    await f.dispose()
+  }
+}
 
 test(
   {
@@ -15,36 +63,8 @@ test(
     timeout: 120000,
   },
   async () => {
-    const f = await reviewFixture()
-    const app = new Hono()
-    app.route('/day-review/_api', f.app)
-    app.route(
-      '/',
-      createTestHttpApp([f.timeDir], {
-        now: f.now,
-        userDataDir: path.join(f.root, '.state'),
-        chat: {
-          timeDir: f.timeDir,
-          createSession: async () => {
-            throw new Error('No model in this fixture.')
-          },
-        },
-        week: f.dayOptions.commands,
-        tracking: { store: f.tracking },
-        streaks: { store: f.streaks },
-      }),
-    )
-    const server = serve({ fetch: app.fetch, hostname: '127.0.0.1', port: 0 })
-    let browser
-    try {
+    await withReviewServer(async ({ f, origin, browser }) => {
       await appendFile(f.file(REVIEW_DAY), '\n## Most Important\n\n- Draft the Widget proposal\n')
-      const address = server.address()
-      if (!address || typeof address === 'string') throw new Error('No test server port.')
-      const origin = `http://127.0.0.1:${address.port}`
-      browser = await chromium.launch({
-        headless: true,
-        executablePath: env.get('SKY_BROWSER_EXECUTABLE') || undefined,
-      })
       const page = await browser.newPage({ viewport: { width: 1440, height: 1100 } })
       await page.route('**/day/*/schedule', (route) =>
         route.fulfill({ json: { read: true, errors: [], meetings: [] } }),
@@ -71,11 +91,7 @@ test(
       await dialog.waitFor()
       await dialog.getByRole('heading', { name: 'How did your Most Importants go?' }).waitFor()
       await page.waitForFunction((day) => document.title === `sky · Review ${day} · Most important`, REVIEW_DAY)
-      const shots = env.get('SKY_REVIEW_SCREENSHOTS')
-      if (shots) {
-        await mkdir(shots, { recursive: true })
-        await page.screenshot({ path: path.join(shots, 'most-important.png'), fullPage: true })
-      }
+      await maybeScreenshot(page, 'most-important.png', { envVar: 'SKY_REVIEW_SCREENSHOTS', fullPage: true })
       await dialog.getByRole('button', { name: 'Add outcome' }).click()
       await dialog.getByRole('textbox', { name: 'What happened?' }).fill('The first draft is ready.')
       await f.waitFor((view) =>
@@ -86,13 +102,13 @@ test(
       await dialog.getByRole('button', { name: 'Save outcome' }).click()
       await dialog.getByText('Outcome: The first draft is ready.').waitFor()
       await page.setViewportSize({ width: 390, height: 844 })
-      if (shots) await page.screenshot({ path: path.join(shots, 'most-important-phone.png'), fullPage: true })
+      await maybeScreenshot(page, 'most-important-phone.png', { envVar: 'SKY_REVIEW_SCREENSHOTS', fullPage: true })
       await dialog.getByRole('button', { name: 'Copy to today', exact: true }).click()
       await dialog.getByRole('link', { name: `Copied to ${REVIEW_TODAY}` }).waitFor()
       await dialog.getByRole('button', { name: 'Continue', exact: true }).click()
       await page.setViewportSize({ width: 1440, height: 1100 })
       await dialog.getByRole('heading', { name: 'Did you do these?' }).waitFor()
-      if (shots) await page.screenshot({ path: path.join(shots, 'desktop.png'), fullPage: true })
+      await maybeScreenshot(page, 'desktop.png', { envVar: 'SKY_REVIEW_SCREENSHOTS', fullPage: true })
       await page.waitForFunction((day) => document.title === `sky · Review ${day} · Streaks`, REVIEW_DAY)
       assert({
         given: 'the Streaks step after reviewing the Most Important',
@@ -132,7 +148,7 @@ test(
       })
       await page.setViewportSize({ width: 390, height: 844 })
       await page.getByRole('dialog', { name: `Review ${REVIEW_DAY}` }).waitFor()
-      if (shots) await page.screenshot({ path: path.join(shots, 'phone.png'), fullPage: true })
+      await maybeScreenshot(page, 'phone.png', { envVar: 'SKY_REVIEW_SCREENSHOTS', fullPage: true })
       await dialog.getByRole('button', { name: `Save for ${REVIEW_DAY}` }).click()
       await dialog.getByRole('button', { name: `Save for ${REVIEW_DAY}` }).waitFor({ state: 'detached' })
       await dialog.getByRole('button', { name: 'Continue', exact: true }).click()
@@ -171,7 +187,7 @@ test(
       })
       await dialog.getByRole('button', { name: 'Continue', exact: true }).click()
       await dialog.getByRole('heading', { name: 'Keep the conversation going' }).waitFor()
-      if (shots) await page.screenshot({ path: path.join(shots, 'continuing-chats-phone.png'), fullPage: true })
+      await maybeScreenshot(page, 'continuing-chats-phone.png', { envVar: 'SKY_REVIEW_SCREENSHOTS', fullPage: true })
       await dialog
         .locator('.sky-review-item')
         .filter({ hasText: 'Widget questions' })
@@ -185,7 +201,7 @@ test(
         actual: f.chats.map((chat) => chat.title),
         expected: ['Atlas planning'],
       })
-      if (shots) await page.screenshot({ path: path.join(shots, 'summary-phone.png'), fullPage: true })
+      await maybeScreenshot(page, 'summary-phone.png', { envVar: 'SKY_REVIEW_SCREENSHOTS', fullPage: true })
       await dialog.getByRole('button', { name: 'Back', exact: true }).click()
       await dialog.getByRole('heading', { name: 'Keep the conversation going' }).waitFor()
       await dialog.getByRole('button', { name: /^Meetings/ }).click()
@@ -224,11 +240,7 @@ test(
       await page.waitForFunction((day) => document.title === `sky · Review ${day} · Summary`, REVIEW_DAY)
       await dialog.getByRole('button', { name: 'Close for now' }).click()
       await page.waitForFunction(() => !document.title.includes('Review'))
-    } finally {
-      await browser?.close()
-      await new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve())))
-      await f.dispose()
-    }
+    })
   },
 )
 
@@ -239,35 +251,7 @@ test(
     timeout: 120000,
   },
   async () => {
-    const f = await reviewFixture()
-    const app = new Hono()
-    app.route('/day-review/_api', f.app)
-    app.route(
-      '/',
-      createTestHttpApp([f.timeDir], {
-        now: f.now,
-        userDataDir: path.join(f.root, '.state'),
-        chat: {
-          timeDir: f.timeDir,
-          createSession: async () => {
-            throw new Error('No model in this fixture.')
-          },
-        },
-        week: f.dayOptions.commands,
-        tracking: { store: f.tracking },
-        streaks: { store: f.streaks },
-      }),
-    )
-    const server = serve({ fetch: app.fetch, hostname: '127.0.0.1', port: 0 })
-    let browser
-    try {
-      const address = server.address()
-      if (!address || typeof address === 'string') throw new Error('No test server port.')
-      const origin = `http://127.0.0.1:${address.port}`
-      browser = await chromium.launch({
-        headless: true,
-        executablePath: env.get('SKY_BROWSER_EXECUTABLE') || undefined,
-      })
+    await withReviewServer(async ({ f, origin, browser }) => {
       const context = await browser.newContext({ viewport: { width: 1440, height: 1100 } })
       await context.route('**/day/*/schedule', (route) =>
         route.fulfill({ json: { read: true, errors: [], meetings: [] } }),
@@ -321,10 +305,300 @@ test(
         ],
         expected: [REVIEW_DAY, 1, [], false, null, 0],
       })
-    } finally {
-      await browser?.close()
-      await new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve())))
-      await f.dispose()
-    }
+    })
+  },
+)
+
+const SUMMARY_DAY = new PlainDate('2025-04-07')
+const SUMMARY = `---
+title: Daily Summary
+---
+
+# Daily Summary
+
+## Day at a Glance
+
+### The Atlas pilot got a start date
+
+You and Jane agreed to begin with one team and a smaller release. The first customer signed the proposal that afternoon. [meeting 10:15](<actions/meetings/10-15_Atlas Planning.md>)
+
+The evening belonged to the pottery studio, where the bowl you had been working on was ready to take home. [journal](<journal/evening.md>)
+
+## Meaningful Moments
+
+### A smaller release made the start possible
+
+**When:** 10:15
+
+You chose the two features the first team needs and moved everything else to a later release. Jane could commit to a start date with that scope. [meeting 10:15](<actions/meetings/10-15_Atlas Planning.md>)
+
+### The first customer said yes
+
+**When:** 14:00
+
+The signed proposal arrived after lunch. The pilot starts on Monday, with a weekly conversation about what the team learns. [email 14:00](<actions/messages/14-00_Pilot approval.md>)
+
+### A finished bowl came home
+
+**When:** 18:30
+
+At the studio, you picked up the bowl from the kiln and saw its blue glaze for the first time. You wrote that you wanted to make another. [journal](<journal/evening.md>)
+
+## Done
+
+- Agreed the pilot scope.
+- Filed the signed proposal.
+
+<!-- SUMMARY-CONTEXT hidden record -->
+`
+
+const SUMMARY_DAY_RECORD = `---
+started: 08:00
+ended: 12h
+tz: UTC
+---
+
+## Professional Todos
+
+- ~~Prepare the Atlas checklist~~
+`
+
+test(
+  {
+    name: 'day summaries open by default, follow live file changes, and keep view and title synced across history',
+    timeout: 90000,
+  },
+  async (t) => {
+    const dir = `time/${dayDir(SUMMARY_DAY)}`
+    await runWysiwygE2e(
+      t,
+      {
+        initialMarkdown: SUMMARY_DAY_RECORD,
+        tempPrefix: 'sky-day-summary-browser-',
+        file: `time/${dayFile(SUMMARY_DAY)}`,
+        files: {
+          [`${dir}/summary.md`]: SUMMARY,
+          [`${dir}/actions/meetings/10-15_Atlas Planning.md`]:
+            '# Atlas planning\n\nA smaller release for the first team.',
+          [`${dir}/actions/messages/14-00_Pilot approval.md`]: '# Pilot approval\n\nThe pilot can begin.',
+          [`${dir}/journal/evening.md`]: '# Evening\n\nThe blue bowl came home.',
+          [`time/${dayFile(SUMMARY_DAY.addDays(1))}`]: '## Professional Todos\n\n- Plan the next workshop',
+          [`time/${dayDir(SUMMARY_DAY.addDays(-1))}/summary.md`]:
+            '## Day at a Glance\n\nAn afternoon in the garden.\n\n## Done\n\n- Planted herbs.',
+        },
+        day: true,
+        now: new ZonedDateTime('2025-04-08T10:00:00', 'UTC'),
+      },
+      async ({ page, origin, file, errors }) => {
+        await page.route('**/schedule', (route) => route.fulfill({ json: { read: true, errors: [], meetings: [] } }))
+        page.on('response', (response) => {
+          if (response.status() >= 500) errors.push(`HTTP ${response.status()}: ${response.url()}`)
+        })
+        const summaryFile = path.join(path.dirname(file), 'summary.md')
+        const summaryTitle = 'sky · Monday, April 7, 2025 · Summary'
+        const recordTitle = 'sky · Monday, April 7, 2025 · Day record'
+        const waitForTitle = (title: string) => page.waitForFunction((title) => document.title === title, title)
+        await page.setViewportSize({ width: 1500, height: 1100 })
+        await page.goto(`${origin}/${SUMMARY_DAY.ymd}`)
+        await page.getByRole('heading', { name: 'The Atlas pilot got a start date', exact: true }).waitFor()
+        await waitForTitle(summaryTitle)
+        assert({
+          given: 'a day with a saved summary',
+          should: 'open the story and three authored moments, with source and full-file links',
+          actual: {
+            title: await page.title(),
+            moments: await page.locator('.sky-summary-moment').count(),
+            record: await page.locator('.sky-day .sky-col').count(),
+            rail: await page.locator('.sky-day-rail').count(),
+            source: await page.locator('.sky-summary-sources a').first().getAttribute('href'),
+            full: await page.getByRole('link', { name: /Read full summary/ }).getAttribute('href'),
+          },
+          expected: {
+            title: summaryTitle,
+            moments: 3,
+            record: 0,
+            rail: 0,
+            source: `/explorer/${dir}/actions/meetings/10-15_Atlas%20Planning.md`,
+            full: `/explorer/${dir}/summary.md`,
+          },
+        })
+
+        await writeFile(
+          summaryFile,
+          SUMMARY.replace('The Atlas pilot got a start date', 'The Atlas pilot begins on Monday'),
+        )
+        await page
+          .getByRole('heading', { name: 'The Atlas pilot begins on Monday', exact: true })
+          .waitFor({ timeout: 10000 })
+        await page.getByText('Day record', { exact: true }).click()
+        await page.getByRole('button', { name: 'Completed · 1', exact: true }).click()
+        await page.getByText('Prepare the Atlas checklist', { exact: true }).waitFor()
+        await waitForTitle(recordTitle)
+        const refreshed = page.waitForResponse(
+          (response) => response.url().endsWith(`/day/${SUMMARY_DAY.ymd}`) && response.ok(),
+        )
+        await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+        await refreshed
+        assert({
+          given: 'the reader switches to the day record and a background refresh follows',
+          should: 'keep their chosen view and leave the saved day untouched',
+          actual: {
+            summaryVisible: await page.locator('.sky-day-summary').count(),
+            day: await readFile(file, 'utf8'),
+            title: await page.title(),
+            url: page.url(),
+          },
+          expected: {
+            summaryVisible: 0,
+            day: SUMMARY_DAY_RECORD,
+            title: recordTitle,
+            url: `${origin}/${SUMMARY_DAY.ymd}?view=record`,
+          },
+        })
+
+        await page.reload()
+        await page.getByRole('button', { name: 'Completed · 1', exact: true }).click()
+        await page.getByText('Prepare the Atlas checklist', { exact: true }).waitFor()
+        await waitForTitle(recordTitle)
+        assert({
+          given: 'a reload after choosing Day record',
+          should: 'restore the record and its tab title',
+          actual: { mode: await page.locator('.sky-day').getAttribute('data-view'), title: await page.title() },
+          expected: { mode: 'record', title: recordTitle },
+        })
+        await page.getByRole('link', { name: 'Summary file', exact: true }).click()
+        await waitForTitle('sky · Daily Summary')
+        await page.goBack()
+        await waitForTitle(recordTitle)
+        assert({
+          given: 'browser Back after opening a document from Day record',
+          should: 'return to the chosen view rather than the default summary',
+          actual: { mode: await page.locator('.sky-day').getAttribute('data-view'), title: await page.title() },
+          expected: { mode: 'record', title: recordTitle },
+        })
+        await page.goForward()
+        await waitForTitle('sky · Daily Summary')
+        await page.goBack()
+        await waitForTitle(recordTitle)
+        await page.getByRole('button', { name: 'Today', exact: true }).click()
+        await page.getByText('Plan the next workshop', { exact: true }).waitFor()
+        await waitForTitle('sky · Tuesday, April 8, 2025 · Day record')
+        await page.goBack()
+        await waitForTitle(recordTitle)
+        await page.getByText('Summary', { exact: true }).click()
+        await waitForTitle(summaryTitle)
+        await page.goBack()
+        await waitForTitle(recordTitle)
+        await page.goForward()
+        await waitForTitle(summaryTitle)
+        await page.reload()
+        await waitForTitle(summaryTitle)
+        assert({
+          given: 'Back and Forward through view choices, followed by a reload',
+          should: 'restore the Summary choice and its matching tab title',
+          actual: {
+            mode: await page.locator('.sky-day').getAttribute('data-view'),
+            title: await page.title(),
+            url: page.url(),
+          },
+          expected: { mode: 'summary', title: summaryTitle, url: `${origin}/${SUMMARY_DAY.ymd}?view=summary` },
+        })
+        await page.setViewportSize({ width: 390, height: 844 })
+        await page.getByText('Day record', { exact: true }).click()
+        assert({
+          given: 'the day record on a phone with the summary switch present',
+          should: 'keep every header control inside the viewport',
+          actual: await page.locator('.sky-day .sky-head').evaluate((element) =>
+            [...element.querySelectorAll('button, [role="radiogroup"]')].every((control) => {
+              const box = control.getBoundingClientRect()
+              return box.left >= 0 && box.right <= window.innerWidth + 1
+            }),
+          ),
+          expected: true,
+        })
+        await page.getByText('Summary', { exact: true }).click()
+        await page.locator('.sky-summary-sources a').first().click()
+        await page.waitForURL(`**/explorer/${dir}/actions/meetings/10-15_Atlas%20Planning.md`)
+        await page.goBack()
+        await page.getByRole('link', { name: /Read full summary/ }).click()
+        await page.waitForURL(`**/explorer/${dir}/summary.md`)
+        await page.goBack()
+
+        for (const theme of ['light', 'dark']) {
+          await page.evaluate(
+            (theme) => document.documentElement.setAttribute('data-mantine-color-scheme', theme),
+            theme,
+          )
+          await page.setViewportSize({ width: 390, height: 844 })
+          await page.locator('.sky-summary-file').scrollIntoViewIfNeeded()
+          assert({
+            given: `a narrow screen in ${theme} mode`,
+            should: 'fit the story and moments within the viewport and keep the full summary reachable',
+            actual: await page.evaluate(() => {
+              const nodes = [
+                ...document.querySelectorAll('.sky-day-summary, .sky-summary-moment, .sky-summary-read-full'),
+              ]
+              return nodes.every((node) => {
+                const box = node.getBoundingClientRect()
+                return box.left >= 0 && box.right <= window.innerWidth + 1
+              })
+            }),
+            expected: true,
+          })
+        }
+
+        await page.goto(`${origin}/${SUMMARY_DAY.addDays(1).ymd}?view=summary`)
+        await page.getByText('Plan the next workshop', { exact: true }).waitFor()
+        await waitForTitle('sky · Tuesday, April 8, 2025 · Day record')
+        assert({
+          given: 'a summary link for a day without a saved summary',
+          should: 'open its normal record with a matching title and no empty summary tab',
+          actual: { switches: await page.locator('.sky-day-view-switch').count(), title: await page.title() },
+          expected: { switches: 0, title: 'sky · Tuesday, April 8, 2025 · Day record' },
+        })
+        await page.goto(`${origin}/${SUMMARY_DAY.addDays(-1).ymd}`)
+        await page.getByText('An afternoon in the garden.', { exact: true }).waitFor()
+        await waitForTitle('sky · Sunday, April 6, 2025 · Summary')
+        assert({
+          given: 'an older summary with no meaningful moments',
+          should: 'show the saved opening without invented moments',
+          actual: await page.locator('.sky-summary-moment').count(),
+          expected: 0,
+        })
+        assert({
+          given: 'summary reading, navigation, and refreshes',
+          should: 'raise no browser errors',
+          actual: errors,
+          expected: [],
+        })
+
+        const unavailable = await page.context().newPage()
+        const pendingRead = Promise.withResolvers<void>()
+        try {
+          await unavailable.route(`${origin}/day/${SUMMARY_DAY.ymd}`, async (route) => {
+            await pendingRead.promise
+            await route.fulfill({ status: 503, json: { error: 'The test day is unavailable.' } })
+          })
+          await unavailable.goto(`${origin}/${SUMMARY_DAY.ymd}?view=record`)
+          await unavailable.waitForFunction(() => document.title === 'sky · 2025-04-07 · Day record')
+          const loadingTitle = await unavailable.title()
+          const failedRead = unavailable.waitForResponse(
+            (response) => response.url() === `${origin}/day/${SUMMARY_DAY.ymd}` && response.status() === 503,
+          )
+          pendingRead.resolve()
+          await failedRead
+          await unavailable.waitForResponse((response) => new URL(response.url()).pathname === '/chat')
+          assert({
+            given: 'a direct record link whose day is loading and then unavailable, while the shell refreshes',
+            should: 'keep the requested day and view in the tab title',
+            actual: { loading: loadingTitle, unavailable: await unavailable.title() },
+            expected: { loading: 'sky · 2025-04-07 · Day record', unavailable: 'sky · 2025-04-07 · Day record' },
+          })
+        } finally {
+          pendingRead.resolve()
+          await unavailable.close()
+        }
+      },
+    )
   },
 )

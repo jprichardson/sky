@@ -203,6 +203,84 @@ test('summarized day routes reject completion, reopening, deletion and restorati
   })
 })
 
+test('summarized days refuse row-addressed completions, deletions, and active row Undo with the summarized view', async () => {
+  const base = await notebookWithOneChat()
+  const timeDir = path.join(base, 'time')
+  const file = path.join(timeDir, dayFile(TODAY))
+  await writeFile(file, TOGGLE_DAY_MD)
+  const app = createDayRoutes({ markdownBaseDir: base, timeDir, today: () => TODAY })
+  const open = (await (await app.request(`/${TODAY.ymd}`)).json()) as DayView
+  const todo = open.record.todos[0]!
+  const reminder = open.record.reminders[0]!
+  const completedRes = await app.request(`/${TODAY.ymd}/item`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      list: todo.list,
+      raw: todo.raw,
+      occurrence: todo.occurrence,
+      revision: todo.revision,
+      done: true,
+    }),
+  })
+  const completed = (await completedRes.json()) as DayView & { itemUndo: string }
+  const afterCompletion = await readFile(file, 'utf8')
+  await writeFile(daySummaryPath(file), '# Summary\n')
+
+  const undoRes = await app.request(`/${TODAY.ymd}/item/row/undo`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ id: completed.itemUndo }),
+  })
+  const undoBody = (await undoRes.json()) as { error: string; view: DayView }
+
+  const nextTodo = completed.record.todos.find((item) => !item.done)!
+  const rowToggleRes = await app.request(`/${TODAY.ymd}/item`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      list: nextTodo.list,
+      raw: nextTodo.raw,
+      occurrence: nextTodo.occurrence,
+      revision: nextTodo.revision,
+      done: true,
+    }),
+  })
+  const rowToggleBody = (await rowToggleRes.json()) as { error: string; view: DayView }
+
+  const rowDeleteRes = await app.request(`/${TODAY.ymd}/item/delete`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      list: reminder.list,
+      raw: reminder.raw,
+      occurrence: reminder.occurrence,
+      revision: reminder.revision,
+    }),
+  })
+  const rowDeleteBody = (await rowDeleteRes.json()) as { error: string; view: DayView }
+
+  assert({
+    given: 'a day summarized while a stale tab holds an active row Undo and open row addresses',
+    should:
+      'refuse row Undo, row toggle, and row delete with 409, return the summarized view, and leave the file intact',
+    actual: {
+      statuses: [undoRes.status, rowToggleRes.status, rowDeleteRes.status],
+      summarized: [
+        undoBody.view.record.summarized,
+        rowToggleBody.view.record.summarized,
+        rowDeleteBody.view.record.summarized,
+      ],
+      unchanged: (await readFile(file, 'utf8')) === afterCompletion,
+    },
+    expected: {
+      statuses: [409, 409, 409],
+      summarized: [true, true, true],
+      unchanged: true,
+    },
+  })
+})
+
 /** POST a checkbox toggle and hand back status plus the served view. */
 async function toggleRequest(
   app: ReturnType<typeof createDayRoutes>,

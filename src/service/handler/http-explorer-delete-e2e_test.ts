@@ -1,9 +1,17 @@
 import { existsSync } from 'node:fs'
 import { readdir, readFile, writeFile } from 'node:fs/promises'
 import * as path from 'node:path'
-import { env } from '#shared/sys/mod.ts'
 import { assert, test } from '#test'
-import { openDocumentMenu, openEditor, placeCaret, ROOT, runWysiwygE2e } from './httpWysiwygE2eTestHelpers.ts'
+import {
+  leafTexts,
+  maybeScreenshot,
+  openDocumentMenu,
+  openEditor,
+  placeCaret,
+  ROOT,
+  runWysiwygE2e,
+  waitForSettle,
+} from './httpWysiwygE2eTestHelpers.ts'
 
 const DAY_DIR = 'time/2026/W05/01-28'
 const ROADMAP = `${DAY_DIR}/notes/09-15_Roadmap.md`
@@ -39,10 +47,8 @@ test(
       async ({ page, origin, file, relativePath, trash, errors }) => {
         const base = path.dirname(trash)
         const dayFile = path.join(base, DAY_FILE)
-        const shots = env.get('SKY_EXPLORER_SCREENSHOTS')
-        const shot = async (name: string) => {
-          if (shots) await page.screenshot({ path: path.join(shots, `${name}.png`), animations: 'disabled' })
-        }
+        const shot = (name: string) =>
+          maybeScreenshot(page, `${name}.png`, { animations: 'disabled', envVar: 'SKY_EXPLORER_SCREENSHOTS' })
         await page.setViewportSize({ width: 1280, height: 800 })
         await page.goto(`${origin}/explorer/${relativePath}`)
         await page.getByRole('heading', { name: 'Roadmap', exact: true }).waitFor()
@@ -120,51 +126,66 @@ test(
   },
 )
 
-for (const doneFirst of [false, true]) {
-  test(
-    {
-      name: `explorer - Delete ${doneFirst ? 'after Done' : 'while editing'} waits for autosave and keeps the latest edits for Undo`,
-      timeout: 40000,
-    },
-    async (t) => {
-      await runWysiwygE2e(
-        t,
-        {
-          initialMarkdown: '# Roadmap\n\nDraft.',
-          tempPrefix: 'explorer-delete-editing-e2e-',
-          file: ROADMAP,
-          files: { [DAY_FILE]: DAY_MD, [OTHER]: '# Other\n' },
-        },
-        async ({ page, origin, file, trash, errors }) => {
-          const started = Promise.withResolvers<void>()
-          const release = Promise.withResolvers<void>()
-          const saves: string[] = []
-          let deletes = 0
-          page.on('request', (request) => {
-            if (request.url().endsWith('/explorer/_api/remove')) deletes++
-          })
-          await page.route('**/docs/_api/content/**', async (route) => {
-            if (route.request().method() === 'PUT') {
-              saves.push(route.request().postDataJSON().content as string)
-              if (saves.length === 1) {
-                started.resolve()
-                await release.promise
-              }
+test(
+  {
+    name: 'explorer - Delete while editing and after Done waits for autosave and keeps the latest edits for Undo',
+    timeout: 40000,
+  },
+  async (t) => {
+    await runWysiwygE2e(
+      t,
+      {
+        initialMarkdown: '# Roadmap\n\nDraft.',
+        tempPrefix: 'explorer-delete-editing-e2e-',
+        file: ROADMAP,
+        files: { [DAY_FILE]: DAY_MD, [OTHER]: '# Other\n' },
+      },
+      async ({ page, origin, file, trash, errors }) => {
+        let started = Promise.withResolvers<void>()
+        let release = Promise.withResolvers<void>()
+        const saves: string[] = []
+        let deletes = 0
+        page.on('request', (request) => {
+          if (request.url().endsWith('/explorer/_api/remove')) deletes++
+        })
+        await page.route('**/docs/_api/content/**', async (route) => {
+          if (route.request().method() === 'PUT') {
+            saves.push(route.request().postDataJSON().content as string)
+            if (saves.length === 1) {
+              started.resolve()
+              await release.promise
             }
-            await route.continue()
-          })
-          try {
+          }
+          await route.continue()
+        })
+        try {
+          for (const [doneFirst, firstEdit, latestEdit] of [
+            [false, ' First edit.', ' Latest edit.'],
+            [true, ' After done.', ' Latest after done.'],
+          ] as const) {
+            started = Promise.withResolvers<void>()
+            release = Promise.withResolvers<void>()
+            saves.length = 0
+            deletes = 0
+            const expectedText = `${firstEdit}${latestEdit}`
             await openEditor(page, origin, ROADMAP)
-            await placeCaret(page, `${ROOT} p`, 6)
-            await page.keyboard.type(' First edit.')
+            const [text] = await leafTexts(page, `${ROOT} p`)
+            await placeCaret(page, `${ROOT} p`, text!.length)
+            await page.keyboard.type(firstEdit)
+            // Start the first save immediately instead of waiting for the 1 s idle debounce.
+            await page.evaluate(() => {
+              document
+                .querySelector('.sky-wysiwyg')
+                ?.dispatchEvent(new KeyboardEvent('keydown', { key: 's', metaKey: true, cancelable: true }))
+            })
             await started.promise
-            await page.keyboard.type(' Latest edit.')
+            await page.keyboard.type(latestEdit)
             if (doneFirst) await page.getByRole('button', { name: 'Done', exact: true }).click()
             await openDocumentMenu(page)
             await page.getByRole('menuitem', { name: 'Delete', exact: true }).click()
             await page.locator('.sky-main[inert]').waitFor()
             assert({
-              given: 'Delete chosen while one save is in flight and newer edits are pending',
+              given: `Delete chosen ${doneFirst ? 'after Done' : 'while editing'} with one save in flight and newer edits pending`,
               should: 'wait before moving the file',
               actual: [deletes, existsSync(file)],
               expected: [0, true],
@@ -172,42 +193,44 @@ for (const doneFirst of [false, true]) {
             release.resolve()
             await page.locator('.sky-dir').waitFor()
             await page.locator('.sky-doc-undo').waitFor()
-            // Longer than the save debounce: neither unmount nor a leftover timer may recreate the file.
-            await page.waitForTimeout(1500)
+            if (!doneFirst) {
+              // Longer than the 1 s save debounce: neither unmount nor a leftover timer may recreate the file.
+              await page.waitForTimeout(1100)
+            } else {
+              await waitForSettle(page)
+            }
             assert({
-              given: 'the held save finishes',
+              given: `the held save finishes (${doneFirst ? 'after Done' : 'while editing'})`,
               should: 'save the newer edit before deletion, then leave only its latest content in the Trash',
               actual: {
                 saves: saves.length,
-                latest: saves.at(-1)?.includes('First edit. Latest edit.'),
+                latest: saves.at(-1)?.includes(expectedText),
                 deletes,
                 gone: !existsSync(file),
-                trashed: (await readFile(path.join(trash, '09-15_Roadmap.md'), 'utf8')).includes(
-                  'First edit. Latest edit.',
-                ),
+                trashed: (await readFile(path.join(trash, '09-15_Roadmap.md'), 'utf8')).includes(expectedText),
               },
               expected: { saves: 2, latest: true, deletes: 1, gone: true, trashed: true },
             })
             await page.getByRole('button', { name: 'Undo', exact: true }).click()
             await page.getByRole('heading', { name: 'Roadmap', exact: true }).waitFor()
             assert({
-              given: 'Undo after deleting from edit mode',
+              given: `Undo after deleting ${doneFirst ? 'after Done' : 'from edit mode'}`,
               should: 'restore the latest edits and the day link without browser errors',
               actual: [
-                (await readFile(file, 'utf8')).includes('First edit. Latest edit.'),
+                (await readFile(file, 'utf8')).includes(expectedText),
                 await readFile(path.join(path.dirname(trash), DAY_FILE), 'utf8'),
                 errors,
               ],
               expected: [true, DAY_MD, []],
             })
-          } finally {
-            release.resolve()
           }
-        },
-      )
-    },
-  )
-}
+        } finally {
+          release.resolve()
+        }
+      },
+    )
+  },
+)
 
 test(
   { name: 'explorer - a failed pending save keeps the editor and allows Delete to be retried', timeout: 40000 },

@@ -54,9 +54,10 @@ export async function startWorker(page: Page): Promise<void> {
 /** Playwright's waitForFunction tests the promise itself for truthiness. Await
  * the actual result of each asynchronous storage read before deciding to stop. */
 export async function waitForStorage(page: Page, check: () => Promise<boolean>, failure: string) {
-  for (let tries = 0; tries < 300; tries++) {
+  const deadline = performance.now() + 30_000
+  while (performance.now() < deadline) {
     if (await check()) return
-    await page.waitForTimeout(100)
+    await page.waitForTimeout(25)
   }
   throw new Error(failure)
 }

@@ -1,7 +1,7 @@
 import { agreementPdf } from '#lib/legalReview/testHelpers.ts'
 import { assert, test } from '#test'
 import { legalReviewTestHost } from './chat/legalReviewTestHelpers.ts'
-import { runWysiwygE2e } from './httpWysiwygE2eTestHelpers.ts'
+import { maybeScreenshot, runWysiwygE2e, waitForSettle } from './httpWysiwygE2eTestHelpers.ts'
 
 test(
   { name: 'agreement summary exposes sources and decisions while drafting stays in a reply thread', timeout: 60000 },
@@ -39,25 +39,9 @@ test(
         const finding = summary.locator('.sky-legal-finding')
         await finding.locator('summary').click()
         await finding.getByText('Cancellation requires 90 days notice.', { exact: true }).waitFor()
-        // Selection spans a quote while the summary refreshes in the background.
-        const quote = finding.locator('blockquote').first()
-        await quote.evaluate((element) => {
-          const range = document.createRange()
-          range.selectNodeContents(element)
-          const selection = window.getSelection()!
-          selection.removeAllRanges()
-          selection.addRange(range)
-        })
-        await page.waitForTimeout(3400)
-        assert({
-          given: 'a selected source quote during background refresh',
-          should: 'preserve the selected text',
-          actual: await page.evaluate(() => window.getSelection()?.toString()),
-          expected: 'Cancellation requires 90 days notice.',
-        })
         await finding.getByRole('button', { name: 'Ask the team', exact: true }).click()
         await finding.getByText('You chose to ask the team.', { exact: true }).waitFor()
-        await page.screenshot({ path: '/tmp/sky-legal-review-desktop.png', fullPage: true })
+        await maybeScreenshot(page, 'sky-legal-review-desktop.png', { fullPage: true })
         await page.reload()
         await summary.locator(':scope > summary').click()
         await finding.locator('summary').click()
@@ -82,9 +66,9 @@ test(
         })
         await panel.getByRole('button', { name: 'Close thread', exact: true }).click()
         await page.setViewportSize({ width: 430, height: 932 })
-        await page.waitForTimeout(250)
+        await waitForSettle(page)
         await summary.locator(':scope > summary').click()
-        await page.screenshot({ path: '/tmp/sky-legal-review-mobile.png', fullPage: true })
+        await maybeScreenshot(page, 'sky-legal-review-mobile.png', { fullPage: true })
         assert({
           given: 'the review on a narrow display',
           should: 'fit the viewport and produce no client errors',

@@ -298,6 +298,60 @@ test('To-do priority spans source categories and time, persists through edits, a
   })
 })
 
+test('Use Sky’s order clears To-do manual overrides and Undo restores them without changing tasks', async () => {
+  await withDays(async ({ post, view, read }) => {
+    const initial = await view()
+    const rows = rankedTodos(initial)
+    const promoted = [rows[3], rows[0], rows[1], rows[2], rows[4]]
+    await post('organize/priority', {
+      group: 'todos',
+      items: promoted,
+      revision: initial.record.todoOrderRevision,
+      moved: JSON.stringify([promoted[0].list, promoted[0].raw.split('\n')[0], promoted[0].occurrence ?? 0]),
+      requestId: randomUUID(),
+    })
+    const beforeReset = await view()
+    const fileBeforeReset = (await read())!
+    const reset = (await (
+      await post('organize/priority', {
+        group: 'todos',
+        items: rankedTodos(beforeReset),
+        revision: beforeReset.record.todoOrderRevision,
+        reset: true,
+        requestId: randomUUID(),
+      })
+    ).json()) as Result
+    const fileAfterReset = (await read())!
+    const undoRes = await post('organize/undo', { id: reset.undo })
+    const afterUndo = await view()
+    const fileAfterUndo = (await read())!
+    assert({
+      given: 'a promoted To-do cleared via Use Sky’s order and then undone',
+      should: 'remove manual overrides on reset and restore manual: true on Undo without altering task lines',
+      actual: {
+        manualBefore: fileBeforeReset.includes('manual: true'),
+        manualAfterReset: fileAfterReset.includes('manual: true'),
+        anyManualAfterReset: rankedTodos(reset.view).some((item) => item.priorityManual),
+        undoStatus: undoRes.status,
+        manualAfterUndo: fileAfterUndo.includes('manual: true'),
+        promotedManualRestored: rankedTodos(afterUndo).find((item) => item.text === promoted[0].text)?.priorityManual,
+        bodyUnchanged:
+          fileAfterUndo.slice(fileAfterUndo.indexOf('# A sample day')) ===
+          CONTENT.slice(CONTENT.indexOf('# A sample day')),
+      },
+      expected: {
+        manualBefore: true,
+        manualAfterReset: false,
+        anyManualAfterReset: false,
+        undoStatus: 200,
+        manualAfterUndo: true,
+        promotedManualRestored: true,
+        bodyUnchanged: true,
+      },
+    })
+  })
+})
+
 test('priority follows the right duplicate through completion, deletion and Undo', async () => {
   await withDays(async ({ post, view, read, write }) => {
     const original = await view()

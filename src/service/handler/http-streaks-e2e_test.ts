@@ -4,7 +4,7 @@ import * as os from 'node:os'
 import * as path from 'node:path'
 import { serve } from '@hono/node-server'
 import { Hono } from 'hono'
-import { chromium, type Page } from 'playwright'
+import { type Page } from 'playwright'
 import DayDocument from '#shared/models/Day/mod.ts'
 import StreakDocument from '#shared/models/Streak/document/mod.ts'
 import { daySummaryPath } from '#shared/nbfs/daySummary.ts'
@@ -14,6 +14,7 @@ import { assert, test } from '#test'
 import { PlainDate, PlainDateTime } from '#universal/dates/nbdt/mod.ts'
 import { createDayRoutes } from './day/mod.ts'
 import { createTestHttpApp } from './httpTestHelpers.ts'
+import { launchSharedBrowser } from './httpWysiwygE2eTestHelpers.ts'
 import { StreaksStore } from './streaks/store.ts'
 
 const TODAY = new PlainDate('2026-05-20')
@@ -120,10 +121,7 @@ test(
       const address = server.address()
       if (!address || typeof address === 'string') throw new Error('Missing streaks test server address.')
       const origin = `http://127.0.0.1:${address.port}`
-      browser = await chromium.launch({
-        headless: true,
-        executablePath: env.get('SKY_BROWSER_EXECUTABLE') || undefined,
-      })
+      browser = await launchSharedBrowser()
       const page = await browser.newPage({ viewport: { width: 1440, height: 1080 } })
       currentPage = page
       page.setDefaultTimeout(10000)

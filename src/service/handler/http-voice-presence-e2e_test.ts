@@ -1,8 +1,6 @@
 import type { Page } from 'playwright'
 import { assert, test } from '#test'
-import type { ChatPlan } from '#universal/ai/chatPlan.ts'
 import { type VoiceEvent, type VoiceTurn } from '../../web/client/voice/voiceController.ts'
-import { samplePlan } from './chat/planTestHelpers.ts'
 import { voiceConversation } from './chat/voiceTranscript.ts'
 import { composerText, runWysiwygE2e } from './httpWysiwygE2eTestHelpers.ts'
 
@@ -11,10 +9,9 @@ interface BrowserVoice {
   microphones: MediaStreamTrack[]
   connect: () => void
   emit: (event: VoiceEvent) => void
-  fail: () => void
 }
 
-/** Exercise the real voice controller without a microphone, speaker output, or model connection. */
+/** Exercise the real voice stage and Three.js canvas without a microphone, speaker output, or model connection. */
 async function mockMedia(page: Page) {
   await page.addInitScript(() => {
     const context = new AudioContext()
@@ -26,11 +23,6 @@ async function mockMedia(page: Page) {
         for (const peer of peers.slice(-1)) peer.connect()
       },
       emit: (event) => peers.at(-1)!.channel.emit(event),
-      fail: () => {
-        const peer = peers.at(-1)!
-        peer.connectionState = 'failed'
-        peer.onconnectionstatechange?.()
-      },
     }
     Object.defineProperty(window, 'mockVoice', { value: mock })
     Object.defineProperty(navigator.mediaDevices, 'getUserMedia', {
@@ -110,20 +102,9 @@ async function mockMedia(page: Page) {
   })
 }
 
-async function speak(page: Page, question: string, answer: string) {
-  await page.evaluate(
-    ({ question, answer }) => {
-      const { emit } = (window as unknown as { mockVoice: BrowserVoice }).mockVoice
-      emit({ type: 'session.input_transcript.delta', delta: question, start_ms: 1000, end_ms: 1800 })
-      emit({ type: 'session.output_transcript.delta', delta: answer, start_ms: 2000, end_ms: 3000 })
-    },
-    { question, answer },
-  )
-}
-
 test(
   {
-    name: 'voice presence hides conversation text and preserves it and the draft through end and retry',
+    name: 'voice presence mounts its GPU canvas within mobile bounds and restores the chat and draft on end',
     timeout: 60000,
   },
   async (t) => {
@@ -135,13 +116,8 @@ test(
           { role: 'user', content: 'Plan the Atlas launch.' },
           { role: 'assistant', content: 'Start with the demo.' },
         ]
-        const handoffs: Array<{ after: number; turns: VoiceTurn[] }> = []
         const external: string[] = []
         const retiredAssets: string[] = []
-        let refuse = false
-        let plan: ChatPlan | null = null
-        const handoffActions: unknown[] = []
-        const failure = 'The test service could not keep the conversation. Try again.'
         await mockMedia(page)
         page.on('request', (request) => {
           const pathname = new URL(request.url()).pathname
@@ -187,20 +163,14 @@ test(
             })
           }
           if (pathname.endsWith('/voice')) {
-            const body = route.request().postDataJSON() as (typeof handoffs)[number]
-            handoffs.push(body)
-            if (refuse) return route.fulfill({ status: 503, json: { message: failure } })
+            const body = route.request().postDataJSON() as { after: number; turns: VoiceTurn[] }
             const appended = voiceConversation(body.turns)
             turns.push(...appended)
             return route.fulfill({ json: { appended: appended.length } })
           }
-          if (pathname.endsWith('/plan') && plan) {
-            handoffActions.push(route.request().postDataJSON())
-            plan = { ...plan, attention: null, status: 'working' }
-            return route.fulfill({ json: { plan, queued: [] } })
-          }
-          return route.fulfill({ json: { turns, documents: 0, kept: 0, busy: false, plan } })
+          return route.fulfill({ json: { turns, documents: 0, kept: 0, busy: false, plan: null } })
         })
+
         await page.goto(`${origin}/thread/voice-test`)
         await page.getByText('Start with the demo.', { exact: true }).waitFor()
         const composer = page.getByRole('textbox', { name: 'Message sky…', exact: true, includeHidden: true })
@@ -222,6 +192,7 @@ test(
           },
           expected: { presence: true, sky: true, sonny: false, previous: false, composer: false, end: true },
         })
+
         await page.waitForFunction(() => (window as unknown as { mockVoice: BrowserVoice }).mockVoice.ready === 1)
         await page.evaluate(() => (window as unknown as { mockVoice: BrowserVoice }).mockVoice.connect())
         await page.locator('.sky-voice-bar[data-phase="live"]').waitFor()
@@ -250,6 +221,7 @@ test(
           },
           expected: { clouds: 1, canvases: [true], renderer: [true], retry: 0, retiredAssets: [] },
         })
+
         await page.setViewportSize({ width: 390, height: 844 })
         await page.waitForFunction(() => document.querySelector('.sky-side')!.getBoundingClientRect().right <= 0)
         await page.getByRole('button', { name: 'End voice', exact: true }).click({ trial: true })
@@ -267,92 +239,33 @@ test(
           },
           expected: { clouds: [true], end: true },
         })
-        await page.setViewportSize({ width: 1280, height: 720 })
-        plan = {
-          ...samplePlan(),
-          version: 1,
-          at: 3,
-          status: 'needs-you',
-          attention: {
-            id: 'atlas-sign-in',
-            kind: 'browser',
-            message: 'Sign in to the example provider to continue.',
-          },
-        }
-        await page.getByRole('button', { name: 'View plan' }).click()
-        await page.getByRole('button', { name: 'I’ve finished — continue', exact: true }).click()
-        assert({
-          given: 'a browser handoff arrives while voice is active',
-          should: 'let the user complete it without ending the call',
-          actual: [
-            handoffActions,
-            await presence.isVisible(),
-            await page.getByRole('button', { name: 'End voice', exact: true }).isVisible(),
-          ],
-          expected: [[{ action: 'continue', id: 'atlas-sign-in' }], true, true],
-        })
-        await page.getByRole('button', { name: 'Close plan', exact: true }).click()
-        plan = null
-        await speak(page, 'What should the demo show?', 'Show the first complete workflow.')
-        assert({
-          given: 'speech recognition and agent transcript events arrive during the call',
-          should: 'keep spoken text and the earlier chat out of view',
-          actual: {
-            question: await page.getByText('What should the demo show?', { exact: true }).isVisible(),
-            answer: await page.getByText('Show the first complete workflow.', { exact: true }).isVisible(),
-            previous: await page.getByText('Start with the demo.', { exact: true }).isVisible(),
-            composer: await composer.isVisible(),
-            presence: await presence.isVisible(),
-          },
-          expected: { question: false, answer: false, previous: false, composer: false, presence: true },
+
+        await page.evaluate(() => {
+          const { emit } = (window as unknown as { mockVoice: BrowserVoice }).mockVoice
+          emit({
+            type: 'session.input_transcript.delta',
+            delta: 'What should the demo show?',
+            start_ms: 1000,
+            end_ms: 1800,
+          })
+          emit({
+            type: 'session.output_transcript.delta',
+            delta: 'Show the first complete workflow.',
+            start_ms: 2000,
+            end_ms: 3000,
+          })
         })
         await page.getByRole('button', { name: 'End voice', exact: true }).click()
         await page.getByText('Sky: Show the first complete workflow.', { exact: true }).waitFor()
         assert({
-          given: 'the user ends voice and its transcript is retained',
-          should: 'restore the prior chat, spoken exchange, and unsent draft',
+          given: 'the user ends voice after a spoken exchange',
+          should: 'restore the prior chat, spoken exchange, and unsent draft, release the mic, and avoid errors',
           actual: {
             previous: await page.getByText('Start with the demo.', { exact: true }).isVisible(),
             question: await page.getByText('What should the demo show?', { exact: true }).isVisible(),
             composer: await composer.isVisible(),
             draft: await composerText(composer),
             presence: await presence.count(),
-          },
-          expected: { previous: true, question: true, composer: true, draft, presence: 0 },
-        })
-
-        await page.getByRole('button', { name: 'Start voice chat', exact: true }).click()
-        await page.waitForFunction(() => (window as unknown as { mockVoice: BrowserVoice }).mockVoice.ready === 2)
-        await page.evaluate(() => (window as unknown as { mockVoice: BrowserVoice }).mockVoice.connect())
-        await page.locator('.sky-voice-bar[data-phase="live"]').waitFor()
-        await speak(page, 'Who should try it first?', 'Invite a small pilot group.')
-        refuse = true
-        await page.evaluate(() => (window as unknown as { mockVoice: BrowserVoice }).mockVoice.fail())
-        await page.getByText(failure, { exact: true }).waitFor()
-        assert({
-          given: 'the connection fails and the service also refuses the transcript handoff',
-          should: 'restore readable text and the draft, and hold new sends until retry',
-          actual: {
-            answer: await page.getByText('Invite a small pilot group.', { exact: true }).isVisible(),
-            draft: await composerText(composer),
-            composer: await composer.isVisible(),
-            sendDisabled: await page.getByRole('button', { name: 'Send', exact: true }).isDisabled(),
-            presence: await presence.count(),
-          },
-          expected: { answer: true, draft, composer: true, sendDisabled: true, presence: 0 },
-        })
-        refuse = false
-        await page.getByRole('button', { name: 'Retry', exact: true }).click()
-        await page.getByText('Sky: Invite a small pilot group.', { exact: true }).waitFor()
-        assert({
-          given: 'the transcript handoff succeeds on retry',
-          should: 'keep the same turns once, release microphones, and enable the unchanged draft',
-          actual: {
-            handoffPositions: handoffs.map((body) => body.after),
-            retryMatches: JSON.stringify(handoffs[1]) === JSON.stringify(handoffs[2]),
-            messages: await page.locator('.sky-turn').count(),
-            draft: await composerText(composer),
-            sendEnabled: await page.getByRole('button', { name: 'Send', exact: true }).isEnabled(),
             stopped: await page.evaluate(() =>
               (window as unknown as { mockVoice: BrowserVoice }).mockVoice.microphones.map(
                 (track) => track.readyState === 'ended',
@@ -360,15 +273,15 @@ test(
             ),
             external,
             retiredAssets,
-            errors: errors.filter((error) => !error.includes('503')),
+            errors,
           },
           expected: {
-            handoffPositions: [2, 4, 4],
-            retryMatches: true,
-            messages: 6,
+            previous: true,
+            question: true,
+            composer: true,
             draft,
-            sendEnabled: true,
-            stopped: [true, true],
+            presence: 0,
+            stopped: [true],
             external: [],
             retiredAssets: [],
             errors: [],

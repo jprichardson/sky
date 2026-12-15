@@ -658,3 +658,65 @@ test('speaking status follows received audio instead of backend completion or ca
   })
   await h.close()
 })
+
+test('a mid-call peer failure releases the microphone, preserves spoken turns, and lets a retry connect cleanly', async () => {
+  const h = harness()
+  const peer = await h.open()
+  peer.dc.emit({
+    type: 'session.input_transcript.delta',
+    delta: 'Who should try it first?',
+    start_ms: 1000,
+    end_ms: 1800,
+  })
+  peer.dc.emit({
+    type: 'session.output_transcript.delta',
+    delta: 'Invite a small pilot group.',
+    start_ms: 2000,
+    end_ms: 3000,
+  })
+  peer.connectionState = 'failed'
+  peer.onconnectionstatechange?.()
+  await settle()
+  assert({
+    given: 'an active WebRTC peer whose connectionState transitions to failed after spoken turns',
+    should: 'fail the call, release the microphone, clear timers, and retain the turns for handoff',
+    actual: {
+      phase: h.controller.state.phase,
+      error: h.controller.state.error,
+      micStopped: h.microphones[0]!.track.stopped,
+      peerState: peer.connectionState,
+      timers: h.timers.size,
+      turns: h.controller.state.turns.map((turn) => [turn.who, turn.text, turn.live]),
+    },
+    expected: {
+      phase: 'failed',
+      error: 'Sky lost the audio connection. Start a new call to reconnect.',
+      micStopped: true,
+      peerState: 'closed',
+      timers: 0,
+      turns: [
+        ['you', 'Who should try it first?', false],
+        ['sky', 'Invite a small pilot group.', false],
+      ],
+    },
+  })
+  await h.controller.end()
+  const retryPeer = await h.open()
+  assert({
+    given: 'ending the failed call and starting a retry',
+    should: 'open a fresh session identity and reach live cleanly',
+    actual: [
+      h.controller.state.phase,
+      h.requests.filter((item) => item.url.endsWith('/session')).map((item) => item.url),
+      retryPeer.connectionState,
+    ],
+    expected: ['live', ['/voice/test-call-1/session', '/voice/test-call-2/session'], 'connected'],
+  })
+  await h.close()
+  assert({
+    given: 'closing the retried call',
+    should: 'release both microphones',
+    actual: h.microphones.map((mic) => mic.track.stopped),
+    expected: [true, true],
+  })
+})

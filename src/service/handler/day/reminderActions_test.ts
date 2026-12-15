@@ -1,4 +1,4 @@
-import { mkdir, rm, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import * as path from 'node:path'
 import { readReminderState, recordReminderCreated } from '#lib/nbfs/reminderState.ts'
 import { makeTempDir } from '#shared/fs/mod.ts'
@@ -146,4 +146,139 @@ test('Keep resets expiry clock and Undo restores original expiry; editing text p
       },
     })
   })
+})
+
+test('expiring ad-hoc reminders outrank Jev scores, exclude recurring ones, and restore expiry on Move to To-dos Undo', async () => {
+  const root = await makeTempDir({ prefix: 'sky-reminder-expiry-priority-' })
+  const timeDir = path.join(root, 'time')
+  const stateDir = path.join(root, 'state')
+  const agesPath = path.join(stateDir, 'reminders', 'ages.json')
+  const dayYmd = '2031-03-17'
+  const now = new ZonedDateTime({ date: dayYmd, time: '16:00', timezone: 'UTC' })
+  const file = path.join(timeDir, dayFile(new PlainDate(dayYmd)))
+  await mkdir(path.dirname(file), { recursive: true })
+  await writeFile(
+    file,
+    `---
+started: 08:00
+tz: UTC
+---
+
+## Professional Todos
+
+- Draft the Atlas brief
+
+## Reminders
+
+- High priority steady reminder
+- Clean whiteboard
+- Fresh reminder one
+- Fresh reminder two
+- Fresh reminder three
+- Renew passport
+- Call Jane Doe
+`,
+    'utf8',
+  )
+  await writeFile(path.join(timeDir, 'reminders.md'), '## EVERY-DAY\n- Clean whiteboard\n', 'utf8')
+  await mkdir(path.dirname(agesPath), { recursive: true })
+  await writeFile(
+    agesPath,
+    JSON.stringify({
+      version: 2,
+      items: {
+        'Renew passport': { createdAt: '2031-03-14T17:00:00Z', firstSeen: '2031-03-14' },
+        'Call Jane Doe': { createdAt: '2031-03-14T20:00:00Z', firstSeen: '2031-03-14' },
+        'Clean whiteboard': { createdAt: '2031-03-10T08:00:00Z', firstSeen: '2031-03-10' },
+      },
+      dayFirstActive: { '2031-03-17': '2031-03-17T08:00:00Z' },
+    }),
+    'utf8',
+  )
+  const app = createDayRoutes({
+    markdownBaseDir: root,
+    timeDir,
+    today: () => new PlainDate(dayYmd),
+    planningToday: () => new PlainDate(dayYmd),
+    now: () => now,
+    ownerNames: [],
+    files: { userDataDir: path.join(root, '.user-data'), timeDir, markdownBaseDir: root },
+    reminders: {
+      stateDir,
+      remindersFile: path.join(timeDir, 'reminders.md'),
+      settings: () => ({ autoRollover: true, expireDays: 3 }),
+    },
+    reminderPriority: {
+      context: async () => [],
+      // Deliberately rank expiring items lowest so we prove expiry outranks Jev priority.
+      rank: async ({ tasks }) =>
+        tasks.map((item) => (item.text === 'Renew passport' ? 0 : item.text === 'Call Jane Doe' ? 0.5 : 4)),
+    },
+    todoPriority: { context: async () => [], rank: async ({ tasks }) => tasks.map(() => 0) },
+  })
+  const post = (route: string, body: unknown) =>
+    app.request(`http://localhost/${dayYmd}${route}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', origin: 'http://localhost' },
+      body: JSON.stringify(body),
+    })
+  try {
+    const ranked = (await (await post('/reminder-priority', {})).json()) as { view: DayView }
+    const ordered = [...ranked.view.record.reminders].sort((a, b) => a.priority! - b.priority!)
+    const expiring = ordered.filter((r) => r.expiry?.soon)
+    const recurring = ordered.find((r) => r.text === 'Clean whiteboard')!
+    const callJane = expiring.find((r) => r.text === 'Call Jane Doe')!
+
+    const moveRes = await post('/item/edit', {
+      list: callJane.list,
+      raw: callJane.raw,
+      occurrence: callJane.occurrence,
+      revision: callJane.revision,
+      text: callJane.text,
+      kind: 'todos',
+      category: 'Personal',
+      time: '',
+      requestId: '44444444-4444-4444-8444-444444444444',
+    })
+    const moved = (await moveRes.json()) as { view: DayView; undo: string }
+    const mdAfterMove = await readFile(file, 'utf8')
+    const stateAfterMove = await readReminderState(stateDir, 'UTC')
+
+    const undoRes = await post('/item/edit/undo', { id: moved.undo })
+    const afterUndo = (await undoRes.json()) as DayView
+    const expiringAfterUndo = [...afterUndo.record.reminders]
+      .sort((a, b) => a.priority! - b.priority!)
+      .filter((r) => r.expiry?.soon)
+
+    assert({
+      given:
+        'expiring ad-hoc reminders ranked lowest by Jev alongside an old recurring reminder, then Move to To-dos and Undo',
+      should:
+        'promote only expiring ad-hoc items soonest-first, write to Personal Todos on move, and restore expiry on Undo',
+      actual: {
+        topTwo: ordered.slice(0, 2).map((r) => r.text),
+        expiringTexts: expiring.map((r) => r.text),
+        recurringHasExpiry: recurring.expiry !== undefined,
+        moveStatus: moveRes.status,
+        writtenToPersonalTodos: mdAfterMove.includes('## Personal Todos\n\n- Call Jane Doe'),
+        removedFromReminders: !moved.view.record.reminders.some((r) => r.text === 'Call Jane Doe'),
+        metadataClearedOnMove: !('Call Jane Doe' in stateAfterMove.items),
+        undoStatus: undoRes.status,
+        expiringAfterUndo: expiringAfterUndo.map((r) => r.text),
+      },
+      expected: {
+        topTwo: ['Renew passport', 'Call Jane Doe'],
+        expiringTexts: ['Renew passport', 'Call Jane Doe'],
+        recurringHasExpiry: false,
+        moveStatus: 200,
+        writtenToPersonalTodos: true,
+        removedFromReminders: true,
+        metadataClearedOnMove: true,
+        undoStatus: 200,
+        expiringAfterUndo: ['Renew passport', 'Call Jane Doe'],
+      },
+    })
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
 })

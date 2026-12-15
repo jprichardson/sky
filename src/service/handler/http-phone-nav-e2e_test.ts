@@ -3,7 +3,6 @@ import { tmpdir } from 'node:os'
 import * as path from 'node:path'
 import { serve } from '@hono/node-server'
 import { Hono } from 'hono'
-import { chromium } from 'playwright'
 import { syncNotebookProjects } from '#lib/workstreams/notebookProjects.ts'
 import { WorkstreamStore } from '#lib/workstreams/store.ts'
 import type { ResolvedModel } from '#shared/ai/models.ts'
@@ -14,6 +13,7 @@ import { prettyModel } from '#universal/ai/modelName.ts'
 import { PlainDate, PlainDateTime } from '#universal/dates/nbdt/mod.ts'
 import { SETTINGS_PAGES } from '../../web/client/settings/settingsRoutes.ts'
 import { createTestHttpApp } from './httpTestHelpers.ts'
+import { launchSharedBrowser } from './httpWysiwygE2eTestHelpers.ts'
 
 function textOf(content: unknown): string {
   if (typeof content === 'string') return content
@@ -124,10 +124,7 @@ test(
     if (!address || typeof address === 'string') throw new Error('Missing test server address')
     let browser
     try {
-      browser = await chromium.launch({
-        headless: true,
-        executablePath: env.get('SKY_BROWSER_EXECUTABLE') || undefined,
-      })
+      browser = await launchSharedBrowser()
       const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } })
       const errors: string[] = []
       page.on('pageerror', (error) => errors.push(error.message))

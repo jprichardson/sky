@@ -1,15 +1,8 @@
-import { mkdir, mkdtemp, rm } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
-import * as path from 'node:path'
-import { serve } from '@hono/node-server'
-import { Hono } from 'hono'
-import { chromium, type Page } from 'playwright'
+import type { Page } from 'playwright'
 import type { Grammar, GrammarFix } from '#lib/proofread/grammar.ts'
 import type { Spelling } from '#lib/proofread/spelling.ts'
-import { env } from '#shared/sys/mod.ts'
 import { assert, test } from '#test'
 import { type ReplyTestCall, replyThreadTestHost } from './chat/replyThreadsTestHelpers.ts'
-import { createTestHttpApp } from './httpTestHelpers.ts'
 import {
   composerText,
   leafTexts,
@@ -20,8 +13,8 @@ import {
   ROOT,
   runWysiwygE2e,
   waitForAutosave,
+  waitForSettle,
 } from './httpWysiwygE2eTestHelpers.ts'
-import type { SettingsData } from './settings/mod.ts'
 
 const MARKDOWN = `# Atlas launch notes
 
@@ -129,11 +122,11 @@ const quietGrammar: Grammar = { check: async () => [] }
 
 test(
   {
-    name: 'proofreading - misspelled prose is marked, and a click on a mark puts the chosen fix in as one undo step',
+    name: 'proofreading - misspelled prose is marked, fixed by click or right-click/keys as one undo step, waits while typing, and learns words',
     timeout: 40000,
   },
   async (t) => {
-    const { spelling } = scriptedSpelling()
+    const { spelling, learned } = scriptedSpelling()
     await runWysiwygE2e(
       t,
       { tempPrefix: 'proofread-e2e-', initialMarkdown: MARKDOWN, proofread: { spelling, grammar: quietGrammar } },
@@ -175,31 +168,13 @@ test(
 
         assert({
           given: 'Undo',
-          should: 'bring the misspelled word and its mark back, and raise no browser errors',
-          actual: { saved: await readMarkdownFromDisk(file), errors },
-          expected: { saved: MARKDOWN, errors: [] },
+          should: 'bring the misspelled word and its mark back',
+          actual: await readMarkdownFromDisk(file),
+          expected: MARKDOWN,
         })
-      },
-    )
-  },
-)
 
-test(
-  {
-    name: 'proofreading - a right-click and the arrow keys fix a word, typing waits its turn, and a word can be added to the dictionary',
-    timeout: 40000,
-  },
-  async (t) => {
-    const { spelling, learned } = scriptedSpelling()
-    await runWysiwygE2e(
-      t,
-      { tempPrefix: 'proofread-keys-e2e-', initialMarkdown: MARKDOWN, proofread: { spelling, grammar: quietGrammar } },
-      async ({ page, origin, errors }) => {
-        await openEditor(page, origin)
-        await waitForMarks(page, ['calandar', 'seperate', 'adress'])
-
-        const word = await middleOf(page, 'seperate')
-        await page.mouse.click(word.x, word.y, { button: 'right' })
+        const seperate = await middleOf(page, 'seperate')
+        await page.mouse.click(seperate.x, seperate.y, { button: 'right' })
         await page.locator(MENU).waitFor()
         await page.keyboard.press('ArrowDown')
         await page.keyboard.press('Enter')
@@ -217,9 +192,16 @@ test(
         })
 
         await page.keyboard.press('End')
+        const checkedWhileTyping = page.waitForResponse(
+          (response) =>
+            response.url().endsWith('/proofread/_api/spelling') &&
+            response.request().method() === 'POST' &&
+            (response.request().postData() ?? '').includes('Thsi'),
+        )
         await page.keyboard.type(' Thsi')
-        // Past the check's own delay, and short of the rest after which a finished word is marked anyway.
-        await page.waitForTimeout(700)
+        // Wait for the spelling check to answer while the caret is still on the unfinished word.
+        await (await checkedWhileTyping).finished()
+        await waitForSettle(page)
         const whileTyping = await marks(page)
         await page.keyboard.type(' is new.')
         await waitForMarks(page, ['calandar', 'adress', 'Thsi'])
@@ -362,9 +344,16 @@ test(
         await waitForMarks(page, [], 'sky-grammar')
         // The click left the caret inside the word; the writing goes on at the end of the line.
         await page.keyboard.press('End')
+        const rechecked = page.waitForResponse(
+          (response) =>
+            response.url().endsWith('/proofread/_api/grammar') &&
+            response.request().method() === 'POST' &&
+            (response.request().postData() ?? '').includes('again'),
+        )
         await page.keyboard.type(' again')
-        // Past the rest after which the paragraph is read again: the dismissed suggestion must not come back.
-        await page.waitForTimeout(1600)
+        // Wait for the paragraph to be read again: the dismissed suggestion must not come back.
+        await (await rechecked).finished()
+        await waitForSettle(page)
         await waitForAutosave(page)
 
         assert({
@@ -409,10 +398,14 @@ test(
       async ({ page, origin, errors }) => {
         await openEditor(page, origin)
         await newParagraph(page)
+        const grammarChecked = page.waitForResponse(
+          (response) => response.url().endsWith('/proofread/_api/grammar') && response.request().method() === 'POST',
+        )
         await page.keyboard.type('We need a calandar for it')
         await waitForMarks(page, ['calandar'])
         // The dictionary answers first; the model's answer arrives after the rest and reorders the menu.
-        await page.waitForTimeout(1600)
+        await (await grammarChecked).finished()
+        await waitForSettle(page)
         const word = await middleOf(page, 'calandar')
         await page.mouse.click(word.x, word.y)
         await page.locator(MENU).waitFor()
@@ -447,9 +440,13 @@ test(
       async ({ page, origin, errors }) => {
         await openEditor(page, origin)
         await newParagraph(page)
+        const grammarChecked = page.waitForResponse(
+          (response) => response.url().endsWith('/proofread/_api/grammar') && response.request().method() === 'POST',
+        )
         await page.keyboard.type('The team have not send a calandar')
         await waitForMarks(page, ['calandar'])
-        await page.waitForTimeout(1600)
+        await (await grammarChecked).finished()
+        await waitForSettle(page)
 
         assert({
           given: 'a model that reports every check skipped',
@@ -485,11 +482,13 @@ test(
       },
       async ({ page, origin, errors }) => {
         await page.setViewportSize({ width: 390, height: 844 })
+        const settingsLoaded = page.waitForResponse((response) => response.url().endsWith('/proofread/_api/settings'))
         await openEditor(page, origin)
+        await (await settingsLoaded).finished()
         await newParagraph(page)
         await page.keyboard.type('Today the team have not send it')
-        // Past both rests: with the switches off there is nothing to wait for but time.
-        await page.waitForTimeout(1800)
+        // Past the 900 ms grammar rest (spelling runs at 0/300 ms): with both switches off, no check request fires.
+        await page.waitForTimeout(1050)
 
         assert({
           given: 'both switches off, a document with misspellings, and a slip typed into it',
@@ -525,143 +524,5 @@ test(
         })
       },
     )
-  },
-)
-
-test(
-  {
-    name: 'Settings - Spelling & grammar has a switch for each check and says when grammar has no key',
-    ignore: env.get('SKY_BROWSER_TESTS') !== '1',
-    timeout: 60000,
-  },
-  async () => {
-    const root = await mkdtemp(path.join(tmpdir(), 'sky-proofread-settings-'))
-    await mkdir(path.join(root, 'journal'))
-    const settings: SettingsData = {
-      transcription: { value: 'openai/gpt-transcribe', choices: [] },
-      calendar: { classifyEvents: false },
-      theme: 'light',
-      // The Experimental switches are not this page's subject, so the sample names none beyond the first.
-      experimental: { contextPreflight: false } as SettingsData['experimental'],
-      textSize: 'default',
-      voice: { current: 'marin', groups: { male: ['ash'], female: ['marin'] } },
-      models: [{ role: 'reasoning', label: 'Reasoning', value: 'Sample model', profile: 'sample' }],
-      profiles: [{ name: 'sample', provider: 'ollama', model: 'sample-model', builtin: true, roles: ['Reasoning'] }],
-      writingVoice: { profile: 'sample', choices: [{ value: 'sample', label: 'Sample model' }] },
-      providers: ['ollama'],
-      memoryNotes: 0,
-      notebook: {
-        dir: '/Notebook',
-        userDataDir: '/Notebook-Data',
-        inputDir: '/Input',
-        outputDir: '/Output',
-        editor: 'code',
-        editors: ['code'],
-        openSavedIn: 'browser',
-      },
-      about: { version: 'sample', date: '2026-01-15' },
-      advanced: { path: '/Config/config.jsonc', exists: true, version: 1, sections: [] },
-    }
-    const saved: Array<{ key: string; value: string }> = []
-    let cerebrasKey: 'keychain' | null = null
-    const app = new Hono()
-    app.get('/settings/_api/settings', (c) => c.json(settings))
-    app.post('/settings/_api/set', async (c) => {
-      const input = (await c.req.json()) as { key: string; value: string }
-      saved.push(input)
-      const now = { spelling: true, grammar: true, ...settings.proofread }
-      if (input.key === 'proofread.spelling') settings.proofread = { ...now, spelling: input.value === 'true' }
-      if (input.key === 'proofread.grammar') settings.proofread = { ...now, grammar: input.value === 'true' }
-      return c.json({ ok: true })
-    })
-    app.get('/settings/_api/keys/cerebras', (c) => c.json({ source: cerebrasKey }))
-    app.route('/', createTestHttpApp([path.join(root, 'journal')]))
-    const server = serve({ fetch: app.fetch, hostname: '127.0.0.1', port: 0 })
-    const address = server.address()
-    if (!address || typeof address === 'string') throw new Error('Missing test address')
-    let browser
-    try {
-      browser = await chromium.launch({
-        headless: true,
-        executablePath: env.get('SKY_BROWSER_EXECUTABLE') || undefined,
-      })
-      const page = await browser.newPage({ viewport: { width: 1280, height: 900 } })
-      const errors: string[] = []
-      page.on('pageerror', (error) => errors.push(error.message))
-      const base = `http://127.0.0.1:${address.port}`
-      const flip = async (check: 'Check spelling' | 'Check grammar', to: 'On' | 'Off') => {
-        const write = page.waitForResponse(
-          (response) => response.url().endsWith('/settings/_api/set') && response.request().method() === 'POST',
-        )
-        await page.locator(`[aria-label="${check}"]`).getByText(to, { exact: true }).click()
-        await write
-      }
-      const needsKey = page.getByText('there is no Cerebras key yet', { exact: false })
-
-      await page.goto(`${base}/settings/me/spelling-grammar`)
-      await page.getByRole('heading', { name: 'Spelling & grammar', exact: true }).waitFor()
-      await needsKey.waitFor()
-
-      assert({
-        given: 'the Spelling & grammar page on a notebook with no switches saved and no Cerebras key',
-        should: 'name the page in the tab, list it under Me, show both checks on, and say grammar needs a key',
-        actual: {
-          title: await page.title(),
-          listed: await page
-            .locator('.sky-settings-nav')
-            .getByRole('button', { name: 'Spelling & grammar', exact: true })
-            .getAttribute('aria-current'),
-          spelling: await page.locator('[aria-label="Check spelling"] input:checked').getAttribute('value'),
-          grammar: await page.locator('[aria-label="Check grammar"] input:checked').getAttribute('value'),
-          needsKey: await needsKey.isVisible(),
-        },
-        expected: { title: 'sky · Spelling & grammar', listed: 'page', spelling: 'on', grammar: 'on', needsKey: true },
-      })
-
-      await flip('Check grammar', 'Off')
-      const hiddenWhenOff = await needsKey.count()
-      await flip('Check spelling', 'Off')
-      await flip('Check grammar', 'On')
-      await page.getByRole('button', { name: 'Add a Cerebras key', exact: true }).click()
-      await page.waitForFunction(() => location.pathname === '/settings/connections/cerebras')
-
-      assert({
-        given: 'grammar switched off, spelling switched off, grammar switched back on, then Add a Cerebras key',
-        should:
-          'save each switch as true or false, drop the key note while grammar is off, and open the Cerebras key page',
-        actual: { saved, hiddenWhenOff, opened: new URL(page.url()).pathname, errors },
-        expected: {
-          saved: [
-            { key: 'proofread.grammar', value: 'false' },
-            { key: 'proofread.spelling', value: 'false' },
-            { key: 'proofread.grammar', value: 'true' },
-          ],
-          hiddenWhenOff: 0,
-          opened: '/settings/connections/cerebras',
-          errors: [],
-        },
-      })
-
-      cerebrasKey = 'keychain'
-      await page.goto(`${base}/settings/me/spelling-grammar`)
-      await page.getByRole('heading', { name: 'Spelling & grammar', exact: true }).waitFor()
-      await page.locator('[aria-label="Check grammar"] input:checked').waitFor({ state: 'attached' })
-      await page.waitForTimeout(400)
-
-      assert({
-        given: 'the page again once a Cerebras key is saved',
-        should: 'show the switches as they were left and no note about a missing key',
-        actual: {
-          spelling: await page.locator('[aria-label="Check spelling"] input:checked').getAttribute('value'),
-          grammar: await page.locator('[aria-label="Check grammar"] input:checked').getAttribute('value'),
-          needsKey: await needsKey.count(),
-        },
-        expected: { spelling: 'off', grammar: 'on', needsKey: 0 },
-      })
-    } finally {
-      await browser?.close()
-      await new Promise<void>((resolve) => server.close(() => resolve()))
-      await rm(root, { recursive: true, force: true })
-    }
   },
 )

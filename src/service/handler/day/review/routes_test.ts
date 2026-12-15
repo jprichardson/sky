@@ -569,3 +569,81 @@ test('filed meetings without an end time stay out of Day Review, while unfiled c
     await f.dispose()
   }
 })
+
+test('missing recaps hold the summary until run, and an empty recap can be rerun once activity arrives', async () => {
+  const f = await reviewFixture()
+  const saved = new Set(['codex', 'claude-code'])
+  let pushed = false
+  f.runtime.recaps = async () =>
+    ['slack', 'github', 'codex', 'claude-code'].map((id) => ({
+      id,
+      title: id === 'github' ? 'GitHub recap' : `${id} recap`,
+      saved: saved.has(id),
+    }))
+  const recap = f.runtime.recap
+  f.runtime.recap = async (id, day) => {
+    const message = await recap(id, day)
+    if (id === 'github' && !pushed) return 'Nothing to recap for this day.'
+    saved.add(id)
+    return message
+  }
+  try {
+    await f.post(`${REVIEW_DAY}/open`)
+    for (const item of (await f.view()).items) await f.post(`${REVIEW_DAY}/answer`, { id: item.id, action: 'skip' })
+    const held = await f.view()
+    const runRes = await f.post(`${REVIEW_DAY}/recaps`, { action: 'run', ids: ['slack', 'github'] })
+    const afterRun = await f.waitFor((view) => view.summary.status === 'done')
+    const githubEmpty = afterRun.recaps.find((job) => job.id === 'github')
+
+    assert({
+      given: 'Slack and GitHub recaps missing, then Run missing recaps with no GitHub activity yet',
+      should: 'hold the summary until requested, save Slack, record empty GitHub, and write the summary once',
+      actual: {
+        heldSummary: held.summary.status,
+        heldMissing: held.recaps.filter((job) => job.status === 'missing').map((job) => job.id),
+        runStatus: runRes.status,
+        calls: f.calls.filter((call) => call !== 'start'),
+        githubEmpty,
+        summaryHref: afterRun.summaryHref,
+      },
+      expected: {
+        heldSummary: 'waiting',
+        heldMissing: ['slack', 'github'],
+        runStatus: 200,
+        calls: ['slack', 'github', 'summary'],
+        githubEmpty: {
+          id: 'github',
+          title: 'GitHub recap',
+          status: 'done',
+          message: 'Nothing to recap for this day.',
+        },
+        summaryHref: `/${REVIEW_DAY}?view=summary`,
+      },
+    })
+
+    pushed = true
+    const rerunRes = await f.post(`${REVIEW_DAY}/recaps`, { action: 'rerun', ids: ['github'] })
+    const afterRerun = await f.waitFor((view) => {
+      const gh = view.recaps.find((job) => job.id === 'github')
+      return gh?.status === 'done' && gh.message === undefined
+    })
+    assert({
+      given: 'activity arriving later followed by rerunning GitHub recap',
+      should: 'rerun only GitHub, clear the empty message, and keep the summary available without rewriting it',
+      actual: {
+        rerunStatus: rerunRes.status,
+        calls: f.calls.filter((call) => call !== 'start'),
+        github: afterRerun.recaps.find((job) => job.id === 'github'),
+        summaryHref: afterRerun.summaryHref,
+      },
+      expected: {
+        rerunStatus: 200,
+        calls: ['slack', 'github', 'summary', 'github'],
+        github: { id: 'github', title: 'GitHub recap', status: 'done' },
+        summaryHref: `/${REVIEW_DAY}?view=summary`,
+      },
+    })
+  } finally {
+    await f.dispose()
+  }
+})

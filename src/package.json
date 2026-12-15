@@ -15,7 +15,7 @@
     "dev:test:unit": "bun test --bail --timeout 60000 --path-ignore-patterns '**/*e2e*'",
     "dev:test:web": "bun test 'service/' --bail --timeout 60000 --path-ignore-patterns '**/*e2e*'",
     "dev:test:web:browser": "SKY_BROWSER_TESTS=1 bun test --timeout 60000 service/handler/*e2e_test.ts",
-    "dev:test:browser:security": "bun test --bail --timeout 60000 lib/browser/signIn/session-e2e_test.ts lib/browser/signIn/verification-e2e_test.ts lib/browser/signIn/network-e2e_test.ts lib/browser/signIn/native-e2e_test.ts lib/linkedin/browser-e2e_test.ts",
+    "dev:test:browser:security": "bun test --bail --timeout 60000 lib/browser/signIn/session-e2e_test.ts lib/browser/signIn/verification-e2e_test.ts lib/browser/signIn/network-e2e_test.ts lib/browser/signIn/native-e2e_test.ts lib/browser/signIn/persistence-e2e_test.ts lib/browser/signIn/scriptedLogin-e2e_test.ts lib/browser/signIn/uploads-e2e_test.ts lib/browser/storedLogin-e2e_test.ts lib/linkedin/browser-e2e_test.ts lib/google/browserSignIn-e2e_test.ts lib/google/calendarGuests-e2e_test.ts",
     "dev:test:vscode": "cd ../extensions/vscode && npm test",
     "dev:typecheck": "tsc --noEmit",
     "dev:schema:validate": "bun run commands/all/lint/schema.ts",

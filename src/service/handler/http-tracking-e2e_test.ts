@@ -1,7 +1,7 @@
 import { mkdir, readFile } from 'node:fs/promises'
 import * as path from 'node:path'
 import { serve } from '@hono/node-server'
-import { chromium, type Page } from 'playwright'
+import { type Page } from 'playwright'
 import { appendRecord, recordFilePath } from '#commands/all/track/lib/records.ts'
 import { sleepInput, TRACKING_TODAY, trackingFixture } from '#lib/tracking/testHelpers.ts'
 import TrackingDocument from '#shared/models/Tracking/mod.ts'
@@ -11,7 +11,7 @@ import { env } from '#shared/sys/mod.ts'
 import { assert, test } from '#test'
 import { PlainDate, PlainDateTime, ZonedDateTime } from '#universal/dates/nbdt/mod.ts'
 import { createTestHttpApp } from './httpTestHelpers.ts'
-import { composerText } from './httpWysiwygE2eTestHelpers.ts'
+import { composerText, launchSharedBrowser } from './httpWysiwygE2eTestHelpers.ts'
 
 test(
   {
@@ -103,10 +103,7 @@ test(
       const address = server.address()
       if (!address || typeof address === 'string') throw new Error('Missing browser test server address.')
       const origin = `http://127.0.0.1:${address.port}`
-      browser = await chromium.launch({
-        headless: true,
-        executablePath: env.get('SKY_BROWSER_EXECUTABLE') || undefined,
-      })
+      browser = await launchSharedBrowser()
       const page: Page = await browser.newPage({ viewport: { width: 1440, height: 1100 } })
       currentPage = page
       page.setDefaultTimeout(10000)

@@ -1,4 +1,5 @@
 import { assert, test } from '#test'
+import { When } from '#universal/dates/nbdt/mod.ts'
 import {
   addAttachment,
   addKey,
@@ -228,4 +229,41 @@ test({ name: 'frontmatter model - a document splits into its front matter and th
     ],
     expected: ['who: Jane Doe', '\n# Atlas sync\n', doc, { frontmatter: null, body: '# Notes\n' }, '\n# Atlas sync\n'],
   })
+})
+
+test('frontmatter when preserves duration and range notation without relying on Temporal', () => {
+  const previous = Object.getOwnPropertyDescriptor(globalThis, 'Temporal')
+  Object.defineProperty(globalThis, 'Temporal', { value: undefined, configurable: true, writable: true })
+  try {
+    for (const value of ['2031-03-16 09:10 165m', '2031-03-16 09:10 - 11:55']) {
+      const parsed = When.fromYaml(value)
+      let invalidRejected = false
+      try {
+        When.fromYaml(`${value} invalid`)
+      } catch {
+        invalidRejected = true
+      }
+      const initial = `---\nwhen: ${value}\ntype: Notes\n---\n\n# Atlas note\n\nHello\n`
+      const { frontmatter, body } = splitFrontmatter(initial)
+      const rows = readFrontmatter(frontmatter ?? '').rows
+      const edited = writeValue(frontmatter ?? '', 'when', 'date', `${value} invalid`)
+      const restored = writeValue(edited, 'when', 'date', value)
+      const saved = joinFrontmatter(restored, body.replace('Hello', 'Hello again'))
+      assert({
+        given: `a dated when value "${value}" with Temporal absent`,
+        should: 'parse its 165-minute duration, reject malformed input, and preserve exact notation through edits',
+        actual: [
+          parsed.durationMinutes,
+          invalidRejected,
+          rows.find((row) => row.key === 'when')?.value,
+          saved.match(/^when:.*$/m)?.[0],
+          saved.includes('Hello again'),
+        ],
+        expected: [165, true, value, `when: ${value}`, true],
+      })
+    }
+  } finally {
+    if (previous) Object.defineProperty(globalThis, 'Temporal', previous)
+    else delete (globalThis as { Temporal?: unknown }).Temporal
+  }
 })

@@ -2,7 +2,6 @@ import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promis
 import { tmpdir } from 'node:os'
 import * as path from 'node:path'
 import { serve } from '@hono/node-server'
-import { chromium } from 'playwright'
 import { executeAutomationCommands } from '#lib/automations/execute.ts'
 import Automation from '#shared/models/Automation/mod.ts'
 import { setAutomationStatus } from '#shared/models/Automation/setStatus.ts'
@@ -14,6 +13,7 @@ import { PlainDate } from '#universal/dates/nbdt/mod.ts'
 import { configureAutomation, setupFromCharter, type AutomationCommand } from './automations/configure.ts'
 import type { AutomationsRoutesOptions } from './automations/mod.ts'
 import { createTestHttpApp } from './httpTestHelpers.ts'
+import { launchSharedBrowser } from './httpWysiwygE2eTestHelpers.ts'
 
 test(
   {
@@ -175,10 +175,7 @@ ${revise ? 'The revised recap instructions.' : 'Prepare the previous day’s rec
     if (!address || typeof address === 'string') throw new Error('Missing test address')
     let browser
     try {
-      browser = await chromium.launch({
-        headless: true,
-        executablePath: env.get('SKY_BROWSER_EXECUTABLE') || undefined,
-      })
+      browser = await launchSharedBrowser()
       const page = await browser.newPage({ viewport: { width: 1500, height: 1100 } })
       page.setDefaultTimeout(10000)
       const errors: string[] = []

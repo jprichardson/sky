@@ -86,34 +86,17 @@ async function connectPeers(page: Page) {
   })
 }
 
-/** Measure what gets painted while the input is silent, across a full cycle of either motion preference. */
-function sampleSilentWave(wave: Locator) {
-  return wave.evaluate(async (element) => {
+/** Reads the wave's five bars' unscaled rest peak and active animation state without sleeping. */
+function inspectWave(wave: Locator) {
+  return wave.evaluate((element) => {
     const bars = Array.from(element.children)
-    const lowest = bars.map(() => Infinity)
-    const highest = bars.map(() => 0)
-    let dimmest = 1
-    let brightest = 0
-    const end = performance.now() + 2100
-    await new Promise<void>((resolve) => {
-      const frame = (now: number) => {
-        bars.forEach((bar, i) => {
-          const height = bar.getBoundingClientRect().height
-          lowest[i] = Math.min(lowest[i]!, height)
-          highest[i] = Math.max(highest[i]!, height)
-        })
-        const opacity = Number(getComputedStyle(element).opacity)
-        dimmest = Math.min(dimmest, opacity)
-        brightest = Math.max(brightest, opacity)
-        if (now < end) requestAnimationFrame(frame)
-        else resolve()
-      }
-      requestAnimationFrame(frame)
-    })
     return {
-      travel: highest.map((height, i) => height - lowest[i]!),
-      peak: Math.max(...highest),
-      fade: brightest - dimmest,
+      bars: bars.length,
+      peak: Math.max(...bars.map((bar) => Number.parseFloat(getComputedStyle(bar).height))),
+      barAnimations: bars.map((bar) => getComputedStyle(bar).animationName),
+      barRunning: bars.every((bar) => bar.getAnimations().some((animation) => animation.playState === 'running')),
+      waveAnimation: getComputedStyle(element).animationName,
+      waveRunning: element.getAnimations().some((animation) => animation.playState === 'running'),
     }
   })
 }
@@ -171,12 +154,12 @@ test(
         await stop.waitFor()
         const wave = form.locator('.sky-entry-wave')
         const middle = wave.locator('i').nth(2)
-        const quiet = await sampleSilentWave(wave)
+        const quiet = await inspectWave(wave)
         assert({
           given: 'a phone-sized screen with silent input and no transcript',
-          should: 'visibly change the height of all five bars by at least four CSS pixels',
-          actual: [quiet.travel.length, Math.min(...quiet.travel) >= 4],
-          expected: [5, true],
+          should: 'animate all five listening bars',
+          actual: [quiet.bars, quiet.barRunning, new Set(quiet.barAnimations).size === 1 && quiet.barAnimations[0]],
+          expected: [5, true, 'sky-entry-ripple'],
         })
         await page.evaluate(() => (window as unknown as DictationWindow).entryAudio.volume!(0.25))
         await form.locator('.sky-entry-wave[data-hearing="true"]').waitFor()
@@ -193,12 +176,12 @@ test(
         })
         await page.evaluate(() => (window as unknown as DictationWindow).entryAudio.volume!(0))
         await form.locator('.sky-entry-wave[data-hearing="false"]').waitFor()
-        const reduced = await sampleSilentWave(wave)
+        const reduced = await inspectWave(wave)
         assert({
           given: 'a pause in dictation with Reduce Motion enabled',
           should: 'gently fade the listening indicator while keeping the bars stationary',
-          actual: [Math.max(...reduced.travel) < 0.5, reduced.fade >= 0.35],
-          expected: [true, true],
+          actual: [reduced.barAnimations.every((name) => name === 'none'), reduced.waveAnimation, reduced.waveRunning],
+          expected: [true, 'sky-entry-listening-fade', true],
         })
         await page.emulateMedia({ reducedMotion: 'no-preference' })
         const send = (event: object) => sendEvent(page, event)

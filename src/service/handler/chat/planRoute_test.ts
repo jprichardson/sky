@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os'
 import * as path from 'node:path'
 import { loadResumeSession } from '#shared/models/Chat/ChatStore/mod.ts'
 import { assert, test } from '#test'
+import { PlainDateTime } from '#universal/dates/nbdt/mod.ts'
 import { createChatRoutes } from './mod.ts'
 import { planMessage, planTestHost, samplePlan } from './planTestHelpers.ts'
 
@@ -198,6 +199,80 @@ test('branches start without a live plan and unwinding later progress clears its
       should: 'clear their checklist claims and queued work',
       actual: [cut.status, after.plan, after.queued, after.turns.length],
       expected: [200, null, [], 2],
+    })
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('failed turns keep their error and partial answer across plan recovery and retry', async () => {
+  const root = await mkdtemp(path.join(tmpdir(), 'sky-plan-failure-'))
+  const failure = 'The example provider could not finish this reply.'
+  const makeApp = (recovered?: Awaited<ReturnType<typeof loadResumeSession>>) =>
+    createChatRoutes(
+      planTestHost(
+        root,
+        async (plan, { sink }) => {
+          if (recovered) {
+            sink.write('The example reply recovered.')
+            return
+          }
+          if (!plan.plan) await plan.update(samplePlan())
+          sink.write('The example receipt is recorded.')
+          throw new Error(failure)
+        },
+        recovered
+          ? async () => [
+              {
+                id: 'failure-example',
+                startTime: new PlainDateTime('2026-01-27 09:30'),
+                state: recovered.state,
+                plan: recovered.recovery?.host?.plan,
+              },
+            ]
+          : undefined,
+      ),
+    )
+  try {
+    const app = makeApp()
+    await (await app.request('/failure-example/messages', planMessage('Collect example documents.'))).text()
+    const failed = (await (await app.request('/failure-example')).json()) as any
+    const saved = await loadResumeSession(path.join(root, 'failure-example.md'), { snapshot: true })
+    const recoveredApp = makeApp(saved)
+    const restored = (await (await recoveredApp.request('/failure-example')).json()) as any
+    assert({
+      given: 'a failed turn in a chat with a persisted plan restored from disk',
+      should: 'preserve the partial reply, error message, and plan across restart',
+      actual: [
+        failed.turns.at(-1)?.content,
+        failed.turns.at(-1)?.error,
+        saved.state.conversation.at(-1)?.error,
+        restored.turns.at(-1)?.content,
+        restored.turns.at(-1)?.error,
+        restored.plan?.title,
+      ],
+      expected: [
+        'The example receipt is recorded.',
+        failure,
+        failure,
+        'The example receipt is recorded.',
+        failure,
+        'Collect example documents',
+      ],
+    })
+
+    await (await recoveredApp.request('/failure-example/messages', planMessage('Collect example documents.'))).text()
+    const retried = (await (await recoveredApp.request('/failure-example')).json()) as any
+    assert({
+      given: 'a retry after restart',
+      should: 'append the recovered reply while preserving the prior failed turn',
+      actual: [
+        retried.turns.length,
+        retried.turns[1]?.error,
+        retried.turns.at(-1)?.content,
+        retried.turns.at(-1)?.error ?? null,
+      ],
+      expected: [4, failure, 'The example reply recovered.', null],
     })
   } finally {
     await rm(root, { recursive: true, force: true })

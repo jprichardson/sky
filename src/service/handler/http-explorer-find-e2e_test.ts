@@ -49,6 +49,7 @@ test(
         await page.locator('.sky-doc-undo').waitFor()
         const toast = await page.locator('.sky-undo-text').textContent()
         await waitForAutosave(page)
+        await waitForSettle(page)
 
         assert({
           given: '"Atlas" four times as written, once more as a link in lower case, and Match case on',

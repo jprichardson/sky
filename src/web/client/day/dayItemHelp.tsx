@@ -55,7 +55,7 @@ function itemMarkdown(raw: string, source: string | null): string {
   return Lexer.lex(raw).map(render).join('')
 }
 
-function helpMessage(item: DayItem, day: DayRef, href: string | null): string {
+export function helpMessage(item: DayItem, day: DayRef, href: string | null): string {
   return [
     `Help me get this done: ${itemMarkdown(item.text, day.dayRelativePath)}`,
     'Use the context available to you and take the next useful step. Ask me for any information or decisions you need.',
@@ -68,7 +68,7 @@ function helpMessage(item: DayItem, day: DayRef, href: string | null): string {
     .join('\n\n')
 }
 
-function responseHelpMessage(item: NeedsResponseItem): string {
+export function responseHelpMessage(item: NeedsResponseItem): string {
   const conversation = item.contextLabel ? ` (${item.contextLabel})` : ''
   return [
     `Help me draft a reply to ${item.sender} on ${item.source}${conversation}.`,
@@ -83,28 +83,47 @@ function responseHelpMessage(item: NeedsResponseItem): string {
     .join('\n\n')
 }
 
+/** Opens a temporary chat with the request staged in its composer; sending stays the person's action. */
+export async function openItemHelpChat(
+  message: string,
+  onOpen: (id: string) => void,
+  {
+    isCurrent = () => true,
+    request = fetch,
+    stage = stageChatDraft,
+    createId = () => crypto.randomUUID(),
+  }: {
+    isCurrent?: () => boolean
+    request?: typeof fetch
+    stage?: (id: string, text: string) => string | null
+    createId?: () => string
+  } = {},
+): Promise<void> {
+  // An ephemeral routing key keeps private task text out of browser URLs.
+  // If the person later saves, the chat's existing naming flow names its file.
+  const id = createId()
+  const response = await request(`/chat/${id}/settings`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ saves: false }),
+  })
+  const body = (await response.json().catch(() => ({}))) as { saves?: boolean; message?: string }
+  if (!response.ok || body.saves !== false)
+    throw new Error(body.message ?? 'Could not open a temporary chat. Try again.')
+  if (!isCurrent()) return
+  const error = stage(id, message)
+  if (error) throw new Error(error)
+  onOpen(id)
+}
+
 /** Opens a temporary chat with the request in its composer; sending stays the person's action. */
 export function useItemHelpChat(route: string, onOpen: (id: string) => void) {
   const currentRoute = useRef(route)
   currentRoute.current = route
 
-  return async (message: string) => {
-    // An ephemeral routing key keeps private task text out of browser URLs.
-    // If the person later saves, the chat's existing naming flow names its file.
-    const id = crypto.randomUUID()
+  return (message: string) => {
     const sourceRoute = route
-    const response = await fetch(`/chat/${id}/settings`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ saves: false }),
-    })
-    const body = (await response.json().catch(() => ({}))) as { saves?: boolean; message?: string }
-    if (!response.ok || body.saves !== false)
-      throw new Error(body.message ?? 'Could not open a temporary chat. Try again.')
-    if (currentRoute.current !== sourceRoute) return
-    const error = stageChatDraft(id, message)
-    if (error) throw new Error(error)
-    onOpen(id)
+    return openItemHelpChat(message, onOpen, { isCurrent: () => currentRoute.current === sourceRoute })
   }
 }
 

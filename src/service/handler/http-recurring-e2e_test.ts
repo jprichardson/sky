@@ -4,7 +4,6 @@ import { tmpdir } from 'node:os'
 import * as path from 'node:path'
 import { serve } from '@hono/node-server'
 import { Hono } from 'hono'
-import { chromium } from 'playwright'
 import DayDocument from '#shared/models/Day/mod.ts'
 import { dayFile } from '#shared/nbfs/mod.ts'
 import { env } from '#shared/sys/mod.ts'
@@ -12,6 +11,7 @@ import { assert, test } from '#test'
 import { PlainDate, PlainDateTime, ZonedDateTime } from '#universal/dates/nbdt/mod.ts'
 import { createDayRoutes } from './day/mod.ts'
 import { createTestHttpApp } from './httpTestHelpers.ts'
+import { launchSharedBrowser } from './httpWysiwygE2eTestHelpers.ts'
 
 test(
   {
@@ -61,10 +61,7 @@ test(
       const address = server.address()
       if (!address || typeof address === 'string') throw new Error('Missing recurring test server address.')
       const origin = 'http://127.0.0.1:' + address.port
-      browser = await chromium.launch({
-        headless: true,
-        executablePath: env.get('SKY_BROWSER_EXECUTABLE') || undefined,
-      })
+      browser = await launchSharedBrowser()
       const page = await browser.newPage({ viewport: { width: 1440, height: 1080 } })
       page.setDefaultTimeout(10000)
       const errors: string[] = []

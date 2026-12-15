@@ -10,7 +10,16 @@ import * as path from 'node:path'
 import process from 'node:process'
 import { serve } from '@hono/node-server'
 import type { ServerType } from '@hono/node-server'
-import { type Browser, chromium, type Locator, type Page } from 'playwright'
+import {
+  type Browser,
+  type BrowserContext,
+  type BrowserContextOptions,
+  chromium,
+  type Locator,
+  type Page,
+  type PageScreenshotOptions,
+  type Response as PlaywrightResponse,
+} from 'playwright'
 import { listAudioConversations, readAudioConversation } from '#commands/all/message/_lib/savedAudioConversation.ts'
 import type { CalendarSchedulerHost } from '#lib/calendarScheduler/types.ts'
 import type { MostImportantAI } from '#lib/mostImportant/types.ts'
@@ -71,30 +80,307 @@ async function browserExecutable(): Promise<string | undefined> {
   return (await exists(BRAVE_EXECUTABLE_PATH)) ? BRAVE_EXECUTABLE_PATH : undefined
 }
 
-/** The repaint pass runs 200 ms after an input; settle waits it out with room to spare. */
+/** Fallback repaint settle when a page was opened outside the shared harness. */
 const SETTLE_MS = 350
-/** Autosave fires a second after the last edit. */
+/** Fallback autosave wait when a page has no Explorer editor status badge. */
 const AUTOSAVE_MS = 1400
 
 export const ROOT = '.sky-wysiwyg[contenteditable]'
 
-async function launchChromiumOrSkip(t: TestContext, popupBlocking = false): Promise<Browser> {
+/**
+ * A scoped handle on a shared headless Chromium process. Every context or page
+ * created through it is isolated and torn down on `close()` while the Chromium
+ * process itself stays warm for the rest of the test run.
+ */
+export interface SharedBrowserSession {
+  /** Underlying shared Playwright Browser (do not call `.close()` on it directly). */
+  browser: Browser
+  /** Opens an isolated BrowserContext closed when `session.close()` runs. */
+  newContext(options?: BrowserContextOptions): Promise<BrowserContext>
+  /** Opens a Page in a fresh isolated BrowserContext closed by `session.close()`. */
+  newPage(options?: BrowserContextOptions): Promise<Page>
+  /** Closes every context created through this session without stopping Chromium. */
+  close(): Promise<void>
+}
+
+const sharedBrowsers = new Map<string, Promise<Browser>>()
+let cleanupRegistered = false
+
+/** Closes all shared headless browsers opened by the e2e harness. */
+export async function closeSharedBrowsers(): Promise<void> {
+  const entries = [...sharedBrowsers.entries()]
+  sharedBrowsers.clear()
+  await Promise.all(
+    entries.map(async ([, pending]) => {
+      try {
+        const browser = await pending
+        if (browser.isConnected()) await browser.close()
+      } catch {
+        // Launch already failed or browser already exited.
+      }
+    }),
+  )
+}
+
+function registerProcessCleanup() {
+  if (cleanupRegistered) return
+  cleanupRegistered = true
+  process.on('beforeExit', () => {
+    void closeSharedBrowsers()
+  })
+  for (const signal of ['SIGINT', 'SIGTERM'] as const) {
+    process.once(signal, () => {
+      void closeSharedBrowsers()
+    })
+  }
+}
+
+/**
+ * Passively tracks finite short UI debounce timers (repaint 200 ms, busy repaint 500 ms,
+ * Explorer find 60/120 ms, outline 250 ms) without changing timer semantics or interfering
+ * with Playwright's `page.clock` (which replaces `setTimeout` when installed).
+ */
+async function installSettleTracker(context: BrowserContext): Promise<void> {
+  await context.addInitScript(() => {
+    type SkyWindow = Window & { __skyWaitForSettle?: (limitMs?: number) => Promise<void> }
+    const win = window as SkyWindow
+    if (win.__skyWaitForSettle) return
+    const nativeSetTimeout = window.setTimeout.bind(window)
+    const nativeClearTimeout = window.clearTimeout.bind(window)
+    const pending = new Map<number, number>()
+    const waiters = new Set<() => void>()
+    const activeLimit = () =>
+      document.querySelector('.sky-wysiwyg')?.getAttribute('contenteditable') === 'false' ? 500 : 200
+    const hasPending = () => {
+      const limit = activeLimit()
+      for (const delay of pending.values()) {
+        if (delay <= limit) return true
+      }
+      return false
+    }
+    const notify = () => {
+      if (hasPending()) return
+      for (const done of waiters) done()
+      waiters.clear()
+    }
+    window.setTimeout = ((handler: TimerHandler, timeout?: number, ...args: unknown[]) => {
+      const ms = Number(timeout) || 0
+      if (typeof handler === 'function' && ms > 0 && ms <= 500) {
+        let id = 0
+        id = nativeSetTimeout(
+          (...cbArgs: unknown[]) => {
+            pending.delete(id)
+            try {
+              handler(...cbArgs)
+            } finally {
+              notify()
+            }
+          },
+          timeout,
+          ...args,
+        )
+        pending.set(id, ms)
+        return id
+      }
+      return nativeSetTimeout(handler, timeout, ...args)
+    }) as typeof window.setTimeout
+    window.clearTimeout = ((id?: number) => {
+      if (id !== undefined && pending.delete(id)) notify()
+      return nativeClearTimeout(id)
+    }) as typeof window.clearTimeout
+    win.__skyWaitForSettle = (limitMs = 5000) =>
+      new Promise<void>((resolve, reject) => {
+        let settled = false
+        const timer = nativeSetTimeout(() => {
+          if (settled) return
+          settled = true
+          waiters.delete(flushFrames)
+          reject(new Error(`waitForSettle timed out after ${limitMs} ms`))
+        }, limitMs)
+        const finish = () => {
+          if (settled) return
+          settled = true
+          nativeClearTimeout(timer)
+          resolve()
+        }
+        const flushFrames = () => {
+          if (settled) return
+          requestAnimationFrame(() => {
+            if (settled) return
+            if (hasPending()) {
+              waiters.add(flushFrames)
+              return
+            }
+            requestAnimationFrame(() => {
+              if (settled) return
+              if (hasPending()) {
+                waiters.add(flushFrames)
+                return
+              }
+              finish()
+            })
+          })
+        }
+        if (!hasPending()) flushFrames()
+        else waiters.add(flushFrames)
+      })
+  })
+}
+
+/**
+ * Acquires the lazily-launched Chromium process shared across tests and files in this
+ * `bun test` process. Callers must create isolated contexts via `browser.newContext(...)`
+ * and close the context — never call `browser.close()` directly.
+ */
+export async function acquireSharedBrowser(
+  options: { popupBlocking?: boolean; t?: TestContext } = {},
+): Promise<Browser> {
   const executablePath = await browserExecutable()
-  try {
-    return await chromium.launch({
+  const popupBlocking = options.popupBlocking ?? false
+  const key = `${executablePath ?? ''}:${popupBlocking ? 'popupBlocking' : 'default'}`
+  const existing = sharedBrowsers.get(key)
+  if (existing) {
+    try {
+      const browser = await existing
+      if (browser.isConnected()) return browser
+    } catch {
+      // Previous launch failed; clear and retry below.
+    }
+    if (sharedBrowsers.get(key) === existing) sharedBrowsers.delete(key)
+  }
+  const launched = chromium
+    .launch({
       headless: true,
       executablePath,
       ignoreDefaultArgs: popupBlocking ? ['--disable-popup-blocking'] : undefined,
     })
-  } catch (error) {
-    if (
-      error instanceof Error &&
-      (error.message.includes("Executable doesn't exist") || error.message.includes('Failed to launch'))
-    ) {
-      t.skip(`Unable to launch a browser for the e2e test (${executablePath ?? "Playwright's Chromium"})`)
-    }
-    throw error
+    .then((browser) => {
+      registerProcessCleanup()
+      browser.on('disconnected', () => {
+        if (sharedBrowsers.get(key) === launched) sharedBrowsers.delete(key)
+      })
+      return browser
+    })
+    .catch((error) => {
+      if (sharedBrowsers.get(key) === launched) sharedBrowsers.delete(key)
+      if (
+        options.t &&
+        error instanceof Error &&
+        (error.message.includes("Executable doesn't exist") || error.message.includes('Failed to launch'))
+      ) {
+        options.t.skip(`Unable to launch a browser for the e2e test (${executablePath ?? "Playwright's Chromium"})`)
+      }
+      throw error
+    })
+  sharedBrowsers.set(key, launched)
+  return await launched
+}
+
+/**
+ * Drop-in shared-browser session for tests that create their own Hono server instead of
+ * `runWysiwygE2e`. Supports `newPage()`, `newContext()`, and `close()` (which tears down
+ * only this session's contexts while keeping Chromium warm).
+ */
+export async function launchSharedBrowser(
+  options: { popupBlocking?: boolean; t?: TestContext } = {},
+): Promise<SharedBrowserSession> {
+  const browser = await acquireSharedBrowser(options)
+  const contexts = new Set<BrowserContext>()
+  const openContext = async (contextOptions?: BrowserContextOptions) => {
+    const context = await browser.newContext(contextOptions)
+    await installSettleTracker(context)
+    contexts.add(context)
+    context.once('close', () => contexts.delete(context))
+    return context
   }
+  return {
+    browser,
+    newContext: openContext,
+    async newPage(contextOptions?: BrowserContextOptions) {
+      const context = await openContext(contextOptions)
+      return await context.newPage()
+    },
+    async close() {
+      const open = [...contexts]
+      contexts.clear()
+      await Promise.all(open.map((context) => context.close().catch(() => {})))
+    },
+  }
+}
+
+/**
+ * Opens an isolated `BrowserContext` + `Page` on the shared Chromium instance.
+ * Calling `close()` tears down only this context (cookies, storage, SW, routes, clocks).
+ */
+export async function openSharedBrowserPage(
+  contextOptions?: BrowserContextOptions,
+  options?: { popupBlocking?: boolean; t?: TestContext },
+): Promise<{ browser: Browser; context: BrowserContext; page: Page; close: () => Promise<void> }> {
+  const session = await launchSharedBrowser(options)
+  const context = await session.newContext(contextOptions)
+  const page = await context.newPage()
+  return { browser: session.browser, context, page, close: () => session.close() }
+}
+
+/** Runs `run` with an isolated context and page on the shared browser, closing the context in `finally`. */
+export async function withSharedBrowserContext<T>(
+  contextOptions: BrowserContextOptions | undefined,
+  run: (session: { browser: Browser; context: BrowserContext; page: Page }) => Promise<T>,
+  options?: { popupBlocking?: boolean; t?: TestContext },
+): Promise<T> {
+  const session = await openSharedBrowserPage(contextOptions, options)
+  try {
+    return await run({ browser: session.browser, context: session.context, page: session.page })
+  } finally {
+    await session.close()
+  }
+}
+
+/**
+ * Writes a debug screenshot only when `SKY_E2E_SCREENSHOTS` (or an explicit `envVar`) is set.
+ * When the env var is a directory path (anything other than `'1'` or `'true'`), the PNG lands
+ * under that directory; otherwise it lands under `os.tmpdir()`.
+ */
+export async function maybeScreenshot(
+  target: Page | Locator,
+  filename: string,
+  options?: Omit<PageScreenshotOptions, 'path'> & { envVar?: string },
+): Promise<void> {
+  const { envVar, ...shotOptions } = options ?? {}
+  const chosen = (envVar ? env.get(envVar) : undefined) || env.get('SKY_E2E_SCREENSHOTS')
+  if (!chosen) return
+  const baseDir = chosen === '1' || chosen === 'true' ? os.tmpdir() : chosen
+  const targetPath = path.join(baseDir, filename)
+  await mkdir(path.dirname(targetPath), { recursive: true })
+  await target.screenshot({ ...shotOptions, path: targetPath })
+}
+
+/**
+ * Runs an action and awaits the matching save response (`PUT` by default) deterministically,
+ * avoiding fixed-duration sleeps after user edits.
+ */
+export async function waitForSaveResponse(
+  page: Page,
+  urlMatch: string | RegExp | ((url: string) => boolean),
+  action: () => Promise<unknown>,
+  options?: { method?: string; timeout?: number },
+): Promise<PlaywrightResponse> {
+  const method = (options?.method ?? 'PUT').toUpperCase()
+  const matches = (url: string) =>
+    typeof urlMatch === 'string'
+      ? url.includes(urlMatch)
+      : urlMatch instanceof RegExp
+        ? urlMatch.test(url)
+        : urlMatch(url)
+  const [response] = await Promise.all([
+    page.waitForResponse(
+      (res) => res.request().method().toUpperCase() === method && matches(res.url()),
+      options?.timeout ? { timeout: options.timeout } : undefined,
+    ),
+    action(),
+  ])
+  await response.finished()
+  return response
 }
 
 function startAppServer(
@@ -211,7 +497,7 @@ export async function runWysiwygE2e(
   run: (fixture: WysiwygE2eFixture) => Promise<void>,
 ) {
   const notebookBaseDir = await mkdtemp(path.join(os.tmpdir(), options.tempPrefix))
-  let browser: Browser | undefined
+  let context: BrowserContext | undefined
   let server: RunningServer | undefined
   const notebookChanges = new NotebookChanges(notebookBaseDir, path.join(notebookBaseDir, 'time'))
   let stopPolling: (() => Promise<void>) | undefined
@@ -306,9 +592,10 @@ export async function runWysiwygE2e(
         notebookChanges.changed(file)
       })
     }
-    browser = await launchChromiumOrSkip(t, options.popupBlocking)
+    const browser = await acquireSharedBrowser({ popupBlocking: options.popupBlocking, t })
     server = startAppServer(app, store, notebookChanges)
-    const context = await browser.newContext()
+    context = await browser.newContext()
+    await installSettleTracker(context)
     const page = await context.newPage()
     // Category suggestions are scripted per test; the default never uses a real model or keychain.
     await page.route('**/day/*/item/category', (route) => route.fulfill({ json: { category: null } }))
@@ -335,7 +622,7 @@ export async function runWysiwygE2e(
   } finally {
     await stopPolling?.()
     notebookChanges.close()
-    if (browser) await browser.close()
+    if (context) await context.close().catch(() => {})
     if (server) await server.close()
     releaseTimed()
     await rm(notebookBaseDir, { recursive: true, force: true })
@@ -506,12 +793,67 @@ export async function caretOffset(page: Page): Promise<{ block: string | null; o
   })
 }
 
-export async function waitForSettle(page: Page) {
-  await page.waitForTimeout(SETTLE_MS)
+/**
+ * Waits until pending short editor/UI debounce timers (repaint, Explorer find, outline)
+ * and the two subsequent animation frames have settled — resolving in ~20 ms when no
+ * debounce timer is queued, and deterministically right after repaint finishes when one is.
+ */
+export async function waitForSettle(page: Page, options?: { timeout?: number }) {
+  const hasTracker = await page.evaluate(
+    () => typeof (window as Window & { __skyWaitForSettle?: unknown }).__skyWaitForSettle === 'function',
+  )
+  if (!hasTracker) {
+    await page.waitForTimeout(SETTLE_MS)
+    return
+  }
+  const timeout = options?.timeout ?? 5000
+  await page.evaluate(
+    (limit) =>
+      (window as Window & { __skyWaitForSettle?: (limitMs?: number) => Promise<void> }).__skyWaitForSettle!(limit),
+    timeout,
+  )
 }
 
-export async function waitForAutosave(page: Page) {
-  await page.waitForTimeout(AUTOSAVE_MS)
+/**
+ * Waits until the open editor has persisted any pending edits to disk.
+ * On the Explorer editor, flushes a dirty document immediately via its save shortcut
+ * (without moving focus or selection) and waits for the `PUT` save to settle the status
+ * badge — replacing the old fixed 1,400 ms sleep.
+ */
+export async function waitForAutosave(page: Page, options?: { timeout?: number }) {
+  const timeout = options?.timeout ?? 10_000
+  // Wait for short UI/repaint/find debounce timers (<= 200 ms) so edits and derived DOM
+  // state (like FindBox match counts) settle before flushing and returning.
+  await waitForSettle(page, { timeout: Math.min(timeout, 5000) })
+  const initial = await page.evaluate(
+    () => document.querySelector<HTMLElement>('.sky-head-count[data-state]')?.dataset.state ?? null,
+  )
+  if (initial === null) {
+    await page.waitForTimeout(AUTOSAVE_MS)
+    return
+  }
+  const deadline = performance.now() + timeout
+  while (performance.now() < deadline) {
+    const state = await page.evaluate(
+      () => document.querySelector<HTMLElement>('.sky-head-count[data-state]')?.dataset.state ?? null,
+    )
+    if (state !== 'dirty' && state !== 'saving') return
+    if (state === 'dirty') {
+      await page.evaluate(() => {
+        document
+          .querySelector('.sky-wysiwyg')
+          ?.dispatchEvent(new KeyboardEvent('keydown', { key: 's', metaKey: true, cancelable: true }))
+      })
+    }
+    await page.waitForFunction(
+      () => {
+        const current = document.querySelector<HTMLElement>('.sky-head-count[data-state]')?.dataset.state
+        return current !== 'dirty' && current !== 'saving'
+      },
+      null,
+      { timeout: Math.max(500, Math.ceil(deadline - performance.now())) },
+    )
+  }
 }
 
 export async function readMarkdownFromDisk(file: string) {

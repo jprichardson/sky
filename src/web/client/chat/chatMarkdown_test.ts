@@ -1,5 +1,6 @@
 import { assert, test } from '#test'
 import { renderStatic } from '../editor/wysiwyg/render.ts'
+import { chatLinkHref } from './chatLinks.ts'
 import { renderChatMarkdown, renderStreamingChatMarkdown, settleStreamingMarkdown } from './chatMarkdown.ts'
 
 test('chat notebook links open the file page instead of a path under the thread', () => {
@@ -244,5 +245,54 @@ test('a streamed reply arrives at the HTML the finished reply shows', () => {
       .join('\n')
       .replace(/<span class="sky-caret"[^>]*><\/span>/, ''),
     expected: renderChatMarkdown(reply),
+  })
+})
+
+test('user messages and approval previews keep literal code and HTML inert while decoding safe entities', () => {
+  const userMessage = [
+    '> Please turn the plan into **clear next steps**.',
+    '',
+    '## Next steps',
+    '',
+    '- Read [the proposal](https://example.com/proposal).',
+    '- Visit https://example.com/status.',
+    '',
+    '```slack',
+    '*Literal source*',
+    '```',
+    '',
+    '<span data-example="raw">Literal HTML</span>',
+  ].join('\n')
+  const userHtml = renderStatic(userMessage, chatLinkHref)
+  assert({
+    given: 'a user message rendered through renderStatic with a slack code block and raw HTML',
+    should: 'keep the slack block as literal code and escape raw HTML instead of mounting elements',
+    actual: {
+      hasHeading: userHtml.includes('<h2>Next steps</h2>'),
+      hasLiteralCode: userHtml.includes('<pre><code class="language-slack">*Literal source*</code></pre>'),
+      mountsRawSpan: userHtml.includes('<span data-example="raw">'),
+      keepsRawText: userHtml.includes('&lt;span data-example="raw"&gt;Literal HTML&lt;/span&gt;'),
+    },
+    expected: { hasHeading: true, hasLiteralCode: true, mountsRawSpan: false, keepsRawText: true },
+  })
+
+  const approval = [
+    '  Account: (default)',
+    '  To:      Jane Doe &lt;jane@example.com&gt;',
+    '  Subject: Atlas &amp; Widget-V2',
+    '',
+    'Keep &lt;script&gt;alert(1)&lt;/script&gt; as text.',
+  ].join('\n')
+  const approvalHtml = renderStatic(approval, chatLinkHref)
+  assert({
+    given: 'a Gmail approval with encoded angle brackets, ampersands, and script tags',
+    should: 'keep the readable address text while never producing an executable script element',
+    actual: {
+      hasScriptElement: /<script\b/i.test(approvalHtml),
+      keepsAddress: approvalHtml.includes('Jane Doe &lt;jane@example.com&gt;'),
+      keepsSubject: approvalHtml.includes('Atlas &amp; Widget-V2'),
+      keepsScriptText: approvalHtml.includes('&lt;script&gt;alert(1)&lt;/script&gt;'),
+    },
+    expected: { hasScriptElement: false, keepsAddress: true, keepsSubject: true, keepsScriptText: true },
   })
 })

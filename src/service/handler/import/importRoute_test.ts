@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { readdir, readFile, stat } from 'node:fs/promises'
 import * as path from 'node:path'
 import { Hono } from 'hono'
@@ -9,7 +10,7 @@ import { assert, test } from '#test'
 import { CAF_TEST_HEADER } from '../../../test/audioFixtures.ts'
 import { holding, onRelease } from '../../activity.ts'
 import { createTestHttpApp } from '../httpTestHelpers.ts'
-import type { ImportEvent, ImportJob, ImportRoutesOptions, RunOutcome } from './mod.ts'
+import type { ImportEvent, ImportJob, ImportRoutesOptions, Listen, RunOutcome } from './mod.ts'
 import { createImportRoutes } from './mod.ts'
 import {
   readAudio,
@@ -1603,5 +1604,270 @@ test('POST /import/:id/start validates and preserves calendarDurationMinutes for
         .defaultDuration,
     ],
     expected: [400, 400, 200, 45, 45],
+  })
+})
+
+test('voice memo category suggestions stream over SSE and preserve manual choices across failure, restart, and retry', async () => {
+  const cases = [
+    {
+      suggestion: 'Personal' as const,
+      category: 'Personal' as const,
+      categoryStated: false,
+      expectedArg: 'Personal Complete',
+    },
+    {
+      suggestion: 'Personal' as const,
+      category: 'Professional' as const,
+      categoryStated: true,
+      expectedArg: 'Professional Complete',
+    },
+    {
+      suggestion: 'Professional' as const,
+      category: 'Personal' as const,
+      categoryStated: true,
+      expectedArg: 'Personal Complete',
+    },
+    {
+      suggestion: undefined,
+      category: 'Professional' as const,
+      categoryStated: false,
+      expectedArg: 'Professional Complete',
+    },
+  ]
+  for (const [index, example] of cases.entries()) {
+    const w = await world()
+    const heard = Promise.withResolvers<Listen>()
+    w.options.read = async ({ size }) => readAudio(size, 60)
+    w.options.listen = () => heard.promise
+    w.script.outcome = 'failed'
+    const app = new Hono().route('/import', createImportRoutes(w.options))
+    const { job } = (await (
+      await app.request('/import', { method: 'POST', body: upload(`memo-${index}.m4a`, 'mock recording') })
+    ).json()) as { job: ImportJob }
+    const listenStream = events(await app.request(`/import/${job.id}/events`), (event) => event.type === 'listen')
+    heard.resolve({
+      kind: 'meeting',
+      opening: 'A recap of the weekend.',
+      guess: 'Sounds like a meeting recap.',
+      category: example.suggestion,
+    })
+    const seen = await listenStream
+    const listenEvent = seen.find((event) => event.type === 'listen')
+    const submitted = {
+      kind: 'note' as const,
+      when: '2025-03-15 09:00',
+      category: example.category,
+      categoryStated: example.categoryStated,
+    }
+    const started = await postJson(app, `/import/${job.id}/start`, submitted)
+    await events(
+      await app.request(`/import/${job.id}/events`),
+      (event) => event.type === 'state' && event.state === 'failed',
+    )
+    const reopened = new Hono().route('/import', createImportRoutes(w.options))
+    const loaded = ((await (await reopened.request(`/import/${job.id}`)).json()) as { job: ImportJob }).job
+    const retried = await postJson(reopened, `/import/${job.id}/start`, {
+      kind: loaded.fields!.kind,
+      when: loaded.fields!.when,
+      category: loaded.fields!.category,
+      categoryStated: loaded.fields!.categoryStated,
+    })
+    await events(
+      await reopened.request(`/import/${job.id}/events`),
+      (event) => event.type === 'state' && event.state === 'failed',
+    )
+    assert({
+      given: `voice memo with suggestion ${example.suggestion ?? 'unavailable'} submitted as ${example.category} (stated=${example.categoryStated})`,
+      should:
+        'stream the suggestion, preserve submitted category and stated flag across failure/restart, and pass the door category on retry',
+      actual: {
+        streamedCategory: listenEvent?.type === 'listen' ? listenEvent.listen.category : null,
+        statuses: [started.status, retried.status],
+        persistedListenCategory: loaded.listen?.category,
+        persistedFields: [
+          loaded.fields?.kind,
+          loaded.fields?.when,
+          loaded.fields?.category,
+          loaded.fields?.categoryStated,
+        ],
+        doorCategories: w.runs.map(
+          (run, runIndex) =>
+            startArgs({ ...run, source: run.readback.source }, run.fields!, w.paths[runIndex]).args.category,
+        ),
+        statedFlags: w.runs.map((run) => run.fields?.categoryStated),
+      },
+      expected: {
+        streamedCategory: example.suggestion,
+        statuses: [200, 200],
+        persistedListenCategory: example.suggestion,
+        persistedFields: ['note', '2025-03-15 09:00', example.category, example.categoryStated],
+        doorCategories: [example.expectedArg, example.expectedArg],
+        statedFlags: [example.categoryStated, example.categoryStated],
+      },
+    })
+  }
+})
+
+test('a waiting text import strips prompt hints in its status line and deduplicates identical re-dropped text', async () => {
+  const w = await world()
+  const chat = 'Jane Doe 10:32 AM\nAre we still on for Thursday?\n\nAlex Chen 10:34 AM\nYes, 7 at the usual place.\n'
+  w.options.record = async ({ path: filePath, key }) => ({
+    key:
+      key ??
+      createHash('sha256')
+        .update(await readFile(filePath))
+        .digest('hex'),
+    resume: null,
+  })
+  w.script.ask = ['text']
+  const app = createTestHttpApp([path.join(w.notebook, 'time')], { imports: w.options })
+  const dropText = (text: string) => {
+    const form = new FormData()
+    form.append('text', text)
+    return app.request('/import', { method: 'POST', body: form })
+  }
+  const { job } = (await (await dropText(chat)).json()) as { job: ImportJob }
+  await postJson(app, `/import/${job.id}/start`, { kind: 'meeting', when: job.suggestedWhen })
+  await events(await app.request(`/import/${job.id}/events`), (event) => event.type === 'prompt')
+  const waitingList = ((await (await app.request('/import')).json()) as { imports: ImportJob[] }).imports
+  const redropSame = await dropText(chat)
+  const redropCrlf = await dropText(chat.replaceAll('\n', '\r\n'))
+  const sameBody = (await redropSame.json()) as { existing?: ImportJob; job?: ImportJob }
+  const crlfBody = (await redropCrlf.json()) as { existing?: ImportJob; job?: ImportJob }
+  const afterRedrop = ((await (await app.request('/import')).json()) as { imports: ImportJob[] }).imports
+  const dirs = await readdir(w.dir)
+  await postJson(app, `/import/${job.id}/cancel`, {})
+  assert({
+    given: 'dragged text started as a meeting and waiting on its write-up check, then dropped again (LF and CRLF)',
+    should:
+      'expose the clean Needs you status line and return the existing import without staging or running a second one',
+    actual: {
+      title: waitingList[0]?.title,
+      state: waitingList[0]?.state,
+      line: waitingList[0]?.line,
+      redropStatuses: [redropSame.status, redropCrlf.status],
+      existingIds: [sameBody.existing?.id, crlfBody.existing?.id],
+      newJobs: [sameBody.job, crlfBody.job],
+      listed: afterRedrop.map((item) => item.id),
+      stagedDirs: dirs,
+      runs: w.runs.length,
+    },
+    expected: {
+      title: 'Text 9:31',
+      state: 'needs-you',
+      line: 'Needs you · Any corrections?',
+      redropStatuses: [200, 200],
+      existingIds: [job.id, job.id],
+      newJobs: [undefined, undefined],
+      listed: [job.id],
+      stagedDirs: [job.id],
+      runs: 1,
+    },
+  })
+})
+
+test('clarifying questions stream quotes and support skip, answer, and Skip the rest (null) without cancelling', async () => {
+  const w = await world()
+  const questions = [
+    { quote: 'I want to move the whole launch', question: 'Decided, or still a thought?' },
+    { quote: 'the whole launch', question: 'The public launch, or just the beta?' },
+    { quote: 'maybe go back to the Friday demos', question: 'Was that about the demos for the whole team?' },
+  ]
+  const answers: unknown[] = []
+  w.options.run = async function* (_job, _files, signal) {
+    let n = 0
+    const ask = (request: PromptRequest): { event: RunEvent; answered: Promise<unknown> } => {
+      let reply!: (answer: unknown) => void
+      const answered = new Promise<unknown>((resolve) => {
+        reply = resolve
+      })
+      signal.addEventListener('abort', () => reply(null), { once: true })
+      return { event: { type: 'prompt', id: `p${++n}`, request, reply }, answered }
+    }
+    yield {
+      type: 'plan',
+      steps: [
+        { id: 'writeup', label: 'Writing it up' },
+        { id: 'questions', label: 'A few questions' },
+        { id: 'file', label: 'Filing' },
+      ],
+      command: 'meeting:new',
+      depth: 1,
+    }
+    yield {
+      type: 'stage',
+      id: 'questions',
+      label: 'A few questions',
+      detail: null,
+      command: 'meeting:new',
+      depth: 1,
+    }
+    for (const q of questions) {
+      const prompt = ask({
+        kind: 'text',
+        prompt: {
+          message: q.question,
+          hint: [`“${q.quote}”`, 'Enter skips this one · Esc ends the questions'],
+          placeholder: 'A phrase is enough',
+        },
+      })
+      yield prompt.event
+      const answer = await prompt.answered
+      answers.push(answer)
+      if (answer === null) break
+    }
+    yield { type: 'stage', id: 'file', label: 'Filing', detail: null, command: 'meeting:new', depth: 1 }
+    return { ok: true, file: FILED }
+  }
+  const app = createTestHttpApp([path.join(w.notebook, 'time')], { imports: w.options })
+  const form = new FormData()
+  form.append('text', 'Jane Doe 10:32 AM\nAre we still on for Thursday?\n')
+  const { job } = (await (await app.request('/import', { method: 'POST', body: form })).json()) as { job: ImportJob }
+  await postJson(app, `/import/${job.id}/start`, { kind: 'meeting', when: job.suggestedWhen })
+
+  const waitPrompt = async (id: string) => {
+    const stream = await events(
+      await app.request(`/import/${job.id}/events`),
+      (event) => event.type === 'prompt' && event.prompt.id === id,
+    )
+    const found = stream.findLast((event) => event.type === 'prompt' && event.prompt.id === id)
+    return found?.type === 'prompt' && found.prompt.kind === 'text' ? found.prompt.prompt : null
+  }
+  const firstPrompt = await waitPrompt('p1')
+  await postJson(app, `/import/${job.id}/answer`, { promptId: 'p1', answer: '' })
+  const secondPrompt = await waitPrompt('p2')
+  await postJson(app, `/import/${job.id}/answer`, { promptId: 'p2', answer: 'Just the beta' })
+  const thirdPrompt = await waitPrompt('p3')
+  const skipRestRes = await postJson(app, `/import/${job.id}/answer`, { promptId: 'p3', answer: null })
+  const settled = await events(
+    await app.request(`/import/${job.id}/events`),
+    (event) => event.type === 'state' && event.state === 'done',
+  )
+  const finalJob = ((await (await app.request(`/import/${job.id}`)).json()) as { job: ImportJob }).job
+
+  assert({
+    given: 'three clarifying questions answered with skip (empty), a phrase, and Skip the rest (null)',
+    should:
+      'stream quotes and placeholders, deliver each answer including null without cancelling, and file the result',
+    actual: {
+      firstQuote: firstPrompt?.hint?.[0],
+      firstPlaceholder: firstPrompt?.placeholder,
+      questionsSeen: [firstPrompt?.message, secondPrompt?.message, thirdPrompt?.message],
+      skipRestStatus: skipRestRes.status,
+      answers,
+      streamedAnswers: settled.filter((event) => event.type === 'answered').map((event) => event.answer),
+      finalState: finalJob.state,
+      filed: finalJob.result?.file,
+    },
+    expected: {
+      firstQuote: '“I want to move the whole launch”',
+      firstPlaceholder: 'A phrase is enough',
+      questionsSeen: questions.map((q) => q.question),
+      skipRestStatus: 200,
+      answers: ['', 'Just the beta', null],
+      streamedAnswers: ['', 'Just the beta', null],
+      finalState: 'done',
+      filed: FILED,
+    },
   })
 })
