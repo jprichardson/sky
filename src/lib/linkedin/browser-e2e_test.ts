@@ -5,6 +5,7 @@ import type { Item } from '@1password/sdk'
 import { chromium, type Page } from 'playwright'
 import type { McpTextContent, McpToolResult } from '#lib/browser/mcp/client.ts'
 import { SignInBroker, type SignInBrokerOptions } from '#lib/browser/signIn/broker.ts'
+import { useSharedBrowser } from '#lib/browser/signIn/e2eTestHelpers.ts'
 import { launchPrivateBrowser } from '#lib/browser/signIn/launch.ts'
 import { NATIVE_BROWSER } from '#lib/browser/signIn/nativeBrowser.ts'
 import { PrivateBrowserSession } from '#lib/browser/signIn/session.ts'
@@ -37,6 +38,7 @@ const text = (reply: McpToolResult) =>
   reply.content
     .flatMap((part) => (part.type === 'text' && 'text' in part ? [(part as McpTextContent).text] : []))
     .join('\n')
+const getBrowser = useSharedBrowser()
 
 async function fixture(
   work: (f: {
@@ -100,6 +102,7 @@ async function fixture(
     filesDir: path.join(dir, 'files'),
     profileDir: path.join(dir, 'profile'),
     headless: true,
+    sharedBrowser: await getBrowser(),
     broker: new SignInBroker(options),
     prepare: async (created) => {
       page = created

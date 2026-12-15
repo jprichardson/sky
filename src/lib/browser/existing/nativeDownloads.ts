@@ -24,6 +24,7 @@ interface NativeDownloadOptions {
   notice(message: string): void
   track(work: Promise<void>): Promise<void>
   timeoutMs?: number
+  pollMs?: number
 }
 
 /** Page download events bind native files to Sky's own tabs, including downloads response capture misses. */
@@ -152,7 +153,7 @@ export class NativeDownloads {
         }
         return
       }
-      await delay(100)
+      await delay(this.options.pollMs ?? 100)
     }
     if (!this.closed) throw new Error('Download not located')
   }

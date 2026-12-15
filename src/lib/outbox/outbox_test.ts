@@ -55,7 +55,15 @@ async function fixture() {
   }
   const run = (propose: Propose = async () => proposal, today = TODAY) =>
     scanOutbox({ store, sources, today, now: NOW, propose })
-  return { root, store, sources, write, follow, run, clean: () => rm(root, { recursive: true, force: true }) }
+  const review = (
+    place: OutboxReview['place'] = async () => ({ id: 'draft-1', url: LINK }),
+    options?: { beforePlace?: OutboxReview['beforePlace']; compose?: OutboxReview['composeReply'] },
+  ) => new OutboxReview(store, sources, place, () => NOW, options?.beforePlace, undefined, options?.compose)
+  return { root, store, sources, write, follow, run, review, clean: () => rm(root, { recursive: true, force: true }) }
+}
+
+const noNative: OutboxReview['place'] = async () => {
+  throw new Error('No native writes')
 }
 
 async function errorOf(run: () => Promise<unknown>): Promise<string> {
@@ -71,7 +79,7 @@ test('Long-history scans retry failed passes, reject changing evidence and cache
   const f = await fixture()
   const body =
     '## 2025-03-15 08:00 - **Jane Doe**\n' +
-    'Background context. '.repeat(12_000) +
+    'Background context. '.repeat(200) +
     '\n\n## 2025-03-15 11:00 - **Jane Doe**\nDid the update arrive?'
   const updated = body + '\nPlease confirm the revised update.'
   let mode: 'failure' | 'change' | 'complete' = 'failure'
@@ -105,7 +113,10 @@ test('Long-history scans retry failed passes, reject changing evidence and cache
       }
     },
   })
-  const propose = createTriage('I am Alex Example.', () => ({ model, maxRetries: 0 }))
+  const propose = createTriage('I am Alex Example.', () => ({ model, maxRetries: 0 }), undefined, {
+    maxChars: 1800,
+    partChars: 400,
+  })
   try {
     await f.write(TODAY_REF, body)
     await f.follow([TODAY_REF])
@@ -220,12 +231,7 @@ test('Recorded sends persist across reruns while new requests reopen the same co
     await f.write(TODAY_REF, '## 2025-03-15 09:00 - **Jane Doe**\nDid the update arrive?', { follow: null })
     await f.run()
     const item = (await f.store.list())[0]
-    const review = new OutboxReview(
-      f.store,
-      f.sources,
-      async () => ({ id: 'draft-1', url: LINK }),
-      () => NOW,
-    )
+    const review = f.review()
     const ready = await review.approve(item.id, item.revision, 'Got it, thanks.', false)
     const sent = await review.reportSent(ready.id, ready.revision, 'Sent the acknowledgment in Slack at noon.')
     let calls = 0
@@ -273,12 +279,7 @@ test('Observed replies close an approved draft only with captured evidence and a
     await f.write(TODAY_REF, ask, { follow: null })
     await f.run()
     const item = (await f.store.list())[0]
-    const review = new OutboxReview(
-      f.store,
-      f.sources,
-      async () => ({ id: 'draft-1', url: LINK }),
-      () => NOW,
-    )
+    const review = f.review()
     await review.approve(item.id, item.revision, 'Got it, thanks.', false)
     await f.write(TODAY_REF, `${ask}\n\n## 2025-03-15 09:15 - **Jane Doe**\nThanks for looking.`, { follow: null })
     const forged = await f.run(async () => ({
@@ -330,12 +331,7 @@ test('Changing the range reassesses a closed conversation with unchanged capture
       scanOutbox({ store: f.store, sources: f.sources, today: TODAY, now: NOW, range, propose })
     await run(morning, async () => proposal)
     const item = (await f.store.list())[0]
-    const review = new OutboxReview(
-      f.store,
-      f.sources,
-      async () => ({ id: 'draft-1', url: LINK }),
-      () => NOW,
-    )
+    const review = f.review()
     await review.reportSent(item.id, item.revision, 'Replied to the morning question in Slack.')
     let calls = 0
     const result = await run({ start: `${TODAY}T14:00`, end: `${TODAY}T16:00` }, async () => {
@@ -584,15 +580,10 @@ test('Outbox approval places the exact reviewed text once and retains the learni
     await f.run()
     const item = (await f.store.list())[0]
     const placed: string[] = []
-    const review = new OutboxReview(
-      f.store,
-      f.sources,
-      async (record) => {
-        placed.push(record.draft)
-        return { id: 'draft-1', url: LINK }
-      },
-      () => NOW,
-    )
+    const review = f.review(async (record) => {
+      placed.push(record.draft)
+      return { id: 'draft-1', url: LINK }
+    })
     const approved = await review.approve(item.id, item.revision, 'Got it, thanks.', false)
     const repeated = await errorOf(() => review.approve(item.id, item.revision, 'Got it, thanks.', false))
     const examples: string[] = []
@@ -637,15 +628,10 @@ test('Outbox refuses approval of a stale saved conversation before making any na
     const item = (await f.store.list())[0]
     await f.write(TODAY_REF, 'Please wait, the update changed.', { follow: null })
     let calls = 0
-    const review = new OutboxReview(
-      f.store,
-      f.sources,
-      async () => {
-        calls++
-        return { id: 'draft-1', url: LINK }
-      },
-      () => NOW,
-    )
+    const review = f.review(async () => {
+      calls++
+      return { id: 'draft-1', url: LINK }
+    })
     const error = await errorOf(() => review.approve(item.id, item.revision, item.draft, false))
     const refreshed = (await f.store.list())[0]
     const unacknowledged = await errorOf(() => review.approve(refreshed.id, refreshed.revision, refreshed.draft, false))
@@ -667,15 +653,10 @@ test('Outbox keeps an ambiguous native write out of Ready and refuses duplicate 
     await f.run()
     const item = (await f.store.list())[0]
     let calls = 0
-    const review = new OutboxReview(
-      f.store,
-      f.sources,
-      async () => {
-        calls++
-        throw new Error('Connection lost after request')
-      },
-      () => NOW,
-    )
+    const review = f.review(async () => {
+      calls++
+      throw new Error('Connection lost after request')
+    })
     const failed = await review.approve(item.id, item.revision, item.draft, false)
     const repeated = await errorOf(() => review.approve(failed.id, failed.revision, failed.draft, false))
     assert({
@@ -793,16 +774,15 @@ test('Outbox provider preflight can refuse an existing app draft without changin
     await f.run()
     const item = (await f.store.list())[0]
     let writes = 0
-    const review = new OutboxReview(
-      f.store,
-      f.sources,
+    const review = f.review(
       async () => {
         writes++
         return { id: 'draft-1', url: LINK }
       },
-      () => NOW,
-      async () => {
-        throw new Error('The draft was edited in the native app.')
+      {
+        beforePlace: async () => {
+          throw new Error('The draft was edited in the native app.')
+        },
       },
     )
     const refused = await errorOf(() => review.approve(item.id, item.revision, item.draft, false))
@@ -824,12 +804,7 @@ test('Outbox does not invalidate a refreshed and approved draft when the scan ch
     await f.write(TODAY_REF, 'Did the update arrive?', { follow: null })
     await f.run()
     const item = (await f.store.list())[0]
-    const review = new OutboxReview(
-      f.store,
-      f.sources,
-      async () => ({ id: 'draft-1', url: LINK }),
-      () => NOW,
-    )
+    const review = f.review()
     await f.write(TODAY_REF, 'The update has changed. Please use this version.', { follow: null })
     await errorOf(() => review.approve(item.id, item.revision, item.draft, false))
     const fresh = (await f.store.list())[0]
@@ -1060,19 +1035,16 @@ test('Outbox composes from an owner decision without any native write and protec
     const item = (await f.store.list())[0]
     let writes = 0
     let received: string[] = []
-    const review = new OutboxReview(
-      f.store,
-      f.sources,
+    const review = f.review(
       async () => {
         writes++
         return { id: 'native', url: LINK }
       },
-      () => NOW,
-      undefined,
-      undefined,
-      async ({ instruction, draft }) => {
-        received = [instruction, draft]
-        return { ...proposal, draft: 'Let’s start with the smaller pilot.', questions: [], replyOptions: [] }
+      {
+        compose: async ({ instruction, draft }) => {
+          received = [instruction, draft]
+          return { ...proposal, draft: 'Let’s start with the smaller pilot.', questions: [], replyOptions: [] }
+        },
       },
     )
     const result = await review.compose(item.id, item.revision, 'My rough note.', 'Choose the smaller pilot.')
@@ -1098,69 +1070,41 @@ test('Outbox composes from an owner decision without any native write and protec
   }
 })
 
-test('Outbox preserves a newer human edit when reply composition finishes later', async () => {
-  const f = await fixture()
-  try {
-    await f.write(TODAY_REF, 'Clarify the update.', { follow: null })
-    await f.run()
-    const item = (await f.store.list())[0]
-    const review = new OutboxReview(
-      f.store,
-      f.sources,
-      async () => {
-        throw new Error('No native writes')
-      },
-      () => NOW,
-      undefined,
-      undefined,
-      async () => {
-        const current = (await f.store.get(item.id))!
-        await f.store.put({ ...current, draft: 'My newer edit.', edited: true }, current.revision)
-        return proposal
-      },
-    )
-    const error = await errorOf(() => review.compose(item.id, item.revision, item.draft, 'Shorter'))
-    assert({
-      given: 'another editor saves while Sky writes',
-      should: 'reject the stale result and preserve the newer text',
-      actual: [Boolean(error), (await f.store.list())[0].draft],
-      expected: [true, 'My newer edit.'],
-    })
-  } finally {
-    await f.clean()
+test('Outbox rejects reply composition when a human edit or new message arrives during writing', async () => {
+  const outcomes: unknown[] = []
+  for (const mode of ['human', 'source'] as const) {
+    const f = await fixture()
+    try {
+      await f.write(TODAY_REF, 'Clarify the update.', { follow: null })
+      await f.run()
+      const item = (await f.store.list())[0]
+      const review = f.review(noNative, {
+        compose: async () => {
+          if (mode === 'human') {
+            const current = (await f.store.get(item.id))!
+            await f.store.put({ ...current, draft: 'My newer edit.', edited: true }, current.revision)
+            return proposal
+          }
+          await f.write(TODAY_REF, 'The request changed.', { follow: null })
+          return { ...proposal, draft: 'An obsolete reply.' }
+        },
+      })
+      const error = await errorOf(() => review.compose(item.id, item.revision, item.draft, 'Shorter'))
+      const saved = (await f.store.list())[0]
+      outcomes.push([mode, Boolean(error), saved.draft, saved.stale])
+    } finally {
+      await f.clean()
+    }
   }
-})
-
-test('Outbox rejects a reply based on messages that change during composition', async () => {
-  const f = await fixture()
-  try {
-    await f.write(TODAY_REF, 'Clarify the update.', { follow: null })
-    await f.run()
-    const item = (await f.store.list())[0]
-    const review = new OutboxReview(
-      f.store,
-      f.sources,
-      async () => {
-        throw new Error('No native writes')
-      },
-      () => NOW,
-      undefined,
-      undefined,
-      async () => {
-        await f.write(TODAY_REF, 'The request changed.', { follow: null })
-        return { ...proposal, draft: 'An obsolete reply.' }
-      },
-    )
-    const error = await errorOf(() => review.compose(item.id, item.revision, item.draft, 'Shorter'))
-    assert({
-      given: 'new messages arrive while Sky writes',
-      should: 'reject the obsolete reply and keep the saved draft',
-      actual: [Boolean(error), (await f.store.list())[0].draft],
-      expected: [true, item.draft],
-    })
-  } finally {
-    await f.clean()
-  }
+  assert({
+    given: 'another editor saves or new messages arrive while Sky writes',
+    should: 'reject the obsolete reply and preserve the newer human text or saved draft',
+    actual: outcomes,
+    expected: [
+      ['human', true, 'My newer edit.', false],
+      ['source', true, proposal.draft, true],
+    ],
+  })
 })
 
 test('Outbox retains earlier owner answers when a reply needs one more detail', async () => {
@@ -1170,22 +1114,14 @@ test('Outbox retains earlier owner answers when a reply needs one more detail', 
     await f.run(async () => ({ ...proposal, action: 'decision', draft: '', questions: ['Which day and time?'] }))
     const first = (await f.store.list())[0]
     let previous: string[] = []
-    const review = new OutboxReview(
-      f.store,
-      f.sources,
-      async () => {
-        throw new Error('No native writes')
-      },
-      () => NOW,
-      undefined,
-      undefined,
-      async ({ item, instruction }) => {
+    const review = f.review(noNative, {
+      compose: async ({ item, instruction }) => {
         previous = (item.replyDirections ?? []).map((direction) => direction.text)
         return instruction === 'Tuesday'
           ? { ...proposal, action: 'decision', draft: '', questions: ['What time on Tuesday?'] }
           : { ...proposal, draft: 'Tuesday at 10 works for me.', questions: [] }
       },
-    )
+    })
     const question = await review.compose(first.id, first.revision, '', 'Tuesday')
     const answer = await review.compose(question.id, question.revision, '', '10 works')
     assert({

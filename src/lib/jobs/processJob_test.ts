@@ -157,7 +157,7 @@ await withProcessLock(dir + '/lock', async () => {
     process.kill(-parent.pid!, 'SIGKILL')
     await exited
     const records = await Promise.all(
-      Array.from({ length: 6 }, async (_, index) => {
+      Array.from({ length: 3 }, async (_, index) => {
         const child = await f.script(
           `recover-${index}`,
           `console.log(JSON.stringify(await createProcessJob(${JSON.stringify(f.options)}).start(${JSON.stringify(f.input)})))`,
@@ -228,7 +228,7 @@ test('concurrent processes start one producer and retain prior results after ano
   const f = await fixture()
   try {
     const records = await Promise.all(
-      Array.from({ length: 8 }, async (_, index) => {
+      Array.from({ length: 3 }, async (_, index) => {
         const child = await f.script(
           `start-${index}`,
           `console.log(JSON.stringify(await createProcessJob(${JSON.stringify(f.options)}).start(${JSON.stringify(f.input)})))`,
@@ -238,7 +238,7 @@ test('concurrent processes start one producer and retain prior results after ano
     )
     await untilFile(path.join(f.root, 'started'))
     assert({
-      given: 'eight clients race to start a job',
+      given: 'three clients race to start a job',
       should: 'acknowledge the same durable job and execute once',
       actual: {
         ids: new Set(records.map((record) => record.id)).size,

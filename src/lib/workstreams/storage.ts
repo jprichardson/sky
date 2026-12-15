@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { link, lstat, mkdir, open, readFile, readdir, rmdir, unlink } from 'node:fs/promises'
 import * as path from 'node:path'
-import { hash, missing, withLock } from '#lib/outbox/files.ts'
+import { hash, missing, shouldSyncWrites, withLock } from '#lib/outbox/files.ts'
 import { loadAutomationDir } from '#shared/models/Automation/loadAutomationDir.ts'
 import Document from '#shared/models/Markdown/Document/mod.ts'
 import { workstreamFile } from './files.ts'
@@ -71,19 +71,22 @@ async function publish(root: string, name: string, content: Buffer): Promise<voi
   await mkdir(path.dirname(file), { recursive: true })
   const handle = await open(temp, 'wx', 0o600)
   try {
+    const sync = shouldSyncWrites()
     await handle.writeFile(content)
-    await handle.sync()
+    if (sync) await handle.sync()
     await handle.close()
     // Publish on the destination volume without replacing a concurrent copy.
     await link(temp, file).catch(async (error: unknown) => {
       if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
       if (!(await destination(root, name))?.equals(content)) throw conflict()
     })
-    const directory = await open(path.dirname(file), 'r')
-    try {
-      await directory.sync()
-    } finally {
-      await directory.close()
+    if (sync) {
+      const directory = await open(path.dirname(file), 'r')
+      try {
+        await directory.sync()
+      } finally {
+        await directory.close()
+      }
     }
   } finally {
     await handle.close()

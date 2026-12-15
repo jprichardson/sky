@@ -4,7 +4,11 @@ import * as path from 'node:path'
 import Document from '#shared/models/Markdown/Document/mod.ts'
 import { resolveTimeRef } from '#shared/nbfs/timeRef.ts'
 import { assert, test } from '#test'
+import { outboxScanSeverity } from './describeScan.ts'
+import { dayRange, inRange, ScanRangeSchema } from './range.ts'
 import { SavedMessages } from './sources.ts'
+import { OutboxStore } from './store.ts'
+import type { ScanReport } from './types.ts'
 
 test('Outbox indexes old and new Slack messages while excluding attachment and example timestamps', async () => {
   const root = await mkdtemp(path.join(tmpdir(), 'sky-slack-sources-'))
@@ -83,8 +87,7 @@ test('Outbox retains long linked histories and detects changes beyond the former
     ),
     '2025-03-15/actions/messages/slack_Atlas.md',
   ]
-  const largeBody =
-    '## 2025-03-13 08:00 - **Jane Doe**\n' + 'Earlier context. '.repeat(12_000) + '\nEnd of old context.'
+  const largeBody = '## 2025-03-13 08:00 - **Jane Doe**\n' + 'Earlier context. '.repeat(800) + '\nEnd of old context.'
   const write = async (ref: string, body: string) => {
     const file = path.join(root, resolveTimeRef(ref))
     await mkdir(path.dirname(file), { recursive: true })
@@ -220,4 +223,89 @@ test('Outbox admits Beeper captures, joins a chat across days, and gives it the 
   } finally {
     await rm(root, { recursive: true, force: true })
   }
+})
+
+test('An Outbox range keeps both endpoint minutes and validates calendar dates without UTC shifts', () => {
+  const range = { start: '2025-03-08T23:30', end: '2025-03-09T03:30' }
+  assert({
+    given: 'a range crossing midnight and a clock-change date',
+    should: 'compare the saved wall-clock timestamps and reject invalid or reversed dates',
+    actual: [
+      ScanRangeSchema.parse(range),
+      ['2025-03-08 23:29', '2025-03-08 23:30', '2025-03-09 03:30', '2025-03-09 03:31'].map((time) =>
+        inRange(time, range),
+      ),
+      ScanRangeSchema.safeParse({ start: '2025-02-30T00:00', end: range.end }).success,
+      ScanRangeSchema.safeParse({ start: range.end, end: range.start }).success,
+    ],
+    expected: [range, [false, true, true, false], false, false],
+  })
+})
+
+test('The selected Outbox range survives a restart and midnight and refuses a stale editor', async () => {
+  const root = await mkdtemp(path.join(tmpdir(), 'sky-outbox-range-'))
+  try {
+    const store = new OutboxStore(path.join(root, 'outbox'), path.join(root, 'state'))
+    const initial = await store.scanRange('2025-03-15')
+    const value = { start: '2025-03-13T08:30', end: '2025-03-15T17:45' }
+    await store.saveScanRange(value, initial.revision, '2025-03-15')
+    const reopened = new OutboxStore(store.dir, store.stateDir)
+    const saved = await reopened.scanRange('2025-03-16')
+    let conflict = false
+    try {
+      await reopened.saveScanRange(dayRange('2025-03-16'), initial.revision, '2025-03-16')
+    } catch {
+      conflict = true
+    }
+    assert({
+      given: 'a chosen range, another day, and an older editor',
+      should: 'keep the exact selected dates and times until an intentional new selection',
+      actual: [initial.value, saved.value, conflict, (await reopened.scanRange('2025-03-17')).value],
+      expected: [dayRange('2025-03-15'), value, true, value],
+    })
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('Outbox check severity separates coverage limits, partial failures, and a failed check', () => {
+  const base: ScanReport = {
+    outcome: 'acted',
+    considered: 12,
+    prepared: 3,
+    ignored: 9,
+    stale: 0,
+    failed: 0,
+    pending: 0,
+    total: 12,
+    completed: 12,
+  }
+  const cases: [string, ScanReport & { error?: string }][] = [
+    ['acted', base],
+    ['coverage only', { ...base, outcome: 'failed', incomplete: 1, pending: 1 }],
+    ['some failed', { ...base, outcome: 'failed', failed: 2, pending: 2 }],
+    ['stopped early', { ...base, outcome: 'failed', completed: 5, pending: 7 }],
+    ['failed with coverage limits', { ...base, outcome: 'failed', failed: 1, incomplete: 2, pending: 3 }],
+    ['all failed', { ...base, outcome: 'failed', prepared: 0, ignored: 0, failed: 12, pending: 12 }],
+    ['worker error', { ...base, outcome: 'failed', error: 'The worker stopped.' }],
+    [
+      'legacy report without totals',
+      { outcome: 'failed', considered: 3, prepared: 0, ignored: 0, stale: 0, failed: 1, pending: 1 },
+    ],
+  ]
+  assert({
+    given: 'reports from complete, partly failed, and failed checks',
+    should: 'rank them as info, warning, or error',
+    actual: cases.map(([name, report]) => [name, outboxScanSeverity(report)]),
+    expected: [
+      ['acted', 'info'],
+      ['coverage only', 'info'],
+      ['some failed', 'warning'],
+      ['stopped early', 'warning'],
+      ['failed with coverage limits', 'warning'],
+      ['all failed', 'error'],
+      ['worker error', 'error'],
+      ['legacy report without totals', 'warning'],
+    ],
+  })
 })

@@ -12,6 +12,7 @@ const REF = '2025-03-15/actions/messages/slack_Atlas.md'
 const ANSWER = '## 2025-03-14 10:00 - **Alex Example**\nThe updated scope is approved.'
 const REQUEST = '## 2025-03-14 09:00 - **Jane Doe**\nCan you approve the updated scope?'
 const source = (ref: string, body: string) => ({ ref, body, hash: 'v1', from: 'Jane Doe', to: 'Alex Example' })
+const LIMITS = { maxChars: 1800, partChars: 400 }
 const longConversation = (): Conversation => ({
   key: 'sample',
   version: 'v1',
@@ -22,7 +23,7 @@ const longConversation = (): Conversation => ({
     source(REF, '## 2025-03-15 11:00 - **Jane Doe**\nThanks for confirming.'),
     // Earlier activity was filed later. Chronology must follow the message.
     source('2025-03-16/actions/messages/slack_Atlas.md', `${REQUEST}\n\n${ANSWER}`),
-    source(OLD_REF, '## 2025-03-14 11:00 - **Jane Doe**\n' + 'Background details. '.repeat(12_000)),
+    source(OLD_REF, '## 2025-03-14 11:00 - **Jane Doe**\n' + 'Background details. '.repeat(220)),
   ],
 })
 
@@ -69,19 +70,20 @@ test('History chunks preserve every source character, message chronology and a s
     source(
       '2025-03-13/actions/messages/slack_Notes.md',
       '# Context\r\n\r\n## Conversation\r\n\r\n### 2025-03-13 08:00 - **Jane Doe**\r\n' +
-        'Unicode 🪁 and escaped text "\\\u0001".\r\n'.repeat(6000) +
+        'Unicode 🪁 and escaped text "\\\u0001".\r\n'.repeat(80) +
         '\r\n## Attachments\r\n\r\n### 2025-03-20 09:00 - **A file title**\r\nAttachment context.',
     ),
   )
   const original = structuredClone(conversation)
-  const chunks = conversationChunks(conversation)
+  const chunks = conversationChunks(conversation, LIMITS)
   const parts = chunks.flat()
   assert({
     given: 'large captures with mixed Slack layouts, attachments, Unicode, escaping and a later filing date',
     should: 'read every character once in bounded excerpts without changing the canonical conversation',
     actual: [
+      HISTORY_SOURCE_CHARS === 60_000,
       chunks.length > 1,
-      chunks.every((chunk) => chunk.length && JSON.stringify(chunk).length <= HISTORY_SOURCE_CHARS),
+      chunks.every((chunk) => chunk.length && JSON.stringify(chunk).length <= LIMITS.maxChars),
       conversation.sources.every((entry) => {
         const slices = parts.filter(({ ref }) => ref === entry.ref).sort((a, b) => a.span.start - b.span.start)
         return slices.map(({ body }) => body).join('') === entry.body && slices.every(({ body }) => body.isWellFormed())
@@ -90,7 +92,7 @@ test('History chunks preserve every source character, message chronology and a s
       parts.some((part) => part.body.includes('Attachment context.')),
       conversation,
     ],
-    expected: [true, true, true, true, true, original],
+    expected: [true, true, true, true, true, true, original],
   })
 })
 
@@ -100,10 +102,10 @@ test('Large email captures keep preambles, complete messages and the tail across
   conversation.sources = [
     source(
       '2025-03-15/actions/messages/email_Atlas.md',
-      'Thread preamble.\n\n' + REQUEST + '\n' + 'Mail context. '.repeat(20_000) + '\n\n' + ANSWER,
+      'Thread preamble.\n\n' + REQUEST + '\n' + 'Mail context. '.repeat(300) + '\n\n' + ANSWER,
     ),
   ]
-  const chunks = conversationChunks(conversation)
+  const chunks = conversationChunks(conversation, LIMITS)
   assert({
     given: 'one email capture larger than the former per-file limit',
     should: 'retain the entire body and keep the short final reply intact',
@@ -121,7 +123,7 @@ test('Large email captures keep preambles, complete messages and the tail across
 
 test('Long-history triage carries an early resolution through every pass before one final judgment', async () => {
   const conversation = longConversation()
-  const chunks = conversationChunks(conversation)
+  const chunks = conversationChunks(conversation, LIMITS)
   const range = dayRange('2025-03-14')
   let writes = 0
   const model = mockModel((input) =>
@@ -139,17 +141,22 @@ test('Long-history triage carries an early resolution through every pass before 
           responseEvidence: input.history.evidence[0],
         },
   )
-  const result = await createTriage('I am Alex Example.', model.resolve, async () => {
-    writes++
-    return { draft: 'Unnecessary reply.', rulesRevision: 'v1' }
-  })({ conversation, today: '2025-03-15', now: NOW, range, triggerSources: [OLD_REF], preferences: '', examples: [] })
+  const result = await createTriage(
+    'I am Alex Example.',
+    model.resolve,
+    async () => {
+      writes++
+      return { draft: 'Unnecessary reply.', rulesRevision: 'v1' }
+    },
+    LIMITS,
+  )({ conversation, today: '2025-03-15', now: NOW, range, triggerSources: [OLD_REF], preferences: '', examples: [] })
   const final = model.requests.at(-1)
   assert({
     given: 'an approval near the beginning and many later chunks of background context',
     should: 'retain the exact evidence and selected range, read all chunks, then quietly resolve the conversation',
     actual: [
       model.requests.length,
-      model.requests.every((input) => JSON.stringify(input.conversation.sources).length <= HISTORY_SOURCE_CHARS),
+      model.requests.every((input) => JSON.stringify(input.conversation.sources).length <= LIMITS.maxChars),
       model.requests.flatMap((input) => input.conversation.sources),
       final.history.summarizedParts,
       final.searchRange.start,
@@ -183,7 +190,7 @@ test('An invalid history citation or failed intermediate pass prevents a final j
     })
     let error = ''
     try {
-      await prepareConversationHistory(longConversation(), {}, model.resolve)
+      await prepareConversationHistory(longConversation(), {}, model.resolve, LIMITS)
     } catch (caught) {
       error = (caught as Error).message
     }
@@ -236,11 +243,24 @@ test('Composition and follow-ups also bound long history while preserving the ow
     }
   })
   let writes = 0
-  const composed = await createReplyComposer('', model.resolve, async ({ meaning }) => {
-    writes++
-    return { draft: meaning, rulesRevision: 'v1' }
-  })({ item, draft: item.draft, instruction: 'Make it shorter.', preferences: '', examples: [] })
-  const followups = await createFollowupPlanner(model.resolve)({ item, reply: 'Approved.', preferences: '' })
+  const composed = await createReplyComposer(
+    '',
+    model.resolve,
+    async ({ meaning }) => {
+      writes++
+      return { draft: meaning, rulesRevision: 'v1' }
+    },
+    LIMITS,
+  )({ item, draft: item.draft, instruction: 'Make it shorter.', preferences: '', examples: [] })
+  const followups = await createFollowupPlanner(
+    model.resolve,
+    undefined,
+    LIMITS,
+  )({
+    item,
+    reply: 'Approved.',
+    preferences: '',
+  })
   const final = model.requests.filter((input) => !input.part)
   assert({
     given: 'a reply and approved wording backed by a large saved history',
@@ -252,7 +272,7 @@ test('Composition and follow-ups also bound long history while preserving the ow
       final.length,
       final[0].ownerInstruction,
       final[1].approvedReply,
-      model.requests.every((input) => JSON.stringify(input.conversation.sources).length <= HISTORY_SOURCE_CHARS),
+      model.requests.every((input) => JSON.stringify(input.conversation.sources).length <= LIMITS.maxChars),
     ],
     expected: ['Approved.', [], 1, 2, 'Make it shorter.', 'Approved.', true],
   })

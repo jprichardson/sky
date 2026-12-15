@@ -5,7 +5,10 @@ import type { Page } from 'playwright'
 import { assert, test } from '#test'
 import { prepareBrowserUploads } from '../task/uploads.ts'
 import { SignInBroker } from './broker.ts'
+import { useSharedBrowser } from './e2eTestHelpers.ts'
 import { PrivateBrowserSession } from './session.ts'
+
+const getBrowser = useSharedBrowser()
 
 test(
   'private uploads admit only staged files at the chosen origin and block requests escaping afterward',
@@ -24,6 +27,7 @@ test(
       profileDir: path.join(root, 'profile'),
       uploads,
       headless: true,
+      sharedBrowser: await getBrowser(),
       broker: new SignInBroker({
         sources: async () => [],
         connect: async () => {
@@ -103,6 +107,7 @@ test(
       profileDir: path.join(root, 'profile'),
       uploads,
       headless: true,
+      sharedBrowser: await getBrowser(),
       broker: new SignInBroker({
         sources: async () => [],
         connect: async () => {
@@ -163,6 +168,7 @@ test(
       profileDir: path.join(root, 'profile'),
       uploads,
       headless: true,
+      sharedBrowser: await getBrowser(),
       broker: new SignInBroker({
         sources: async () => [],
         connect: async () => {

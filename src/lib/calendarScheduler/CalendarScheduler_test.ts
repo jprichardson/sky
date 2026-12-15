@@ -1,9 +1,11 @@
 import { mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises'
+import { z } from 'zod'
 import { assert, test } from '#test'
 import { calendarInstant } from '#universal/dates/nbdt/mod.ts'
 import { availabilityOf } from './availability.ts'
 import { CalendarScheduler } from './CalendarScheduler.ts'
 import { calendarConference } from './conference.ts'
+import { parseMeetingSchema } from './parse.ts'
 import type { CalendarFields, CalendarSchedulerHost } from './types.ts'
 
 const FIELDS: CalendarFields = {
@@ -564,3 +566,12 @@ test('one recurring draft survives restart and creates one native series on repe
       expected: ['created', 1, prepared.fields.recurrence],
     })
   }))
+
+test('calendar interpretation schema avoids oneOf so structured-output providers accept recurrence', () => {
+  assert({
+    given: 'the JSON schema sent to calendar interpretation models',
+    should: 'contain no oneOf keywords, which Cerebras structured output rejects',
+    actual: JSON.stringify(z.toJSONSchema(parseMeetingSchema)).includes('oneOf'),
+    expected: false,
+  })
+})

@@ -56,7 +56,9 @@ async function fixture() {
       return control.response(init)
     }) as typeof fetch,
   })
-  const screen = (options: { ownerContext?: string; today?: string; initiatives?: OwnerInitiative[] } = {}) =>
+  const screen = (
+    options: { ownerContext?: string; today?: string; initiatives?: OwnerInitiative[]; timeoutMs?: number } = {},
+  ) =>
     createConversationScreen(model, {
       ownerContext: PROFILE,
       today: TODAY,
@@ -420,7 +422,7 @@ test('A stalled Jev request is aborted once and leaves full analysis available',
         )
       })
     const input = { conversation: conversation(), prior: null, cache: f.cache }
-    const screen = f.screen()
+    const screen = f.screen({ timeoutMs: 30 })
     const verdict = await screen.assess(input)
     const next = await screen.assess(input)
     assert({
@@ -443,7 +445,7 @@ test(
     f.secrets.get = () => key.promise
     try {
       const input = { conversation: conversation(), prior: null, cache: f.cache }
-      const screen = f.screen()
+      const screen = f.screen({ timeoutMs: 40 })
       const started = performance.now()
       const verdict = await screen.assess(input)
       const elapsed = performance.now() - started
@@ -451,9 +453,9 @@ test(
       const next = await screen.assess(input)
       const receipts = await readdir(path.join(f.cache.dir, 'screens')).catch(() => [])
       assert({
-        given: 'credential loading that has not finished when the three-second deadline expires',
+        given: 'credential loading that has not finished when the screen deadline expires',
         should: 'fall back near the deadline, bypass the rest of the scan, and publish no late request or receipt',
-        actual: [verdict, next, elapsed >= 2800 && elapsed < 5000, f.calls.length, receipts.length],
+        actual: [verdict, next, elapsed >= 30 && elapsed < 1500, f.calls.length, receipts.length],
         expected: [null, null, true, 0, 0],
       })
       const recovered = await f.screen().assess(input)

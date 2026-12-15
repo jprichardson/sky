@@ -33,7 +33,7 @@ function loginPage(site: Site): string {
     site.mode === 'no-script'
       ? ''
       : `<script>
-  ${site.mode === 'stuck' ? '' : 'setTimeout(() => { document.querySelector("input[name=cf-turnstile-response]").value = "token-atlas" }, 300)'}
+  ${site.mode === 'stuck' ? '' : 'setTimeout(() => { document.querySelector("input[name=cf-turnstile-response]").value = "token-atlas" }, 40)'}
   document.querySelector('form').addEventListener('submit', async (event) => {
     event.preventDefault()
     const body = new URLSearchParams({ email: email.value, password: password.value, token: document.querySelector('input[name=cf-turnstile-response]').value })
@@ -105,6 +105,7 @@ test('a stored login signs in on its own site and never leaves it', { timeout: 1
   const browser: Browser = await chromium.launch({
     executablePath: (await browserBinary()) ?? undefined,
     headless: true,
+    chromiumSandbox: true,
   })
   const run = async (mode: Site['mode'], login = { user: USERNAME, pass: PASSWORD }) => {
     const values = { username: new SensitiveValue(login.user), password: new SensitiveValue(login.pass) }
@@ -117,17 +118,17 @@ test('a stored login signs in on its own site and never leaves it', { timeout: 1
       const result = await signInWithStoredLogin(context, FORM, values, {
         signedIn: signedIn(page),
         log: (line) => lines.push(line),
-        timeoutMs: 4000,
-        verificationWaitMs: 3000,
+        timeoutMs: 1500,
+        verificationWaitMs: 300,
+        pollMs: 25,
+        settleMs: 25,
       })
+      const passwordInput = page.locator('#password')
       return {
         site,
         result,
         lines,
-        passwordField: await page
-          .locator('#password')
-          .inputValue()
-          .catch(() => ''),
+        passwordField: (await passwordInput.count()) > 0 ? await passwordInput.inputValue().catch(() => '') : '',
       }
     } finally {
       await context.close()

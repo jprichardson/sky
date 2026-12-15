@@ -9,7 +9,7 @@ import { readPromptFile } from '#shared/prompts/load.ts'
 import { renderPromptFile } from '#shared/prompts/mod.ts'
 import { ZonedDateTime } from '#universal/dates/nbdt/mod.ts'
 import { MAX_ANALYSIS_INPUT_CHARS, type AnalysisCache } from './analysisCache.ts'
-import { prepareConversationHistory } from './history.ts'
+import { prepareConversationHistory, type HistoryLimits } from './history.ts'
 import { outboxModel, OUTBOX_MODEL_TIMEOUT_MS } from './model.ts'
 import { dayRange } from './range.ts'
 import { REQUEST_PLAN_PROMPT } from './requestAttention.ts'
@@ -262,6 +262,7 @@ export function createTriage(
   ownerContext: string,
   model: () => ResolvedModel = outboxModel,
   write?: VoiceWriter,
+  historyLimits?: HistoryLimits,
 ): Propose {
   return async ({
     conversation,
@@ -301,7 +302,7 @@ export function createTriage(
         conversation.sources.filter((source) => source.ref.startsWith(`${today}/`)).map(({ ref }) => ref),
       priorResponse,
     }
-    const history = await prepareConversationHistory(conversation, context, model)
+    const history = await prepareConversationHistory(conversation, context, model, historyLimits)
     const judgment = await generateText({
       ...model(),
       output: Output.object({
@@ -336,6 +337,7 @@ export function createReplyComposer(
   ownerContext: string,
   model: () => ResolvedModel = outboxModel,
   write?: VoiceWriter,
+  historyLimits?: HistoryLimits,
 ): ComposeReply {
   return async ({ item, draft, instruction, preferences, examples }) => {
     const now = new ZonedDateTime()
@@ -355,7 +357,7 @@ export function createReplyComposer(
       recipient: item.recipient,
       followupOf: item.followupOf,
     }
-    const history = await prepareConversationHistory(item.conversation, context, model)
+    const history = await prepareConversationHistory(item.conversation, context, model, historyLimits)
     const result = await generateText({
       ...model(),
       output: Output.object({ schema: Judgment.extend({ action: z.enum(['draft', 'decision']) }) }),

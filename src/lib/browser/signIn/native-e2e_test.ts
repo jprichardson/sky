@@ -4,6 +4,7 @@ import * as path from 'node:path'
 import type { Page } from 'playwright'
 import { assert, test } from '#test'
 import { SignInBroker } from './broker.ts'
+import { useSharedBrowser } from './e2eTestHelpers.ts'
 import { NativeApprovalError } from './nativeApproval.ts'
 import type { NativeAuthenticationApproval } from './nativeAuthentication.ts'
 import { PrivateBrowserSession } from './session.ts'
@@ -11,6 +12,7 @@ import { PrivateBrowserSession } from './session.ts'
 const PASSWORD = 'mock-Atlas-native-password-734!'
 const TOKEN = 'mock-private-authorization-code'
 const text = (value: unknown) => JSON.stringify(value)
+const getBrowser = useSharedBrowser()
 
 async function fixture(
   work: (f: {
@@ -48,6 +50,7 @@ async function fixture(
     profileDir: path.join(root, 'profile'),
     broker,
     headless: true,
+    sharedBrowser: await getBrowser(),
     nativeApproval: approval,
     hasSavedLogins: false,
     prepare: async (created) => {

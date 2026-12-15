@@ -4,7 +4,7 @@ import type { ResolvedModel } from '#shared/ai/models.ts'
 import { readPromptFile } from '#shared/prompts/load.ts'
 import { renderPromptFile } from '#shared/prompts/mod.ts'
 import { hash } from './files.ts'
-import { prepareConversationHistory } from './history.ts'
+import { prepareConversationHistory, type HistoryLimits } from './history.ts'
 import { outboxModel, OUTBOX_MODEL_TIMEOUT_MS } from './model.ts'
 import type { OutboxStore } from './store.ts'
 import {
@@ -54,6 +54,7 @@ export const canQueueFollowups = (parent: OutboxRecord) =>
 export function createFollowupPlanner(
   model: () => ResolvedModel = outboxModel,
   write?: import('#lib/writingVoice/types.ts').VoiceWriter,
+  historyLimits?: HistoryLimits,
 ): PrepareFollowups {
   return async ({ item, reply, preferences }) => {
     const context = {
@@ -63,7 +64,7 @@ export function createFollowupPlanner(
       situation: item.situation,
       followupOf: item.followupOf,
     }
-    const history = await prepareConversationHistory(item.conversation, context, model)
+    const history = await prepareConversationHistory(item.conversation, context, model, historyLimits)
     const result = await generateText({
       ...model(),
       output: Output.object({ schema: z.object({ followups: Proposals }) }),

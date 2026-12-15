@@ -11,6 +11,7 @@ import { assert, test } from '#test'
 import { buildActionTable } from '../jev/table.ts'
 import type { McpToolResult } from '../mcp/client.ts'
 import { SignInBroker, type SignInBrokerOptions } from './broker.ts'
+import { useSharedBrowser } from './e2eTestHelpers.ts'
 import { launchPrivateBrowser } from './launch.ts'
 import { NativeApprovalError } from './nativeApproval.ts'
 import type { NativeAuthenticationApproval } from './nativeAuthentication.ts'
@@ -22,6 +23,7 @@ const USERNAME = 'jane@example.com'
 const FORM =
   '<form method="post" action="/session"><label>Email<input name="email" autocomplete="username"></label><label>Password<input name="password" type="password" autocomplete="current-password"></label><button>Sign in</button></form>'
 const text = (value: unknown) => JSON.stringify(value)
+const getBrowser = useSharedBrowser()
 
 test(
   'the worker has only task tools, no approval or credential RPC, and closes its session',
@@ -160,6 +162,7 @@ async function fixture(
     filesDir: dir,
     profileDir: path.join(root, 'profile'),
     headless: true,
+    sharedBrowser: await getBrowser(),
     actionTimeoutMs,
     broker: new SignInBroker(options),
     ...(nativeChoice ? { nativeApproval, offerNativeChoice: true } : {}),

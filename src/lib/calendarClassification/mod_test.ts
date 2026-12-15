@@ -8,7 +8,7 @@ import { decisionModel } from '#shared/ai/decisions.ts'
 import type { AIUsageRecord } from '#shared/ai/usageLog.ts'
 import { assert, test } from '#test'
 import type { CalendarOwnerContext } from './context.ts'
-import { calendarEventKey, classifyCalendarEvents, setCalendarEventType } from './mod.ts'
+import { calendarEventKey, CLASSIFICATION_TIMEOUT_MS, classifyCalendarEvents, setCalendarEventType } from './mod.ts'
 
 const event = (id: string, title = id): CalendarEvent => ({
   id,
@@ -62,12 +62,13 @@ async function fixture() {
       return control.response(init?.signal)
     }) as typeof fetch,
   })
-  const classify = (events: CalendarEvent[], enabled = true, owner?: CalendarOwnerContext) =>
+  const classify = (events: CalendarEvent[], enabled = true, owner?: CalendarOwnerContext, timeoutMs?: number) =>
     classifyCalendarEvents(events, {
       dir,
       enabled,
       model,
       owner,
+      timeoutMs,
       prepare: async () => {
         control.preparations += 1
       },
@@ -204,31 +205,36 @@ test('saved corrections teach similar events, survive edits, and disappear from 
   }
 })
 
-test(
-  { name: 'calendar classification allows normal provider latency and uses the selected probability', timeout: 10000 },
-  async () => {
-    const f = await fixture()
-    try {
-      f.control.response = async (signal) => {
-        await new Promise((resolve) => setTimeout(resolve, 3100))
-        signal?.throwIfAborted()
-        return answer('notification', 0.86, 0.65)
-      }
-      const result = await f.classify([
-        event('notice-a', 'Library closure'),
-        event('notice-b', 'Youth tennis practice'),
-      ])
-      assert({
-        given: 'Jev answers after three seconds with a clear choice and a lower distribution confidence',
-        should: 'sort both notifications, prepare credentials once, and avoid a false connection warning',
-        actual: [result.notifications.length, result.meetings.length, result.warning, f.control.preparations],
-        expected: [2, 0, undefined, 1],
-      })
-    } finally {
-      await f.clean()
+test('calendar classification allows normal provider latency and uses the selected probability', async () => {
+  const f = await fixture()
+  try {
+    f.control.response = async (signal) => {
+      await new Promise((resolve) => setTimeout(resolve, 25))
+      signal?.throwIfAborted()
+      return answer('notification', 0.86, 0.65)
     }
-  },
-)
+    const result = await f.classify(
+      [event('notice-a', 'Library closure'), event('notice-b', 'Youth tennis practice')],
+      true,
+      undefined,
+      500,
+    )
+    assert({
+      given: 'Jev answers within the provider timeout with a clear choice and a lower distribution confidence',
+      should: 'sort both notifications, prepare credentials once, and avoid a false connection warning',
+      actual: [
+        CLASSIFICATION_TIMEOUT_MS >= 30_000,
+        result.notifications.length,
+        result.meetings.length,
+        result.warning,
+        f.control.preparations,
+      ],
+      expected: [true, 2, 0, undefined, 1],
+    })
+  } finally {
+    await f.clean()
+  }
+})
 
 test('manual calendar corrections survive content changes and disabled automation, and can return to automatic', async () => {
   const f = await fixture()

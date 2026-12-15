@@ -4,6 +4,7 @@ import * as path from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import {
   chromium,
+  type Browser,
   type BrowserContext,
   type ElementHandle,
   type FileChooser,
@@ -144,6 +145,8 @@ export interface PrivateBrowserOptions {
   prepare?: (page: Page) => Promise<void>
   /** Trusted test seam for stalled browser commands; not part of the worker protocol. */
   actionTimeoutMs?: number
+  /** Trusted test seam to reuse one sandboxed Chromium process across isolated contexts; not part of the worker protocol. */
+  sharedBrowser?: Browser
 }
 
 /** One task owns Sky's persistent profile at a time; authentication popups and cookies stay inside the worker. */
@@ -194,6 +197,17 @@ export class PrivateBrowserSession {
       if (options.attached) {
         context = options.attached.context
         releaseProfile = async () => {}
+      } else if (options.sharedBrowser) {
+        releaseProfile = await acquireBrowserProfile(options.profileDir, options.signal)
+        await prepareBrowserProfile(options.profileDir)
+        options.signal?.throwIfAborted()
+        context = await options.sharedBrowser.newContext({
+          viewport: null,
+          serviceWorkers: 'block',
+          acceptDownloads: true,
+        })
+        cookies = new BrowserSessionCookies(options.profileDir)
+        await cookies.restore(context)
       } else {
         releaseProfile = await acquireBrowserProfile(options.profileDir, options.signal)
         await prepareBrowserProfile(options.profileDir)

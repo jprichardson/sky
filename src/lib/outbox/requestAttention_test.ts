@@ -1,14 +1,19 @@
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import * as path from 'node:path'
 import { MockLanguageModelV4 } from 'ai/test'
+import { workstreamStoragePaths } from '#lib/workstreams/storagePaths.ts'
+import { sampleOutboxItem } from '#lib/writingVoice/testHelpers.ts'
+import Document from '#shared/models/Markdown/Document/mod.ts'
 import { assert, test } from '#test'
 import { AnalysisCache } from './analysisCache.ts'
+import { attentionQueue, awaitingAttention } from './attentionQueue.ts'
+import { loadOwnerInitiatives } from './ownerInitiatives.ts'
 import { requestUnits } from './requestAnalysis.ts'
 import { createRequestAttention, type OwnerInitiative } from './requestAttention.ts'
 import { requestNeedsReply, type RequestRecord } from './requestTypes.ts'
 import { createTriage } from './triage.ts'
-import type { Conversation } from './types.ts'
+import type { Conversation, OutboxRecord } from './types.ts'
 
 const PROFILE = '---\nname: Alex Example\n---\nI lead Example Company.'
 const REF = '2025-03-15/actions/messages/slack_Atlas.md'
@@ -280,5 +285,135 @@ test('Initiative changes recheck attention while unchanged relevance uses its va
     })
   } finally {
     await f.clean()
+  }
+})
+
+test('Unverified scanner output cannot appear as a confirmed owner decision while a scan is still running', () => {
+  const legacy: OutboxRecord = { ...sampleOutboxItem(), origin: 'conversation', revision: 'legacy' }
+  const requestId = 'b'.repeat(32)
+  const verified: OutboxRecord = {
+    ...legacy,
+    id: 'b'.repeat(32),
+    requestIds: [requestId],
+    requestAnalysis: { version: 'verified', sourceVersion: 'source', updated: '2025-03-15 12:00', units: 1 },
+    requests: [
+      {
+        id: requestId,
+        summary: 'Choose the Atlas pilot scope',
+        status: 'open',
+        present: true,
+        explanation: 'Jane directly asked Alex to decide.',
+        context: '',
+        origin: {
+          kind: 'message',
+          ref: '2025-03-15/actions/messages/slack_Atlas.md',
+          message: 'message',
+          at: '2025-03-15 09:00',
+          quote: '@Alex, choose the pilot scope.',
+        },
+        evidence: [],
+        resolution: null,
+        reports: [],
+        attention: {
+          action: 'reply',
+          basis: 'direct_request',
+          explanation: 'Jane needs your scope decision.',
+          evidence: [
+            {
+              kind: 'message',
+              ref: '2025-03-15/actions/messages/slack_Atlas.md',
+              message: 'message',
+              at: '2025-03-15 09:00',
+              quote: '@Alex, choose the pilot scope.',
+            },
+          ],
+        },
+      },
+    ],
+  }
+  const queue = attentionQueue([legacy, verified])
+  assert({
+    given: 'an earlier unverified judgment and a freshly verified direct request',
+    should: 'keep the earlier result accessible separately and publish only the confirmed obligation',
+    actual: [queue.items.map((item) => item.id), queue.awaitingCheck.map((item) => item.id)],
+    expected: [[verified.id], [legacy.id]],
+  })
+  assert({
+    given: 'a human-edited draft, an approved native draft, or an explicitly prepared follow-up',
+    should: 'preserve that work in the main queue without demanding scanner evidence',
+    actual: [
+      awaitingAttention({ ...legacy, edited: true }),
+      awaitingAttention({ ...legacy, native: { id: 'native', url: 'https://example.com/draft' } }),
+      awaitingAttention({ ...legacy, origin: 'followup' }),
+    ],
+    expected: [false, false, false],
+  })
+})
+
+test('Only current declared initiatives provide owner context, with migrated workstreams taking precedence', async () => {
+  const root = await mkdtemp(path.join(tmpdir(), 'sky-outbox-initiatives-test-'))
+  const config = { DIR_BASE: root, DIR_STATE: path.join(root, 'state'), DIR_PROJECTS: path.join(root, 'projects') }
+  const write = async (file: string, yaml: Record<string, unknown>, body = '') => {
+    await mkdir(path.dirname(file), { recursive: true })
+    await writeFile(file, new Document(yaml, body).toMarkdown())
+  }
+  try {
+    assert({
+      given: 'an empty notebook',
+      should: 'allow checking without initiatives',
+      actual: await loadOwnerInitiatives(config),
+      expected: [],
+    })
+    await write(
+      path.join(config.DIR_PROJECTS, 'open', 'Atlas', '_project', 'overview.md'),
+      { name: 'Atlas', status: 'open' },
+      'Alex chooses the pilot scope.',
+    )
+    await write(path.join(config.DIR_PROJECTS, 'open', 'Closed', '_project', 'overview.md'), {
+      name: 'Closed',
+      status: 'closed',
+    })
+    const legacy = path.join(root, 'workstreams')
+    const current = workstreamStoragePaths(config).dir
+    await write(path.join(legacy, 'Pilot', 'workstream.md'), {
+      id: 'Pilot',
+      title: 'Old pilot',
+      state: 'active',
+      intent: 'Old scope.',
+    })
+    await write(path.join(current, 'Pilot', 'workstream.md'), {
+      id: 'Pilot',
+      title: 'Pilot',
+      state: 'active',
+      intent: 'Approve the pilot.',
+      outcome: 'A chosen scope.',
+    })
+    await write(path.join(legacy, 'Paused', 'workstream.md'), { id: 'Paused', title: 'Old paused', state: 'active' })
+    await write(path.join(current, 'Paused', 'workstream.md'), { id: 'Paused', title: 'Paused', state: 'paused' })
+    await write(path.join(current, 'Deleted', 'workstream.md'), {
+      id: 'Deleted',
+      state: 'active',
+      deletion: { at: '2025-03-15' },
+    })
+    await write(path.join(current, 'Pilot', 'artifacts', 'Sample', 'workstream.md'), { id: 'Sample', state: 'active' })
+    await write(path.join(current, 'Atlas', 'workstream.md'), {
+      id: 'Atlas',
+      project: 'Atlas',
+      title: 'Atlas',
+      state: 'active',
+      outcome: 'Alex chooses the pilot scope.',
+    })
+    assert({
+      given:
+        'open and closed projects, the work saved for an open project, and migrated, paused, deleted and embedded workstreams',
+      should: 'supply only active project and canonical workstream intent without duplicate or historical context',
+      actual: await loadOwnerInitiatives(config),
+      expected: [
+        { ref: 'projects/open/Atlas/_project/overview.md', title: 'Atlas', context: 'Alex chooses the pilot scope.' },
+        { ref: 'workstreams/Pilot', title: 'Pilot', context: 'Approve the pilot.\nA chosen scope.' },
+      ],
+    })
+  } finally {
+    await rm(root, { recursive: true, force: true })
   }
 })

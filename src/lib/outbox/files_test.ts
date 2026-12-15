@@ -1,10 +1,34 @@
-import { mkdtemp, rm, symlink } from 'node:fs/promises'
+import { mkdtemp, readdir, readFile, rm, stat, symlink } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import * as path from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { assert, test } from '#test'
-import { withLock } from './files.ts'
+import { atomicWrite, shouldSyncWrites, withLock } from './files.ts'
 import { OutboxError } from './types.ts'
+
+test('atomicWrite with explicit sync durability writes atomically, sets 0600 permissions, and removes temp files', async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'sky-outbox-atomic-test-'))
+  const file = path.join(dir, 'record.json')
+  try {
+    await atomicWrite(file, '{"v":1}\n', { sync: true })
+    await atomicWrite(file, '{"v":2}\n', { sync: true })
+    const info = await stat(file)
+    assert({
+      given: 'an explicit durable atomicWrite replacement',
+      should: 'honor sync overrides, preserve 0600 permissions, replace atomically, and leave no temp files',
+      actual: [
+        shouldSyncWrites(true),
+        shouldSyncWrites(false),
+        await readFile(file, 'utf8'),
+        info.mode & 0o777,
+        await readdir(dir),
+      ],
+      expected: [true, false, '{"v":2}\n', 0o600, ['record.json']],
+    })
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
 
 test('overlapping retries of a dead scanner preserve the new owner lock', async () => {
   const dir = await mkdtemp(path.join(tmpdir(), 'sky-outbox-lock-test-'))

@@ -5,11 +5,14 @@ import { setTimeout as delay } from 'node:timers/promises'
 import * as config from '#config'
 import { WritingDraftStore } from '#lib/writingVoice/drafts.ts'
 import { failure, sampleOutboxItem, voiceFixture } from '#lib/writingVoice/testHelpers.ts'
+import Automation from '#shared/models/Automation/mod.ts'
 import Document from '#shared/models/Markdown/Document/mod.ts'
 import { assert, test } from '#test'
 import { createOutboxDraftGuard } from './draftContext.ts'
 import { atomicWrite, withLock } from './files.ts'
+import { isOutboxItemId, newOutboxItemId, outboxDraftItemId, OutboxItemId, outboxItemSlug } from './itemId.ts'
 import { createOutboxRuntime } from './runtime.ts'
+import { outboxCharter, setupOutbox } from './setup.ts'
 import { createOutboxStorage, outboxStateDir } from './storage.ts'
 import { OutboxStore } from './store.ts'
 
@@ -297,4 +300,132 @@ test('migration waits for an old scanner and refuses symbolic links', async () =
   } finally {
     await f.dispose()
   }
+})
+
+test('system automation setup preserves an existing pause and uses the ordinary charter parser', async () => {
+  const root = await mkdtemp(path.join(tmpdir(), 'sky-outbox-setup-'))
+  try {
+    const dir = path.join(root, 'automations')
+    const state = path.join(root, 'state')
+    const first = await setupOutbox(dir, state, '2025-03-15')
+    const file = path.join(dir, 'outbox.md')
+    const paused = (await readFile(file, 'utf8')).replace('status: active', 'status: paused')
+    await writeFile(file, paused)
+    const second = await setupOutbox(dir, state, '2025-03-16')
+    const loaded = Automation.fromMarkdown(await readFile(file, 'utf8'), 'outbox')
+    const legacy = Automation.fromMarkdown('---\nrun: day:start\nevery: 1h\n---\n', 'morning')
+    assert({
+      given: 'Outbox is installed twice and paused between installs',
+      should: 'respect the charter without migrating legacy automations',
+      actual: [first.created, second.created, loaded.kind, loaded.status, loaded.unknownKeys, legacy.kind],
+      expected: [true, false, 'system', 'paused', [], 'personal'],
+    })
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('Outbox system charter retains a five-minute trigger', () => {
+  const automation = Automation.fromMarkdown(outboxCharter('2025-03-15'), 'outbox')
+  assert({
+    given: 'the shipped Outbox charter',
+    should: 'run the saved-message worker through the existing scheduler',
+    actual: { kind: automation.kind, run: automation.run, trigger: automation.trigger.kind },
+    expected: { kind: 'system', run: 'outbox:scan', trigger: 'every' },
+  })
+})
+
+const LEGACY_ID = 'a'.repeat(32)
+const READABLE_ID = '2026-09-12_1705_Approve-the-Atlas-pilot-budget'
+
+test('Outbox accepts the legacy hash and the readable id, and nothing else', () => {
+  const rejected = [
+    '',
+    'A'.repeat(32),
+    'a'.repeat(31),
+    '2026-09-12_1705_',
+    '2026-09-12_1705_Approve-',
+    '2026-09-12_1705_-Approve',
+    '2026-09-12_1705_Approve--twice',
+    '2026-09-12_1705_snake_case',
+    '2026-09-12_1705_With space',
+    '2026-09-12_175_Short-time',
+    '../2026-09-12_1705_Traversal',
+    '2026-09-12_1705_Approve.md',
+  ]
+  assert({
+    given: 'both valid shapes, their draft-source form, and malformed candidates',
+    should: 'validate both shapes through the same rule and reject everything else',
+    actual: [
+      isOutboxItemId(LEGACY_ID),
+      isOutboxItemId(READABLE_ID),
+      isOutboxItemId('2026-09-12_2530_Late-night-reply-2'),
+      OutboxItemId.parse(READABLE_ID),
+      OutboxItemId.safeParse('nope').success,
+      outboxDraftItemId(`outbox:${READABLE_ID}`),
+      outboxDraftItemId(`outbox:${LEGACY_ID}`),
+      outboxDraftItemId('outbox:nope'),
+      outboxDraftItemId(READABLE_ID),
+      rejected.filter(isOutboxItemId),
+    ],
+    expected: [true, true, true, READABLE_ID, false, READABLE_ID, LEGACY_ID, undefined, undefined, []],
+  })
+})
+
+test('Outbox slugs keep capitalization, drop punctuation, and stop after six words', () => {
+  assert({
+    given: 'titles with punctuation, accents, underscores, extra words, and no usable characters',
+    should: 'produce a hyphenated slug of at most six words or the Reply fallback',
+    actual: [
+      outboxItemSlug('Approve the Atlas pilot budget'),
+      outboxItemSlug('Confirm: the update arrived?'),
+      outboxItemSlug('Réunion with Jane Doe, Maya Okafor and the #atlas-launch team'),
+      outboxItemSlug('snake_case title'),
+      outboxItemSlug('  - leading dash and   spaces  '),
+      outboxItemSlug('???'),
+      outboxItemSlug(''),
+    ],
+    expected: [
+      'Approve-the-Atlas-pilot-budget',
+      'Confirm-the-update-arrived',
+      'Reunion-with-Jane-Doe-Maya-Okafor',
+      'snakecase-title',
+      'leading-dash-and-spaces',
+      'Reply',
+      'Reply',
+    ],
+  })
+})
+
+test('Outbox allocates readable ids from the local time and title, suffixing namesakes', async () => {
+  const existing = new Set([
+    '2026-09-12_1705_Approve-the-Atlas-pilot-budget',
+    '2026-09-12_1705_Approve-the-Atlas-pilot-budget-2',
+  ])
+  const taken = async (id: string) => existing.has(id)
+  const first = await newOutboxItemId({ at: '2026-09-12 17:05', title: 'Approve the Atlas pilot budget', taken })
+  const early = await newOutboxItemId({ at: '2026-09-12 7:05', title: 'Approve the Atlas pilot budget', taken })
+  const late = await newOutboxItemId({ at: '2026-09-12 25:30', title: 'Late night reply', taken })
+  const seconds = await newOutboxItemId({ at: '2026-09-12 17:05:30', title: 'With seconds', taken })
+  const blank = await newOutboxItemId({ at: '2026-09-12 17:05', title: '!!!', taken })
+  let invalid = ''
+  try {
+    await newOutboxItemId({ at: 'today', title: 'Approve', taken })
+  } catch (error) {
+    invalid = (error as Error).message
+  }
+  assert({
+    given: 'two namesakes already stored, an extended hour, seconds, an unusable title, and a bad time',
+    should: 'take the next free suffix, pad hours, keep extended hours, fall back to Reply, and refuse the bad time',
+    actual: [first, early, late, seconds, blank, invalid, [first, early, late, seconds, blank].every(isOutboxItemId)],
+    expected: [
+      '2026-09-12_1705_Approve-the-Atlas-pilot-budget-3',
+      '2026-09-12_0705_Approve-the-Atlas-pilot-budget',
+      '2026-09-12_2530_Late-night-reply',
+      '2026-09-12_1705_With-seconds',
+      '2026-09-12_1705_Reply',
+      'An Outbox item id needs a notebook-local date and time.',
+      true,
+    ],
+  })
 })

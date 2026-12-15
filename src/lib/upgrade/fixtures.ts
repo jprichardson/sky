@@ -1,8 +1,10 @@
 // Synthetic Git history for upgrade tests. No index, working tree or configured remote is used as input.
 import { execFileSync } from 'node:child_process'
-import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
+import { rmSync } from 'node:fs'
+import { cp, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import * as path from 'node:path'
+import process from 'node:process'
 import { gitText } from './git.ts'
 import { installation, type Installation } from './state.ts'
 
@@ -52,12 +54,60 @@ export interface Fixture {
   install: Installation
 }
 
+interface CachedTemplate {
+  root: string
+  origin: string
+  app: string
+  base: string
+}
+
+const templates = new Map<string, Promise<CachedTemplate>>()
+const templateRoots: string[] = []
+let exitRegistered = false
+
+function cleanupTemplates() {
+  for (const dir of templateRoots) {
+    try {
+      rmSync(dir, { recursive: true, force: true })
+    } catch {
+      /* ignore cleanup errors at process exit */
+    }
+  }
+  templateRoots.length = 0
+}
+
+function getTemplate(files: Record<string, string>): Promise<CachedTemplate> {
+  const key = JSON.stringify(Object.entries(files).sort(([a], [b]) => a.localeCompare(b)))
+  let pending = templates.get(key)
+  if (!pending) {
+    if (!exitRegistered) {
+      exitRegistered = true
+      process.once('exit', cleanupTemplates)
+    }
+    pending = (async () => {
+      const root = await realpath(await mkdtemp(path.join(tmpdir(), 'sky-upgrade-template-')))
+      templateRoots.push(root)
+      const origin = path.join(root, 'origin')
+      const app = path.join(root, 'app')
+      await gitText(root, 'init', '--bare', '-b', 'main', origin)
+      const base = await advance(origin, files, 'Initial version')
+      await gitText(root, 'clone', origin, app)
+      return { root, origin, app, base }
+    })()
+    templates.set(key, pending)
+  }
+  return pending
+}
+
 export async function fixture(
   run: (input: Fixture) => Promise<void>,
   files = source('streaks'),
   options?: { headless?: boolean },
 ) {
-  const root = await realpath(await mkdtemp(path.join(tmpdir(), 'sky-upgrade-test-')))
+  const [root, template] = await Promise.all([
+    realpath(await mkdtemp(path.join(tmpdir(), 'sky-upgrade-test-'))),
+    getTemplate(files),
+  ])
   try {
     const origin = path.join(root, 'origin')
     const install = installation(
@@ -66,12 +116,18 @@ export async function fixture(
       path.join(root, 'home'),
       options?.headless ?? false,
     )
-    await mkdir(install.notebook)
-    await mkdir(install.home)
-    await gitText(root, 'init', '--bare', '-b', 'main', origin)
-    const base = await advance(origin, files, 'Initial version')
-    await gitText(root, 'clone', origin, install.code)
-    await run({ install, origin, base })
+    await Promise.all([
+      mkdir(install.notebook),
+      mkdir(install.home),
+      cp(template.origin, origin, { recursive: true }),
+      cp(template.app, install.code, { recursive: true }),
+    ])
+    const gitConfig = path.join(install.code, '.git', 'config')
+    const config = await readFile(gitConfig, 'utf8')
+    await writeFile(gitConfig, config.replaceAll(template.origin, origin))
+    // Refresh copied stat cache so `git diff-files --quiet` sees a clean checkout.
+    execFileSync('git', ['-C', install.code, 'update-index', '-q', '--refresh'])
+    await run({ install, origin, base: template.base })
   } finally {
     await rm(root, { recursive: true, force: true })
   }

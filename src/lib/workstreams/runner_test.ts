@@ -1,11 +1,16 @@
+import { spyOn } from 'bun:test'
 import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import * as path from 'node:path'
+import type { LanguageModelV4GenerateResult } from '@ai-sdk/provider'
+import { MockLanguageModelV4 } from 'ai/test'
+import * as models from '#shared/ai/models.ts'
 import { assert, test } from '#test'
-import type { WorkstreamReview } from './ai.ts'
+import { draftWorkstream, proposeWorkstream, WorkstreamReviewSchema, type WorkstreamReview } from './ai.ts'
+import { DecisionAssessmentSchema } from './decisionPolicy.ts'
 import { runWorkstream, scanWorkstreams } from './runner.ts'
 import { WorkstreamStore } from './store.ts'
-import { ActivitySchema, ReportingSchema, SkySchema, type WorkstreamRecord } from './types.ts'
+import { ActivitySchema, ReportingSchema, SkySchema, WorkstreamError, type WorkstreamRecord } from './types.ts'
 
 const NOW = '2025-03-15 09:00'
 const review = (changes: Partial<WorkstreamReview> = {}): WorkstreamReview => ({
@@ -893,6 +898,300 @@ test('linked Outbox status and captured replies wake Sky without claiming sendin
         saved.activities[0].outboxId,
       ],
       expected: ['nothing', 3, true, true, 'waiting', 'active', 'pending-draft'],
+    })
+  })
+})
+
+function completion(
+  text: string,
+  finishReason: 'stop' | 'length' | 'content-filter' = 'stop',
+): LanguageModelV4GenerateResult {
+  return {
+    content: [{ type: 'text', text }],
+    finishReason: { unified: finishReason, raw: finishReason },
+    usage: {
+      inputTokens: { total: 1, noCache: 1, cacheRead: 0, cacheWrite: 0 },
+      outputTokens: { total: 1, text: 1, reasoning: 0 },
+    },
+    warnings: [],
+  }
+}
+
+async function withMockModels(run: (resolved: ReturnType<typeof spyOn>) => Promise<void>): Promise<void> {
+  const selected = spyOn(models, 'getProfile').mockReturnValue({ provider: 'openai', model: 'test-model' })
+  const resolved = spyOn(models, 'resolveProfile')
+  try {
+    await run(resolved)
+  } finally {
+    resolved.mockRestore()
+    selected.mockRestore()
+  }
+}
+
+test('malformed, truncated and locally invalid review outputs get one fresh generation before any proposal returns', async () => {
+  await withMockModels(async (resolved) => {
+    const valid = review()
+    for (const invalid of [
+      completion('{"activities":[}'),
+      completion('{"activities":[', 'length'),
+      completion(JSON.stringify({ ...valid, nextCheckMinutes: 1 })),
+      completion(JSON.stringify(valid), 'length'),
+    ]) {
+      const model = new MockLanguageModelV4({ doGenerate: [invalid, completion(JSON.stringify(valid))] })
+      resolved.mockReturnValue({ model })
+      const signal = AbortSignal.timeout(60_000)
+      const result = await proposeWorkstream({ outcome: 'Prepare the Atlas pilot.' }, signal)
+      assert({
+        given: `a response finishing as ${invalid.finishReason.unified} that is invalid or incomplete`,
+        should: 'discard it and return only the validated retry under the same deadline',
+        actual: [
+          result,
+          model.doGenerateCalls.length,
+          model.doGenerateCalls.map((call) => call.abortSignal === signal),
+          JSON.stringify(model.doGenerateCalls[1]!.prompt).includes('Regenerate a compact complete result'),
+          model.doGenerateCalls[0]!.prompt.find((message) => message.role === 'user')?.content,
+        ],
+        expected: [valid, 2, [true, true], true, [{ type: 'text', text: '{"outcome":"Prepare the Atlas pilot."}' }]],
+      })
+    }
+  })
+})
+
+test('repeated invalid output stops after two calls with a useful error instead of raw JSON or model content', async () => {
+  await withMockModels(async (resolved) => {
+    for (const reason of ['stop', 'length'] as const) {
+      const model = new MockLanguageModelV4({ doGenerate: completion('{"private-source-fragment":[', reason) })
+      resolved.mockReturnValue({ model })
+      const error = await proposeWorkstream({}).catch((error: unknown) => error)
+      assert({
+        given: `two unusable responses with finish reason ${reason}`,
+        should: 'stop regeneration and explain whether the response was invalid or cut off',
+        actual: [
+          model.doGenerateCalls.length,
+          error instanceof WorkstreamError && error.status,
+          error instanceof Error && error.message,
+        ],
+        expected: [
+          2,
+          503,
+          reason === 'length'
+            ? 'Sky’s response was cut off twice. Try again with a smaller next step.'
+            : 'Sky could not produce a usable project response after retrying. Try again.',
+        ],
+      })
+    }
+  })
+})
+
+test('provider errors, refusal and cancellation are not retried as malformed output', async () => {
+  await withMockModels(async (resolved) => {
+    const providerError = new Error('Provider unavailable')
+    const providerModel = new MockLanguageModelV4({
+      doGenerate: () => {
+        throw providerError
+      },
+    })
+    resolved.mockReturnValue({ model: providerModel })
+    const failure = await proposeWorkstream({}).catch((error: unknown) => error)
+
+    const refusalModel = new MockLanguageModelV4({ doGenerate: completion('', 'content-filter') })
+    resolved.mockReturnValue({ model: refusalModel })
+    const refusal = await proposeWorkstream({}).catch((error: unknown) => error)
+
+    const controller = new AbortController()
+    const cancelled = new Error('The owner cancelled this attempt.')
+    const abortModel = new MockLanguageModelV4({
+      doGenerate: async () => {
+        controller.abort(cancelled)
+        return completion('{"activities":[', 'length')
+      },
+    })
+    resolved.mockReturnValue({ model: abortModel })
+    const abort = await proposeWorkstream({}, controller.signal).catch((error: unknown) => error)
+    assert({
+      given: 'a provider outage, a filtered response and a cancelled malformed response',
+      should: 'preserve failure or cancellation and avoid another generation',
+      actual: [
+        failure === providerError,
+        refusal instanceof WorkstreamError,
+        abort === cancelled,
+        [providerModel, refusalModel, abortModel].map((model) => model.doGenerateCalls.length),
+      ],
+      expected: [true, true, true, [1, 1, 1]],
+    })
+  })
+})
+
+test('initial capture rejects invalid model output before returning a proposal', async () => {
+  await withMockModels(async (resolved) => {
+    const invalidDraft = {
+      title: 'Prepare the Atlas pilot',
+      outcome: '',
+      understanding: 'The owner wants a clear starting point.',
+      unknowns: ['Which customers should participate?'],
+      activities: [],
+      decisions: [],
+      relationships: [],
+      suggestions: [],
+      subworkstreams: [],
+    }
+    resolved.mockReturnValue({
+      model: new MockLanguageModelV4({ doGenerate: completion(JSON.stringify(invalidDraft)) }),
+    })
+    const error = await draftWorkstream({ objective: 'Prepare the Atlas pilot.' }).then(
+      () => null,
+      (failure: unknown) => failure,
+    )
+    assert({
+      given: 'a fast model response whose outcome is missing',
+      should: 'retain local schema validation instead of accepting an unusable proposal',
+      actual: error instanceof Error && error.name === 'ZodError',
+      expected: true,
+    })
+  })
+})
+
+test('ongoing Sky work decides within authority and completes the newly unblocked deliverable', async () => {
+  await fixture(async (store, _initial, root) => {
+    await writeFile(path.join(root, 'feedback.md'), 'Jane recommends an invited cohort. Start with existing customers.')
+    let work = await store.create(
+      {
+        id: 'atlas',
+        title: 'Launch the Atlas pilot',
+        sources: [
+          { id: 'feedback', path: 'feedback.md', label: 'Customer input', sensitive: false, stakeholderIds: ['jane'] },
+        ],
+        stakeholders: [{ id: 'jane', name: 'Jane Doe', role: 'Contributor', contact: '' }],
+        activities: [
+          ActivitySchema.parse({ id: 'choose', title: 'Choose the pilot cohort', kind: 'decision', executor: 'sky' }),
+          ActivitySchema.parse({
+            id: 'scope',
+            title: 'Prepare the pilot scope',
+            executor: 'sky',
+            requires: [{ workstreamId: 'atlas', activityId: 'choose', result: 'Chosen cohort' }],
+          }),
+        ],
+      },
+      NOW,
+    )
+    work = await enable(store, work, {
+      mode: 'drive',
+      decisionPolicies: {
+        choose: {
+          mode: 'delegate',
+          instruction: 'Choose among the agreed pilot cohorts using customer input.',
+          options: [{ id: 'invited', label: 'Invited existing customers' }],
+          requiredSourceIds: ['feedback'],
+          requiredStakeholderIds: ['jane'],
+        },
+      },
+      actionPolicies: {
+        scope: {
+          mode: 'deliverable',
+          successCriteria: 'Describe the chosen cohort and a learning target.',
+          requiredSourceIds: ['feedback'],
+        },
+      },
+    })
+    const first = await runWorkstream({
+      store,
+      id: work.id,
+      now: NOW,
+      trigger: 'scheduled',
+      propose: async (context) => {
+        assert({
+          given: 'an unresolved prerequisite',
+          should: 'keep the downstream action ineligible',
+          actual: context.eligibleActivityIds,
+          expected: [],
+        })
+        return WorkstreamReviewSchema.parse(
+          review({
+            summary: 'Continue the agreed pilot work.',
+            understanding: 'Customer input supports an invited cohort.',
+            unknowns: [],
+            waitingFor: '',
+            decisionAssessments: [
+              DecisionAssessmentSchema.parse({
+                activityId: 'choose',
+                choiceId: 'invited',
+                recommendation: 'Use invited existing customers.',
+                rationale: 'The supplied contributor input supports learning with an invited cohort.',
+                confidence: 0.95,
+                options: [
+                  {
+                    id: 'invited',
+                    label: 'Invited existing customers',
+                    advantages: ['Focused learning'],
+                    disadvantages: ['Limited reach'],
+                  },
+                ],
+                evidence: [{ sourceId: 'feedback', quote: 'Start with existing customers.' }],
+                assumptionIds: [],
+                stakeholderEvidence: [
+                  { stakeholderId: 'jane', sourceId: 'feedback', quote: 'Jane recommends an invited cohort.' },
+                ],
+                risks: ['The cohort may not represent all customers.'],
+                contradictions: [],
+                requiresHuman: false,
+                escalationReason: '',
+              }),
+            ],
+          }),
+        )
+      },
+    })
+    const afterDecision = await current(store, work.id)
+    const second = await runWorkstream({
+      store,
+      id: work.id,
+      now: '2025-03-15 09:15',
+      trigger: 'scheduled',
+      propose: async (context) => {
+        assert({
+          given: 'a decision resolved within the exact delegated authority',
+          should: 'make its downstream action eligible without a manual nudge',
+          actual: context.eligibleActivityIds,
+          expected: ['scope'],
+        })
+        return WorkstreamReviewSchema.parse(
+          review({
+            summary: 'Continue the agreed pilot work.',
+            understanding: 'Customer input supports an invited cohort.',
+            unknowns: [],
+            waitingFor: '',
+            artifact: {
+              activityId: 'scope',
+              title: 'Pilot scope',
+              body: 'Invite existing customers. Measure whether they reach the first useful result.',
+            },
+          }),
+        )
+      },
+      verifyAction: async () => ({
+        satisfied: true,
+        rationale: 'The document specifies the agreed cohort and measurable learning target.',
+        artifactEvidence: ['Invite existing customers.', 'Measure whether they reach the first useful result.'],
+        sourceEvidence: [{ sourceId: 'feedback', quote: 'Start with existing customers.' }],
+        missingInputs: [],
+        requiresExternalResult: false,
+      }),
+    })
+    const final = await current(store, work.id)
+    assert({
+      given: 'two scheduled turns under explicit decision and deliverable authority',
+      should: 'retain the decision evidence and complete the real local deliverable',
+      actual: [
+        first.status,
+        afterDecision.activities[0].state,
+        afterDecision.activities[0].decisionResolution?.actor,
+        afterDecision.activities[0].decisionResolution?.stakeholderEvidence[0].stakeholderId,
+        second.status,
+        final.activities[1].state,
+        final.activities[1].actionVerification?.outcome,
+        final.artifacts.length,
+      ],
+      expected: ['completed', 'done', 'sky', 'jane', 'completed', 'done', 'accepted', 1],
     })
   })
 })

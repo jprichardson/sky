@@ -2,14 +2,16 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import * as path from 'node:path'
 import { MockLanguageModelV4 } from 'ai/test'
-import type { ModelProfile } from '#shared/ai/models.ts'
+import { PROFILES, type ModelProfile } from '#shared/ai/models.ts'
 import { loadSkyConfig } from '#shared/config/loader.ts'
 import type { SkyConfig } from '#shared/config/types.ts'
 import { setConfigValue } from '#shared/config/write.ts'
 import { assert, test } from '#test'
 import { createVoiceIntelligence } from './intelligence.ts'
-import { createWritingVoiceModel } from './model.ts'
+import { createWritingVoiceModel, DEFAULT_WRITING_VOICE_PROFILE } from './model.ts'
 import { EditSchema } from './types.ts'
+
+const defaultModel = PROFILES[DEFAULT_WRITING_VOICE_PROFILE].model
 
 const baseAI: SkyConfig['ai'] = {
   models: { strong: 'mock/strong', fast: 'mock/fast', transcription: 'mock/transcription' },
@@ -70,10 +72,10 @@ test('An existing writing agent uses the current model selection and definition 
   await writer.learn(example)
   ai = {
     ...ai,
-    writingVoiceProfile: 'default-fable-5.2-high',
+    writingVoiceProfile: DEFAULT_WRITING_VOICE_PROFILE,
     profiles: {
       ...ai.profiles,
-      'default-fable-5.2-high': { provider: 'ollama', model: 'synthetic-override' },
+      [DEFAULT_WRITING_VOICE_PROFILE]: { provider: 'ollama', model: 'synthetic-override' },
     },
   }
   response = { lessons: [], covered: [] }
@@ -84,7 +86,7 @@ test('An existing writing agent uses the current model selection and definition 
       'use the default initially and resolve the current definition for drafting, questions, learning, and compaction',
     actual: seen.map(({ model, options }) => [model, options?.temperature ?? null]),
     expected: [
-      ['claude-fable-5-2', null],
+      [defaultModel, null],
       ['synthetic-writer-one', 0.2],
       ['synthetic-writer-two', 0.4],
       ['synthetic-override', null],
@@ -138,7 +140,7 @@ test('A writing model saved on a retired built-in runs on the built-in that repl
       'a selection saved before its built-in was retired, alone and beside the owner’s own configuration of that name',
     should: 'run the replacement at the same effort, and the owner’s own configuration when one exists',
     actual: [ranAs({}), ranAs({ 'default-fable-5.1-high': { provider: 'ollama', model: 'synthetic-writer' } })],
-    expected: [[['claude-fable-5-2', 'high']], [['synthetic-writer', null]]],
+    expected: [[[defaultModel, 'high']], [['synthetic-writer', null]]],
   })
 })
 
@@ -164,7 +166,7 @@ test('The persisted writing model selection and custom definition are reloaded t
       given: 'model selections and profile edits saved through the actual config writer',
       should: 'load the saved selection and current definition without rebuilding the writing agent',
       actual: seen,
-      expected: ['claude-fable-5-2', 'synthetic-one', 'synthetic-two'],
+      expected: [defaultModel, 'synthetic-one', 'synthetic-two'],
     })
   } finally {
     await rm(root, { recursive: true, force: true })

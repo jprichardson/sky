@@ -1,3 +1,4 @@
+import process from 'node:process'
 import { setTimeout as delay } from 'node:timers/promises'
 import { calendarInstant, instantNow } from '#universal/dates/nbdt/mod.ts'
 import { calendarBatch } from './batch.ts'
@@ -11,9 +12,18 @@ import type {
 } from './types.ts'
 import type { CalendarUpdateRequest, CalendarUpdatePreparation, CalendarUpdateReview } from './updateTypes.ts'
 
+const DEFAULT_POLL_INTERVAL_MS = 500
+
 /** Command transport; durable work stays with the service when the caller disconnects. */
 export class CalendarSchedulerClient {
-  constructor(private readonly origin: string) {}
+  private readonly pollIntervalMs: number
+
+  constructor(
+    private readonly origin: string,
+    options?: { pollIntervalMs?: number },
+  ) {
+    this.pollIntervalMs = options?.pollIntervalMs ?? (process.env.NODE_ENV === 'test' ? 0 : DEFAULT_POLL_INTERVAL_MS)
+  }
 
   private async request<T>(route: string, body?: unknown, signal?: AbortSignal): Promise<T> {
     const timeout = AbortSignal.timeout(60_000)
@@ -82,7 +92,7 @@ export class CalendarSchedulerClient {
   async wait(job: CalendarJob, signal?: AbortSignal): Promise<CalendarJob> {
     const deadline = calendarInstant(instantNow()) + 360_000
     while ((job.state === 'creating' || job.state === 'updating') && calendarInstant(instantNow()) < deadline) {
-      await delay(500, undefined, { signal })
+      await delay(this.pollIntervalMs, undefined, { signal })
       job = await this.get(job.id, signal)
     }
     return job

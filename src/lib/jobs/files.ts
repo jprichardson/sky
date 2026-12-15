@@ -6,6 +6,13 @@ import { setTimeout as delay } from 'node:timers/promises'
 
 export const missing = (error: unknown): boolean => (error as NodeJS.ErrnoException)?.code === 'ENOENT'
 
+/** Production writes always fsync; tests skip fsync by default unless `{ sync: true }` is explicitly passed. */
+export function shouldSyncWrites(override?: boolean): boolean {
+  if (override !== undefined) return override
+  if (process.env.SKY_TEST_NO_FSYNC === '1') return false
+  return process.env.NODE_ENV !== 'test'
+}
+
 export function isProcessAlive(pid: number): boolean {
   try {
     process.kill(pid, 0)
@@ -25,13 +32,18 @@ export async function readJson<T>(file: string): Promise<T | null> {
 }
 
 /** Atomic: the file is whole or unchanged. `space` pretty-prints a file meant to be read, with a final newline. */
-export async function writeJson(file: string, value: unknown, space?: number): Promise<void> {
+export async function writeJson(
+  file: string,
+  value: unknown,
+  space?: number,
+  options?: { sync?: boolean },
+): Promise<void> {
   await mkdir(path.dirname(file), { recursive: true })
   const temporary = `${file}.${randomUUID()}.tmp`
   const handle = await open(temporary, 'wx', 0o600)
   try {
     await handle.writeFile(JSON.stringify(value, null, space) + (space ? '\n' : ''), 'utf8')
-    await handle.sync()
+    if (shouldSyncWrites(options?.sync)) await handle.sync()
     await handle.close()
     await rename(temporary, file)
   } finally {

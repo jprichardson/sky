@@ -18,18 +18,24 @@ export type ComposeProcessInput = {
 
 type PrepareCompose = (id: string, revision: string, draft: string, instruction: string) => Promise<OutboxRecord>
 
+type ComposeJob = Pick<ReturnType<typeof createProcessJob<ComposeProcessInput, OutboxRecord>>, 'start' | 'status'>
+
 export function createComposeProcess(
   config: typeof Config,
   env: Record<string, string>,
   store: OutboxStore,
   prepare: PrepareCompose,
-  options: { module?: string | URL } = {},
+  options: {
+    module?: string | URL
+    createJob?: (dir: string) => ComposeJob
+  } = {},
 ) {
   const directory = (id: string) => {
     if (!isOutboxItemId(id)) throw new OutboxError('Invalid Outbox item.', 404)
     return path.join(store.stateDir, 'compose-jobs', id)
   }
   const job = (id: string) =>
+    options.createJob?.(directory(id)) ??
     createProcessJob<ComposeProcessInput, OutboxRecord>({
       dir: directory(id),
       module: options.module ?? new URL('./composeWorker.ts', import.meta.url),

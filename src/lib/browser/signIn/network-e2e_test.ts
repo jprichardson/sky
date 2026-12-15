@@ -1,14 +1,53 @@
+import { afterAll } from 'bun:test'
 import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { createServer, type RequestListener } from 'node:http'
 import { createServer as createHttpsServer } from 'node:https'
 import { tmpdir } from 'node:os'
 import * as path from 'node:path'
-import { chromium, type Page } from 'playwright'
+import type { Page } from 'playwright'
 import { runCommand } from '#lib/sys/mod.ts'
 import { assert, test } from '#test'
-import { browserBinary } from '../mcp/browserDriver.ts'
+import { useSharedBrowser } from './e2eTestHelpers.ts'
 import { guardBrowserRequests } from './network.ts'
 import { LoginRedactor } from './redaction.ts'
+
+const getBrowser = useSharedBrowser(['--host-resolver-rules=MAP *.example 127.0.0.1', '--no-proxy-server'])
+
+let cachedTls: Promise<{ directory: string; key: Buffer; cert: Buffer }> | undefined
+afterAll(async () => {
+  const cert = await cachedTls?.catch(() => undefined)
+  cachedTls = undefined
+  if (cert) await rm(cert.directory, { recursive: true, force: true }).catch(() => {})
+})
+
+function sharedTls() {
+  return (cachedTls ??= (async () => {
+    const directory = await mkdtemp(path.join(tmpdir(), 'sky-redirect-tls-'))
+    const key = path.join(directory, 'key.pem')
+    const cert = path.join(directory, 'cert.pem')
+    const generated = await runCommand(
+      'openssl',
+      [
+        'req',
+        '-x509',
+        '-newkey',
+        'rsa:2048',
+        '-nodes',
+        '-keyout',
+        key,
+        '-out',
+        cert,
+        '-days',
+        '1',
+        '-subj',
+        '/CN=localhost',
+      ],
+      { timeout: 10000 },
+    )
+    if (!generated.success) throw new Error('Could not create synthetic TLS fixture')
+    return { directory, key: await readFile(key), cert: await readFile(cert) }
+  })())
+}
 
 const listen = async (handler: RequestListener) => {
   const server = createServer(handler)
@@ -19,30 +58,8 @@ const listen = async (handler: RequestListener) => {
 }
 
 async function tlsFixture() {
-  const directory = await mkdtemp(path.join(tmpdir(), 'sky-redirect-tls-'))
-  const key = path.join(directory, 'key.pem')
-  const cert = path.join(directory, 'cert.pem')
-  const generated = await runCommand(
-    'openssl',
-    [
-      'req',
-      '-x509',
-      '-newkey',
-      'rsa:2048',
-      '-nodes',
-      '-keyout',
-      key,
-      '-out',
-      cert,
-      '-days',
-      '1',
-      '-subj',
-      '/CN=localhost',
-    ],
-    { timeout: 10000 },
-  )
-  if (!generated.success) throw new Error('Could not create synthetic TLS fixture')
-  const tls = { key: await readFile(key), cert: await readFile(cert) }
+  const { key, cert } = await sharedTls()
+  const tls = { key, cert }
   const servers: ReturnType<typeof createHttpsServer>[] = []
   return {
     async start(handler: RequestListener) {
@@ -58,7 +75,6 @@ async function tlsFixture() {
         server.closeAllConnections()
         server.close()
       }
-      await rm(directory, { recursive: true, force: true })
     },
   }
 }
@@ -80,14 +96,11 @@ test(
     const origin = server.replace('127.0.0.1', 'login.atlas.example')
     api = server.replace('127.0.0.1', 'api.atlas.example')
     const unrelated = server.replace('127.0.0.1', 'other.example')
-    const browser = await chromium.launch({
-      executablePath: (await browserBinary()) ?? undefined,
-      headless: true,
-      args: ['--host-resolver-rules=MAP *.example 127.0.0.1', '--no-proxy-server'],
-    })
+    const browser = await getBrowser()
     try {
       for (const protocolOnly of [false, true]) {
-        const page = await browser.newPage({ ignoreHTTPSErrors: true })
+        const context = await browser.newContext({ ignoreHTTPSErrors: true })
+        const page = await context.newPage()
         page.setDefaultTimeout(5000)
         page.setDefaultNavigationTimeout(5000)
         let allowed = true
@@ -138,10 +151,9 @@ test(
             [`${new URL(api).host}/session`, `${new URL(api).host}/redirect`, `${new URL(origin).host}/redirect`],
           ],
         })
-        await page.close()
+        await context.close()
       }
     } finally {
-      await browser.close()
       await tls.close()
     }
   },
@@ -168,9 +180,10 @@ test('ordinary sign-ins follow HTTPS redirects without forwarding credentials', 
       '<h1>Atlas sign-in</h1><form method="post" action="/session"><input name="password"><button>Sign in</button></form>',
     )
   })
-  const browser = await chromium.launch({ executablePath: (await browserBinary()) ?? undefined, headless: true })
+  const browser = await getBrowser()
+  const context = await browser.newContext({ ignoreHTTPSErrors: true })
   try {
-    const page = await browser.newPage({ ignoreHTTPSErrors: true })
+    const page = await context.newPage()
     page.setDefaultTimeout(5000)
     page.setDefaultNavigationTimeout(5000)
     const redactor = new LoginRedactor()
@@ -235,7 +248,7 @@ test('ordinary sign-ins follow HTTPS redirects without forwarding credentials', 
       expected: [false, 0, false, 1],
     })
   } finally {
-    await browser.close()
+    await context.close()
     insecure.server.closeAllConnections()
     insecure.server.close()
     await tls.close()
@@ -260,9 +273,10 @@ test(
       else response.writeHead(200, { 'Content-Type': 'text/html' })
       response.end('<h1>Example site</h1>')
     })
-    const browser = await chromium.launch({ executablePath: (await browserBinary()) ?? undefined, headless: true })
+    const browser = await getBrowser()
+    const context = await browser.newContext()
     try {
-      const page = await browser.newPage()
+      const page = await context.newPage()
       await guardBrowserRequests(page, {
         origin: () => source.origin,
         containsLogin: (text) => text.includes(password) || text.includes(code),
@@ -297,7 +311,7 @@ test(
         expected: [false, false, false, 0, '/safe'],
       })
     } finally {
-      await browser.close()
+      await context.close()
       source.server.close()
       sink.server.close()
     }
@@ -308,62 +322,27 @@ test(
   'native SSO allows an assertion return but blocks password replay and unapproved redirect hops',
   { timeout: 30000 },
   async () => {
-    const directory = await mkdtemp(path.join(tmpdir(), 'sky-sso-tls-'))
-    const key = path.join(directory, 'test-key.pem')
-    const cert = path.join(directory, 'test-cert.pem')
-    const generated = await runCommand(
-      'openssl',
-      [
-        'req',
-        '-x509',
-        '-newkey',
-        'rsa:2048',
-        '-nodes',
-        '-keyout',
-        key,
-        '-out',
-        cert,
-        '-days',
-        '1',
-        '-subj',
-        '/CN=localhost',
-      ],
-      { timeout: 10000 },
-    )
-    if (!generated.success) throw new Error('Could not create synthetic TLS fixture')
-    const tls = { key: await readFile(key), cert: await readFile(cert) }
-    const servers: ReturnType<typeof createHttpsServer>[] = []
-    const start = async (handler: RequestListener) => {
-      const server = createHttpsServer(tls, handler)
-      servers.push(server)
-      await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
-      const address = server.address()
-      if (!address || typeof address === 'string') throw new Error('Missing TLS test address')
-      return `https://127.0.0.1:${address.port}`
-    }
+    const tls = await tlsFixture()
     let callbacks = 0
     let escaped = 0
-    const rp = await start((request, response) => {
+    const rp = await tls.start((request, response) => {
       if (request.url === '/callback') callbacks++
       response.end('<h1>Atlas</h1>')
     })
-    const sink = await start((_request, response) => {
+    const sink = await tls.start((_request, response) => {
       escaped++
       response.end('Unexpected')
     })
-    const provider = await start((request, response) => {
+    const provider = await tls.start((request, response) => {
       if (request.url === '/replay' || request.url === '/assertion')
         response.writeHead(307, { location: `${rp}/callback` })
       else if (request.url === '/detour') response.writeHead(302, { location: `${sink}/stolen` })
       response.end('<h1>Identity provider</h1>')
     })
-    const browser = await chromium.launch({
-      executablePath: (await browserBinary()) ?? undefined,
-      headless: true,
-      chromiumSandbox: true,
-    })
+    const browser = await getBrowser()
+    const context = await browser.newContext({ ignoreHTTPSErrors: true })
     try {
-      const page = await browser.newPage({ ignoreHTTPSErrors: true })
+      const page = await context.newPage()
       page.setDefaultTimeout(5000)
       page.setDefaultNavigationTimeout(5000)
       const password = 'mock-Sso-password-274!'
@@ -412,12 +391,8 @@ test(
         expected: [1, 0],
       })
     } finally {
-      await browser.close()
-      for (const server of servers) {
-        server.closeAllConnections()
-        server.close()
-      }
-      await rm(directory, { recursive: true, force: true })
+      await context.close()
+      await tls.close()
     }
   },
 )

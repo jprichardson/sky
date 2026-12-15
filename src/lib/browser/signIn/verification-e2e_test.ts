@@ -10,7 +10,10 @@ import {
 import { assert, test } from '#test'
 import { buildActionTable } from '../jev/table.ts'
 import { SignInBroker, type SignInBrokerOptions } from './broker.ts'
+import { useSharedBrowser } from './e2eTestHelpers.ts'
 import { PrivateBrowserSession } from './session.ts'
+
+const getBrowser = useSharedBrowser()
 
 const ORIGIN = 'https://atlas.example'
 const USERNAME = 'jane@example.com'
@@ -91,6 +94,7 @@ async function fixture(
     filesDir: dir,
     profileDir: path.join(root, 'profile'),
     headless: true,
+    sharedBrowser: await getBrowser(),
     broker: new SignInBroker(options),
     prepare: async (created) => {
       page = created

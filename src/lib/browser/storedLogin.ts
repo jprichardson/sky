@@ -51,6 +51,10 @@ export interface StoredLoginOptions {
   timeoutMs?: number
   /** How long an invisible bot check gets to pass on its own. */
   verificationWaitMs?: number
+  /** Polling interval between checks; defaults to 500ms in production. */
+  pollMs?: number
+  /** Settle pause after leaving the login page; defaults to 1500ms in production. */
+  settleMs?: number
 }
 
 /** A tab owned by this integration, optionally attached through the person's browser extension. */
@@ -245,7 +249,7 @@ export async function signInWithStoredLogin(
           if (!passed) {
             if (!(await controls.current()))
               return outcome('needs_person', 'The sign-in page changed while waiting for the site’s check.')
-            await delay(500)
+            await delay(options.pollMs ?? 500)
           }
         }
         if (!passed) return outcome('needs_person', 'The site wants a person to pass its check before signing in.')
@@ -264,7 +268,7 @@ export async function signInWithStoredLogin(
 
   const deadline = performance.now() + (options.timeoutMs ?? ANSWER_WAIT_MS)
   while (performance.now() < deadline) {
-    await delay(500)
+    await delay(options.pollMs ?? 500)
     if (page.isClosed()) return outcome('unavailable', 'The browser closed during the sign-in.')
     if (!onLoginPage()) {
       let url: URL | undefined
@@ -275,7 +279,7 @@ export async function signInWithStoredLogin(
       }
       if (url && url.origin !== origin)
         return outcome('unavailable', 'The site left its own address during the sign-in.')
-      await delay(SETTLE_MS)
+      await delay(options.settleMs ?? SETTLE_MS)
       return (await options.signedIn())
         ? outcome('signed_in', 'Signed in with the stored login.')
         : outcome('unavailable', 'The site moved on from the sign-in page, but no session followed.')

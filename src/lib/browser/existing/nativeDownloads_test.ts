@@ -31,6 +31,7 @@ async function capture(directories: string | string[] = []) {
       return work
     },
     timeoutMs: 50,
+    pollMs: 5,
   })
   downloads.attach(events as unknown as PageProtocol)
   return {

@@ -6,7 +6,10 @@ import { matchesLoginOrigin } from '#lib/credentials/login.ts'
 import { SensitiveValue } from '#lib/credentials/SensitiveValue.ts'
 import { assert, test } from '#test'
 import { SignInBroker, type SignInBrokerOptions } from './broker.ts'
+import { useSharedBrowser } from './e2eTestHelpers.ts'
 import { PrivateBrowserSession } from './session.ts'
+
+const getBrowser = useSharedBrowser()
 
 const USERNAME = 'jane@example.com'
 const PASSWORD = 'mock-Atlas-scripted-password'
@@ -60,6 +63,7 @@ async function fixture(
     filesDir: path.join(root, 'files'),
     profileDir: path.join(root, 'profile'),
     headless: true,
+    sharedBrowser: await getBrowser(),
     broker: new SignInBroker(options),
     prepare: async (created) => {
       page = created

@@ -2,9 +2,10 @@ import { createHash, randomUUID } from 'node:crypto'
 import { lstat, mkdir, open, readFile, readlink, rename, stat, symlink, unlink } from 'node:fs/promises'
 import * as path from 'node:path'
 import process from 'node:process'
-import { withProcessLock } from '#lib/jobs/files.ts'
+import { shouldSyncWrites, withProcessLock } from '#lib/jobs/files.ts'
 import { OutboxError } from './types.ts'
 
+export { shouldSyncWrites }
 export const hash = (value: string | Uint8Array): string => createHash('sha256').update(value).digest('hex')
 export const missing = (error: unknown): boolean => (error as NodeJS.ErrnoException)?.code === 'ENOENT'
 
@@ -17,13 +18,13 @@ export async function readOptional(file: string): Promise<string | undefined> {
   }
 }
 
-export async function atomicWrite(file: string, content: string): Promise<void> {
+export async function atomicWrite(file: string, content: string, options?: { sync?: boolean }): Promise<void> {
   await mkdir(path.dirname(file), { recursive: true })
   const temp = `${file}.${randomUUID()}.tmp`
   const handle = await open(temp, 'wx', 0o600)
   try {
     await handle.writeFile(content, 'utf8')
-    await handle.sync()
+    if (shouldSyncWrites(options?.sync)) await handle.sync()
     await handle.close()
     await rename(temp, file)
   } finally {

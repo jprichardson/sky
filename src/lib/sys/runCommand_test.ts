@@ -1,5 +1,5 @@
 import { assert, test } from '#test'
-import { runCommand } from './command.ts'
+import { runCommand, runCommandJSON } from './command.ts'
 
 test('runCommand - cancellation and timeout stop a long-running child', async () => {
   const cancelled = await runCommand('sleep', ['10'], { signal: AbortSignal.timeout(50), killSignal: 'SIGINT' })
@@ -171,5 +171,20 @@ test('runCommand - a command that never starts reports why', async () => {
     should: 'carry the spawn failure in stderr rather than an empty string',
     actual: result.stderr.includes('definitely-missing-binary-xyz'),
     expected: true,
+  })
+})
+
+test('runCommandJSON - parses JSON outputs and returns null on invalid JSON or failed commands', async () => {
+  assert({
+    given: 'valid JSON values, invalid JSON, and a nonexistent command',
+    should: 'parse valid JSON and return null for invalid output or failures',
+    actual: [
+      await runCommandJSON('echo', ['{"key":"value"}']),
+      await runCommandJSON('echo', ['[1,2,3]']),
+      await runCommandJSON('echo', ['{"nested":{"a":1}}']),
+      await runCommandJSON('echo', ['not json']),
+      await runCommandJSON('zzz_nonexistent_command_12345'),
+    ],
+    expected: [{ key: 'value' }, [1, 2, 3], { nested: { a: 1 } }, null, null],
   })
 })

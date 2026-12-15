@@ -1,6 +1,6 @@
 ---
 created: 2026-09-25
-updated: 2026-11-25
+updated: 2026-12-14
 ---
 
 # Sky's browser
@@ -89,7 +89,7 @@ contents before organizing them; an empty task folder proves nothing about the r
 of the disk.
 
 Changing the pinned Playwright version requires the opt-in
-`existing/connection-e2e_test.ts` against an unpacked official extension. It uses
+`existing/connection-e2e.manual.ts` against an unpacked official extension. It uses
 only temporary profiles and synthetic sessions/documents, verifying reconnect,
 PDF collection, upload restrictions, redirect blocking, and cancellation without
 quitting the original browser. The installed extension and Brave must remain

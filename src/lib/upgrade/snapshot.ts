@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { constants } from 'node:fs'
 import { chmod, copyFile, link, lstat, mkdir, open, rename, unlink } from 'node:fs/promises'
 import * as path from 'node:path'
-import { missing, readJson, writeJson } from '#lib/jobs/files.ts'
+import { missing, readJson, shouldSyncWrites, writeJson } from '#lib/jobs/files.ts'
 import type { Range } from './discovery.ts'
 import { gitText } from './git.ts'
 import { fingerprint, hashFile, location, NotebookChanged, notebookPaths, scan, type Edit } from './notebook.ts'
@@ -31,11 +31,13 @@ export const latest = async (install: Installation) =>
 
 async function saveCopy(source: string, dest: string, hash: string) {
   await copyFile(source, dest, constants.COPYFILE_EXCL | constants.COPYFILE_FICLONE)
-  const handle = await open(dest, 'r')
-  try {
-    await handle.sync()
-  } finally {
-    await handle.close()
+  if (shouldSyncWrites()) {
+    const handle = await open(dest, 'r')
+    try {
+      await handle.sync()
+    } finally {
+      await handle.close()
+    }
   }
   if ((await hashFile(dest)) !== hash)
     throw new Error('The recovery copy does not match its source. Run sky upgrade:plan again.')

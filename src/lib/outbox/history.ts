@@ -13,6 +13,10 @@ import type { Conversation } from './types.ts'
 // assuming that a file count or a number of hours bounds the model input.
 export const HISTORY_SOURCE_CHARS = 60_000
 const PART_CHARS = 12_000
+export interface HistoryLimits {
+  maxChars?: number
+  partChars?: number
+}
 const PROMPT = new URL('./prompts/history.prompt.md', import.meta.url).pathname
 const HistoryNotes = z.object({
   notes: z.string().trim().min(1).max(12_000),
@@ -56,7 +60,9 @@ function safeEnd(text: string, end: number): number {
 }
 
 /** Every source character survives in an excerpt; only model inputs are split. */
-export function conversationChunks(conversation: Conversation): Excerpt[][] {
+export function conversationChunks(conversation: Conversation, limits?: HistoryLimits): Excerpt[][] {
+  const maxChars = limits?.maxChars ?? HISTORY_SOURCE_CHARS
+  const partChars = limits?.partChars ?? PART_CHARS
   const excerpts: { time: string; source: Excerpt }[] = []
   for (const source of conversation.sources) {
     const headings = markers(source, conversation.medium)
@@ -67,10 +73,10 @@ export function conversationChunks(conversation: Conversation): Excerpt[][] {
       const stop = sections[index + 1]?.start ?? source.body.length
       let start = section.start
       do {
-        let end = Math.min(start + PART_CHARS, stop)
+        let end = Math.min(start + partChars, stop)
         if (end < stop) {
           const newline = source.body.lastIndexOf('\n', end - 1)
-          if (newline > start + PART_CHARS / 2) end = newline + 1
+          if (newline > start + partChars / 2) end = newline + 1
         }
         end = safeEnd(source.body, end)
         const excerpt = (): Excerpt => ({
@@ -93,7 +99,7 @@ export function conversationChunks(conversation: Conversation): Excerpt[][] {
           ...(section.heading ? { heading: section.heading } : {}),
         })
         let part = excerpt()
-        while (JSON.stringify([part]).length > HISTORY_SOURCE_CHARS) {
+        while (JSON.stringify([part]).length > maxChars) {
           const next = safeEnd(source.body, start + Math.floor((end - start) / 2))
           if (next <= start) throw new Error('Saved message metadata is too large to read in a history chunk.')
           end = next
@@ -117,7 +123,7 @@ export function conversationChunks(conversation: Conversation): Excerpt[][] {
   let size = 2
   for (const { source } of excerpts) {
     const length = JSON.stringify(source).length
-    if (size + length + (chunk.length ? 1 : 0) > HISTORY_SOURCE_CHARS) {
+    if (size + length + (chunk.length ? 1 : 0) > maxChars) {
       chunks.push(chunk)
       chunk = []
       size = 2
@@ -134,12 +140,14 @@ export async function prepareConversationHistory(
   conversation: Conversation,
   context: Record<string, unknown>,
   model: () => ResolvedModel = outboxModel,
+  limits?: HistoryLimits,
 ): Promise<{
   conversation: Conversation
   history?: Notes & { summarizedParts: number; totalParts: number }
 }> {
-  if (JSON.stringify(conversation.sources).length <= HISTORY_SOURCE_CHARS) return { conversation }
-  const chunks = conversationChunks(conversation)
+  const maxChars = limits?.maxChars ?? HISTORY_SOURCE_CHARS
+  if (JSON.stringify(conversation.sources).length <= maxChars) return { conversation }
+  const chunks = conversationChunks(conversation, limits)
   const instructions = renderPromptFile(await readPromptFile(PROMPT), PROMPT, {}).output
   let previous: Notes = { notes: '', evidence: [] }
   for (let index = 0; index < chunks.length - 1; index++) {

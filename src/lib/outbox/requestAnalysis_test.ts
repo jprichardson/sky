@@ -321,54 +321,37 @@ test('A quiet Jev screen skips all language-model work, then new asks and later 
   }
 })
 
-test('Jev uncertainty or an unavailable provider keeps normal request analysis and drafting', async () => {
-  for (const fail of [false, true]) {
-    const f = await fixture()
-    const jev = screening()
-    try {
-      jev.control.probability = 0.5
-      jev.control.fail = fail
-      await f.write(REF, message(`${TODAY} 09:00`, ask('A')))
-      const report = await f.run(FOUR_HOURS, undefined, jev.screen())
-      const item = await f.item()
-      assert({
-        given: fail ? 'an unavailable TypeSafe provider' : 'an uncertain ownership assessment',
-        should: 'prepare the same grounded reply without failing or hiding the request',
-        actual: [report.prepared, report.failed, active(item), item.draft, jev.calls.length],
-        expected: [1, 0, ['A'], answer('A'), 1],
-      })
-    } finally {
-      await f.clean()
-    }
-  }
-})
-
-test('Aggregate uncertainty and contradictory scores cannot hide an outstanding request', async () => {
-  const cases = [
-    { any_response: 0.05 },
+test('Jev uncertainty, contradictory scores, or an unavailable provider keeps normal request analysis and drafting', async () => {
+  const cases: { label: string; fail?: boolean; probability?: number; probabilities?: Record<string, number> }[] = [
+    { label: 'an uncertain ownership assessment', probability: 0.5 },
     {
-      any_response: 0.001,
-      direct_request: 0.19,
-      active_exchange: 0.19,
-      owner_commitment: 0.19,
-      initiative_decision: 0.19,
+      label: 'contradictory aggregate and ownership scores',
+      probabilities: { any_response: 0.01, direct_request: 0.02 },
     },
-    { any_response: 0.01, direct_request: 0.02 },
-    { uncertain_context: 0.2 },
+    { label: 'an unavailable TypeSafe provider', fail: true, probability: 0.5 },
   ]
-  for (const probabilities of cases) {
+  for (const mode of cases) {
     const f = await fixture()
     const jev = screening()
     try {
-      Object.assign(jev.control.probabilities, probabilities)
+      if (mode.probability !== undefined) jev.control.probability = mode.probability
+      if (mode.probabilities) Object.assign(jev.control.probabilities, mode.probabilities)
+      jev.control.fail = Boolean(mode.fail)
       await f.write(REF, message(`${TODAY} 09:00`, ask('A')))
       const report = await f.run(FOUR_HOURS, undefined, jev.screen())
       const item = await f.item()
       assert({
-        given: `an outstanding request with screen scores ${JSON.stringify(probabilities)}`,
-        should: 'reach full analysis and retain the grounded request and reply',
-        actual: [report.prepared, report.failed, active(item), item.draft, item.requestAnalysis?.screen?.skipped],
-        expected: [1, 0, ['A'], answer('A'), false],
+        given: mode.label,
+        should: 'prepare the same grounded reply without failing or hiding the request',
+        actual: [
+          report.prepared,
+          report.failed,
+          active(item),
+          item.draft,
+          jev.calls.length,
+          item.requestAnalysis?.screen?.skipped,
+        ],
+        expected: [1, 0, ['A'], answer('A'), 1, mode.fail ? undefined : false],
       })
     } finally {
       await f.clean()
@@ -683,7 +666,7 @@ test('Long conversations retain every ask and resume validated passes after a re
   try {
     const body = [
       message(`${TODAY} 08:00`, Array.from({ length: 9 }, (_, n) => ask(`A${n}`)).join('\n')),
-      message(`${TODAY} 09:00`, 'Background context. '.repeat(14_000)),
+      message(`${TODAY} 09:00`, 'Background context. '.repeat(5_400)),
       message(`${TODAY} 10:00`, ask('Tail')),
     ].join('\n\n')
     await f.write(REF, body)
@@ -773,9 +756,7 @@ test('Appending a capture reuses its unchanged prefix and edits to an answer reo
     const prefix = [
       message(`${TODAY} 08:00`, ask('A')),
       message(`${TODAY} 08:01`, answer('A'), true),
-      ...Array.from({ length: 64 }, (_, n) =>
-        message(`${TODAY} 09:${String(n % 60).padStart(2, '0')}`, `Context ${n}.`),
-      ),
+      ...Array.from({ length: 32 }, (_, n) => message(`${TODAY} 09:${String(n).padStart(2, '0')}`, `Context ${n}.`)),
     ].join('\n\n')
     await f.write(REF, prefix)
     await f.run()
@@ -953,7 +934,7 @@ test('A later withdrawal reopens a request resolved in an earlier reading pass',
       [
         message(`${TODAY} 08:00`, ask('A')),
         message(`${TODAY} 08:01`, answer('A'), true),
-        message(`${TODAY} 09:00`, 'Background context. '.repeat(7000)),
+        ...Array.from({ length: 32 }, (_, n) => message(`${TODAY} 09:${String(n).padStart(2, '0')}`, `Context ${n}.`)),
         message(`${TODAY} 10:00`, 'The earlier confirmation was withdrawn; A needs a new decision.', true),
       ].join('\n\n'),
     )

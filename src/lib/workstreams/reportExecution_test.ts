@@ -4,11 +4,18 @@ import * as path from 'node:path'
 import { SavedMessages } from '#lib/outbox/sources.ts'
 import { OutboxStore } from '#lib/outbox/store.ts'
 import { assert, test } from '#test'
-import { createReportDelivery } from './delivery.ts'
+import {
+  createReportDelivery,
+  type DispatchReportInput,
+  type ReportDeliveryGrant,
+  type ReportDeliveryRecord,
+} from './delivery.ts'
 import { createWorkstreamOutbox } from './outbox.ts'
-import { runWorkstream } from './runner.ts'
+import { runWorkstream, type RunWorkstreamOptions } from './runner.ts'
 import { WorkstreamStore } from './store.ts'
-import { ReportingSchema, SkySchema } from './types.ts'
+import { ReportingSchema, SkySchema, type WorkstreamSource } from './types.ts'
+
+const NOW = '2025-03-15 09:00'
 
 async function fixture(
   run: (input: {
@@ -21,7 +28,7 @@ async function fixture(
 ) {
   const root = await mkdtemp(path.join(tmpdir(), 'sky-report-execution-'))
   try {
-    let now = '2025-03-15 09:00'
+    let now = NOW
     const store = new WorkstreamStore(path.join(root, 'workstreams'), path.join(root, 'state'), root)
     const outboxStore = new OutboxStore(path.join(root, 'outbox'), path.join(root, 'outbox-state'))
     const sources = new SavedMessages(root, { Slack: [], Email: [] })
@@ -84,6 +91,93 @@ async function fixture(
   }
 }
 
+async function coverageFixture(run: (input: { root: string; store: WorkstreamStore }) => Promise<void>) {
+  const root = await mkdtemp(path.join(tmpdir(), 'sky-report-coverage-'))
+  try {
+    await run({ root, store: new WorkstreamStore(path.join(root, 'workstreams'), path.join(root, 'state'), root) })
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+}
+
+async function numberedSources(root: string, count: number, prefix: string): Promise<WorkstreamSource[]> {
+  const sources: WorkstreamSource[] = []
+  for (let index = 0; index < count; index++) {
+    const id = `source-${index}`
+    await writeFile(path.join(root, `${id}.md`), `${prefix} ${index}.`)
+    sources.push({ id, path: `${id}.md`, label: id, sensitive: false })
+  }
+  return sources
+}
+
+async function createCoverageWorkstream(
+  store: WorkstreamStore,
+  sources: WorkstreamSource[],
+  permittedSourceIds: string[],
+) {
+  const work = await store.create(
+    {
+      title: 'Atlas launch',
+      sources,
+      reporting: [
+        ReportingSchema.parse({
+          id: 'team',
+          audience: 'Launch team',
+          medium: 'email',
+          permittedSourceIds,
+        }),
+      ],
+    },
+    NOW,
+  )
+  return store.configureSky(work.id, SkySchema.parse({ mode: 'drive' }), work.revision)
+}
+
+function observedDelivery(observed: DispatchReportInput[]): NonNullable<RunWorkstreamOptions['reportDelivery']> {
+  return {
+    grant: async (workstreamId, reportingId): Promise<ReportDeliveryGrant> => ({
+      workstreamId,
+      reportingId,
+      mode: 'review',
+      target: { medium: 'email', account: 'owner@example.com', to: ['jane@example.com'] },
+      maxPerDay: 1,
+      revision: 'permission',
+      scopeVersion: 'policy',
+      scopeCurrent: true,
+      updated: NOW,
+    }),
+    // This test double observes the runner's deterministic coverage checks independently of provider I/O.
+    sourceVersions: async (work, policy) =>
+      Object.fromEntries(
+        work.sources
+          .filter((source) => policy.permittedSourceIds.includes(source.id))
+          .map((source) => [source.id, 'snapshot']),
+      ),
+    reconcilePending: async () => [],
+    dispatch: async (input): Promise<ReportDeliveryRecord> => {
+      observed.push(input)
+      return {
+        id: input.artifactId,
+        workstreamId: input.workstreamId,
+        reportingId: input.reportingId,
+        artifactId: input.artifactId,
+        activityId: 'report-activity',
+        status: 'review',
+        created: NOW,
+        updated: NOW,
+        title: 'Atlas update',
+        body: 'Prepared report',
+        artifactVersion: 'artifact',
+        policyVersion: 'policy',
+        sourceVersions: input.expectedSourceVersions ?? {},
+        attachments: [],
+        blockers: input.missingInputs ?? [],
+        revision: 'delivery',
+      }
+    },
+  }
+}
+
 test('scheduled reporting delivers recurring audience updates and preserves provider receipts', async () => {
   await fixture(async ({ store, delivery, id, sent, clock }) => {
     let reports = 0
@@ -94,7 +188,7 @@ test('scheduled reporting delivers recurring audience updates and preserves prov
     const first = await runWorkstream({
       store,
       id,
-      now: '2025-03-15 09:00',
+      now: NOW,
       trigger: 'scheduled',
       reportDelivery: delivery,
       report,
@@ -151,7 +245,7 @@ test('a persisted report resumes delivery after a gap between artifact commit an
     await runWorkstream({
       store,
       id,
-      now: '2025-03-15 09:00',
+      now: NOW,
       trigger: 'scheduled',
       reportDelivery: interrupted,
       report,
@@ -196,7 +290,7 @@ test('new recording and presentation links let the owner regenerate and deliver 
     await runWorkstream({
       store,
       id,
-      now: '2025-03-15 09:00',
+      now: NOW,
       trigger: 'scheduled',
       reportDelivery: delivery,
       report: async () => ({
@@ -259,3 +353,95 @@ test('new recording and presentation links let the owner regenerate and deliver 
     })
   })
 })
+
+test('an audience source after the general twenty-source window still reaches the reporting model', async () =>
+  coverageFixture(async ({ root, store }) => {
+    const sources = await numberedSources(root, 22, 'Atlas context')
+    const work = await createCoverageWorkstream(store, sources, ['source-21'])
+    const dispatched: DispatchReportInput[] = []
+    let supplied: { id: string; content: string }[] = []
+    const result = await runWorkstream({
+      store,
+      id: work.id,
+      now: NOW,
+      trigger: 'scheduled',
+      reportDelivery: observedDelivery(dispatched),
+      report: async (context) => {
+        supplied = context.sources as typeof supplied
+        return { title: 'Atlas update', body: 'Atlas context 21.', missingInputs: [] }
+      },
+    })
+    assert({
+      given: 'an audience selecting only the twenty-second general workstream source',
+      should:
+        'apply audience selection before context limits and supply that actual source without missing-context blockers',
+      actual: [result.status, supplied.map((source) => source.id), supplied[0]?.content, dispatched[0]?.missingInputs],
+      expected: ['completed', ['source-21'], 'Atlas context 21.', []],
+    })
+  }))
+
+test('report source truncation and unavailable content create deterministic factual blockers', async () =>
+  coverageFixture(async ({ root, store }) => {
+    await writeFile(path.join(root, 'long.md'), 'Atlas context. '.repeat(1500))
+    const work = await createCoverageWorkstream(
+      store,
+      [
+        { id: 'long', path: 'long.md', label: 'Long brief', sensitive: false },
+        { id: 'missing', path: 'missing.md', label: 'Missing brief', sensitive: false },
+      ],
+      ['long', 'missing'],
+    )
+    const dispatched: DispatchReportInput[] = []
+    const result = await runWorkstream({
+      store,
+      id: work.id,
+      now: NOW,
+      trigger: 'scheduled',
+      reportDelivery: observedDelivery(dispatched),
+      report: async () => ({
+        title: 'Atlas update',
+        body: 'The model omitted its own missing-input warnings.',
+        missingInputs: [],
+      }),
+    })
+    const artifact = await store.readArtifact(work.id, result.artifactIds[0])
+    assert({
+      given: 'a model that claims no missing inputs despite truncated and unavailable selected sources',
+      should: 'persist independent missing-context blockers in the artifact and pass them to delivery',
+      actual: [
+        result.status,
+        dispatched[0]?.missingInputs?.some((value) => value.includes('Long brief') && value.includes('incomplete')),
+        dispatched[0]?.missingInputs?.some((value) => value.includes('Missing brief') && value.includes('unavailable')),
+        artifact.content.includes('Inputs still needed'),
+      ],
+      expected: ['completed', true, true, true],
+    })
+  }))
+
+test('more than twenty audience-selected sources retain omitted-source blockers', async () =>
+  coverageFixture(async ({ root, store }) => {
+    const sources = await numberedSources(root, 21, 'Atlas source')
+    const work = await createCoverageWorkstream(
+      store,
+      sources,
+      sources.map((source) => source.id),
+    )
+    const dispatched: DispatchReportInput[] = []
+    const result = await runWorkstream({
+      store,
+      id: work.id,
+      now: NOW,
+      trigger: 'scheduled',
+      reportDelivery: observedDelivery(dispatched),
+      report: async () => ({ title: 'Atlas update', body: 'Prepared from the supplied context.', missingInputs: [] }),
+    })
+    assert({
+      given: 'an audience selecting more sources than one reporting model can receive',
+      should: 'retain an explicit blocker for the omitted selected source',
+      actual: [
+        result.status,
+        dispatched[0]?.missingInputs?.some((value) => value.includes('source-20') && value.includes('context limit')),
+      ],
+      expected: ['completed', true],
+    })
+  }))

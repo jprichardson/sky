@@ -1,7 +1,10 @@
-import { spawn, type ChildProcess } from 'node:child_process'
+import { execFileSync, spawn, type ChildProcess } from 'node:child_process'
 import { once } from 'node:events'
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
+import { rmSync } from 'node:fs'
+import { cp, mkdir, mkdtemp, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import * as path from 'node:path'
+import process from 'node:process'
 import { setTimeout as delay } from 'node:timers/promises'
 import { readJson, writeJson } from '#lib/jobs/files.ts'
 import { runCommand } from '#lib/sys/mod.ts'
@@ -15,12 +18,12 @@ import { advance, fixture, note, problem, source, type Fixture } from './fixture
 import { closeGate, participate, participants, paused, pausePath } from './gate.ts'
 import { gitText } from './git.ts'
 import { scan } from './notebook.ts'
-import { rehearse } from './plan.ts'
+import { rehearse, type UpgradePlan } from './plan.ts'
 import { parsedRecord } from './probe.ts'
 import { prepareRescue, rescueFile } from './safety.ts'
 import { clock, nextPoll, tick, schedulerTools, interaction, type SchedulerTools } from './schedule.ts'
 import { snapshot, snapshotDir } from './snapshot.ts'
-import { checkpoint, recordCheckpoint, setPolicy } from './state.ts'
+import { checkpoint, installation, recordCheckpoint, setPolicy } from './state.ts'
 import { history, report, status } from './status.ts'
 import { applySnapshot, journal, reconcile } from './transaction.ts'
 
@@ -231,12 +234,8 @@ test(
   },
 )
 
-async function setup({ origin, base, install }: Fixture) {
-  const target = await advance(origin, source('habits'), 'Update', base)
-  await note(install.notebook, oldName, body)
-  await note(install.notebook, 'other.md', 'More')
-  await recordCheckpoint(install, base)
-  const tools: EngineTools = {
+function makeTools(): EngineTools {
+  return {
     ci: async (_code, sha, options) => ciResult('passed', sha, options?.gate),
     model: async (stage) =>
       stage === 'inspect'
@@ -269,12 +268,83 @@ async function setup({ origin, base, install }: Fixture) {
         ),
     },
   }
-  // These are dependency caches, just as in a real checkout.
-  await writeFile(path.join(install.code, '.git/info/exclude'), 'node_modules/\n')
-  await note(install.code, 'src/node_modules/previous', 'old')
-  const plan = await manual(install, { action: 'plan' }, tools)
-  if (!plan) throw new Error('Missing plan')
-  return { tools, plan, target }
+}
+
+interface SetupTemplate {
+  root: string
+  origin: string
+  code: string
+  notebook: string
+  state: string
+  target: string
+  plan: UpgradePlan
+}
+
+let cachedSetup: Promise<SetupTemplate> | undefined
+let setupTemplateRoot: string | undefined
+
+function getSetupTemplate(): Promise<SetupTemplate> {
+  return (cachedSetup ??= (async () => {
+    const root = await realpath(await mkdtemp(path.join(tmpdir(), 'sky-upgrade-setup-template-')))
+    setupTemplateRoot = root
+    process.once('exit', () => {
+      if (setupTemplateRoot) rmSync(setupTemplateRoot, { recursive: true, force: true })
+    })
+    const origin = path.join(root, 'origin')
+    const install = installation(path.join(root, 'app'), path.join(root, 'book'), path.join(root, 'home'), false)
+    await fixture(async (baseFixture) => {
+      await Promise.all([
+        mkdir(install.notebook, { recursive: true }),
+        mkdir(install.home, { recursive: true }),
+        cp(baseFixture.origin, origin, { recursive: true }),
+        cp(baseFixture.install.code, install.code, { recursive: true }),
+      ])
+      const gitConfig = path.join(install.code, '.git', 'config')
+      await writeFile(gitConfig, (await readFile(gitConfig, 'utf8')).replaceAll(baseFixture.origin, origin))
+      execFileSync('git', ['-C', install.code, 'update-index', '-q', '--refresh'])
+      const target = await advance(origin, source('habits'), 'Update', baseFixture.base)
+      await note(install.notebook, oldName, body)
+      await note(install.notebook, 'other.md', 'More')
+      await recordCheckpoint(install, baseFixture.base)
+      // These are dependency caches, just as in a real checkout.
+      await writeFile(path.join(install.code, '.git/info/exclude'), 'node_modules/\n')
+      await note(install.code, 'src/node_modules/previous', 'old')
+      const plan = await manual(install, { action: 'plan' }, makeTools())
+      if (!plan) throw new Error('Missing plan')
+      cachedSetupData = {
+        root,
+        origin,
+        code: install.code,
+        notebook: install.notebook,
+        state: install.state,
+        target,
+        plan,
+      }
+    })
+    return cachedSetupData!
+  })())
+}
+let cachedSetupData: SetupTemplate | undefined
+
+async function setup({ origin, install }: Fixture) {
+  const template = await getSetupTemplate()
+  await Promise.all([
+    rm(origin, { recursive: true, force: true }),
+    rm(install.code, { recursive: true, force: true }),
+    rm(install.notebook, { recursive: true, force: true }),
+    rm(install.state, { recursive: true, force: true }),
+  ])
+  await mkdir(path.dirname(install.state), { recursive: true })
+  await Promise.all([
+    cp(template.origin, origin, { recursive: true }),
+    cp(template.code, install.code, { recursive: true }),
+    cp(template.notebook, install.notebook, { recursive: true }),
+    cp(template.state, install.state, { recursive: true }),
+  ])
+  const gitConfig = path.join(install.code, '.git', 'config')
+  await writeFile(gitConfig, (await readFile(gitConfig, 'utf8')).replaceAll(template.origin, origin))
+  execFileSync('git', ['-C', install.code, 'update-index', '-q', '--refresh'])
+  return { tools: makeTools(), plan: structuredClone(template.plan), target: template.target }
 }
 
 test(

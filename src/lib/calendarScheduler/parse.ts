@@ -5,7 +5,7 @@ import type { CalendarDraft, CalendarContact } from '#lib/calendarScheduler/type
 import { aiModelByProfile } from '#shared/ai/models.ts'
 import { calendarNow, PlainDate, type PlainDateTime } from '#universal/dates/nbdt/mod.ts'
 
-const schema = z.object({
+export const parseMeetingSchema = z.object({
   title: z.string(),
   date: z
     .string()
@@ -93,7 +93,7 @@ export async function parseMeeting(
 ): Promise<CalendarDraft> {
   const { output } = await generateText({
     ...aiModelByProfile('default-cerebras-qwen-3.8'),
-    output: Output.object({ schema }),
+    output: Output.object({ schema: parseMeetingSchema }),
     abortSignal: signal ? AbortSignal.any([signal, AbortSignal.timeout(30_000)]) : AbortSignal.timeout(30_000),
     instructions: `Interpret a request for ONE calendar event or ONE recurring series, for a human to review before creating it. Events can be solo time blocks or meetings with guests, with optional Zoom conferencing. The user is still typing: extract the details available so far, leave an unfinished time blank, and never invent the rest of an unfinished name. Keep explanations brief.
 Current civil date and time: ${now.toString()} ${timezone} (${now.plainDate.dayLong}). This is the real calendar, not the notebook's open day.

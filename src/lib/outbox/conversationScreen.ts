@@ -48,6 +48,7 @@ export function createConversationScreen(
     initiatives?: OwnerInitiative[]
     today: string
     sink?: (record: AIUsageRecord) => void | Promise<void>
+    timeoutMs?: number
   },
 ): ConversationScreen {
   const initiatives = options.initiatives ?? []
@@ -161,7 +162,7 @@ export function createConversationScreen(
         try {
           const result = await model.ask(
             { state, questions: await questions },
-            { timeout: SCREEN_TIMEOUT_MS, retry: { maxRetries: 0 }, sink: options.sink },
+            { timeout: options.timeoutMs ?? SCREEN_TIMEOUT_MS, retry: { maxRetries: 0 }, sink: options.sink },
           )
           const answers = Answers.parse(result.answers)
           receipt = Receipt.parse({
