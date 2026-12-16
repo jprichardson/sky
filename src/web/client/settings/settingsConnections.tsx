@@ -26,6 +26,7 @@ import { connectionHref } from './settingsRoutes.ts'
 interface GoogleAccountRow {
   email: string
   sending?: boolean
+  trash?: boolean
   grants: string[]
   /** What it should cover but does not — a box left unticked */
   missing: string[]
@@ -134,11 +135,11 @@ export function useConnections() {
     void reload()
   }, [reload])
 
-  const gmailPermissionChanged = (email: string, enabled: boolean) => {
+  const gmailPermissionChanged = (email: string, key: 'sending' | 'trash', enabled: boolean) => {
     setData((current) => {
       if (!current) return current
       const accounts = current.google.accounts.map((account) =>
-        account.email === email ? { ...account, sending: enabled } : account,
+        account.email === email ? { ...account, [key]: enabled } : account,
       )
       return { ...current, google: { ...current.google, accounts } }
     })

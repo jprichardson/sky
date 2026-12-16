@@ -141,7 +141,8 @@ Pages:
   reads on every pass. Left out this week, the last block of the 2026-10-16
   mock, still waits for something to count.
 - **Connections → Google** — `/settings/connections/google`
-  includes the Calendar classification switch; see the
+  has a separate [Gmail Trash permission](../../../../commands/all/google/email/docs/README.md) for each Mail connection.
+  It also includes the Calendar classification switch. See the
   [classification contract](../../../../lib/calendarClassification/docs/README.md).
   (`web/client/settings/settingsGoogle.tsx`; routes under `/google/…` in
   `connections.ts`). Connect shows what the person agrees to, then Sky

@@ -25,7 +25,7 @@ import {
   startLoopback,
 } from '#lib/google/mod.ts'
 import type { CloudSetupState, SetupPhaseKey } from '#lib/google/mod.ts'
-import { SendPermissions } from '#lib/messaging/permissions.ts'
+import { GmailTrashPermissions, SendPermissions } from '#lib/messaging/permissions.ts'
 import type { SecretsProvider } from '#lib/secrets/SecretsProvider.ts'
 
 const params = {
@@ -115,6 +115,7 @@ export default class GoogleAuthTask extends Command {
         if (err instanceof AccountResolutionError) return CommandResult.fail(err.message)
         throw err
       }
+      await new GmailTrashPermissions(context.config.DIR_STATE).set(email, false)
       await new SendPermissions(context.config.DIR_STATE).set({ provider: 'gmail', email }, false)
       await deleteAccountTokens(secrets, email)
       output.log(`Removed ${email} from the keychain.`)

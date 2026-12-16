@@ -40,6 +40,12 @@ class AccountPermission<T> {
   }
 }
 
+export class GmailTrashPermissions extends AccountPermission<string> {
+  constructor(stateDir: string) {
+    super(path.join(stateDir, 'gmail-trash'), (email) => ['gmail', email.toLowerCase()])
+  }
+}
+
 /** Machine-local permission, separate from OAuth scopes, draft access and individual approvals. */
 export class SendPermissions extends AccountPermission<Sender> {
   constructor(stateDir: string) {

@@ -8,7 +8,7 @@ import {
   saveProjectClient,
   serializeStoredTokens,
 } from '#lib/google/mod.ts'
-import { SendPermissions } from '#lib/messaging/permissions.ts'
+import { GmailTrashPermissions, SendPermissions } from '#lib/messaging/permissions.ts'
 import { KeychainAccessError } from '#lib/secrets/keychainProtocol.ts'
 import { createLogin, createSecret } from '#lib/secrets/marshal.ts'
 import { TestSecretsProvider } from '#lib/secrets/TestSecretsProvider.ts'
@@ -637,6 +637,64 @@ test('Google setup routes track running setup lifecycle and report missing grant
       },
     },
   })
+})
+
+test('Gmail Trash starts off and persists independently for each connected mailbox', async () => {
+  const root = await mkdtemp(path.join(tmpdir(), 'sky-trash-settings-'))
+  try {
+    const { host, secrets } = hostWith()
+    const email = 'jane@example.com'
+    await saveAccountTokens(secrets, 'bob@example.com', { refreshToken: 'rt', scopes: [GMAIL] })
+    await saveAccountTokens(secrets, 'calendar@example.com', { refreshToken: 'rt', scopes: [CALENDAR] })
+    const permissions = new SendPermissions(root)
+    const gmailTrash = new GmailTrashPermissions(root)
+    const app = createConnectionsRoutes({ ...host, permissions, gmailTrash })
+    const state = async () => {
+      const data = (await (await app.request('/?accountsOnly=true')).json()) as ConnectionsData
+      return data.google.accounts.map((row) => [row.email, row.trash, row.sending])
+    }
+    const route = '/google/trash'
+    const enable = (email: string) => post(app, route, { email, enabled: true })
+    const crossSite = await app.request(route, {
+      method: 'POST',
+      headers: { ...JSON_HEADERS, Origin: 'https://example.com' },
+      body: JSON.stringify({ email, enabled: true }),
+    })
+    const otherAccounts = [
+      ['bob@example.com', false, false],
+      ['calendar@example.com', undefined, undefined],
+    ]
+    assert({
+      given: 'a cross-site request, an invalid value, a missing account and a Calendar-only account',
+      should: 'refuse them all and offer the switch only on Mail connections',
+      actual: [
+        crossSite.status,
+        (await post(app, route, { email, enabled: 'true' })).status,
+        (await enable('missing@example.com')).status,
+        (await enable('calendar@example.com')).status,
+        await state(),
+      ],
+      expected: [403, 400, 409, 409, [...otherAccounts, [email, false, false]]],
+    })
+    const restored = new GmailTrashPermissions(root)
+    assert({
+      given: 'enabling Trash for one Gmail address, disabling it, enabling it again and disconnecting',
+      should: 'leave sending and other mailboxes alone, then revoke the setting on removal',
+      actual: [
+        (await enable(email)).status,
+        await state(),
+        await restored.enabled(email.toUpperCase()),
+        (await post(app, route, { email, enabled: false })).status,
+        await restored.enabled(email),
+        (await enable(email)).status,
+        (await del(app, '/secret/google/jane%40example.com')).status,
+        await restored.enabled(email),
+      ],
+      expected: [200, [...otherAccounts, [email, true, false]], true, 200, false, 200, 200, false],
+    })
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
 })
 
 test('sending starts off and follows the exact connected account', async () => {

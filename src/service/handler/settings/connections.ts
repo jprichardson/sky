@@ -35,7 +35,7 @@ import {
   type StoredTokens,
 } from '#lib/google/mod.ts'
 import type { MacMessagesStatus } from '#lib/macMessages/mod.ts'
-import type { SendPermissions } from '#lib/messaging/permissions.ts'
+import type { GmailTrashPermissions, SendPermissions } from '#lib/messaging/permissions.ts'
 import { NOTION_GRANT_ENTRY, NOTION_SECRETS_CATEGORY } from '#lib/notion/secrets.ts'
 import { KeychainAccessError } from '#lib/secrets/keychainProtocol.ts'
 import { createLogin, createSecret, updateEntry } from '#lib/secrets/marshal.ts'
@@ -54,6 +54,7 @@ export { SECRET_CATEGORY, SECRET_NAME } from './secretValidation.ts'
 export interface GoogleAccountRow {
   email: string
   sending?: boolean
+  trash?: boolean
   /** What the grant covers: Mail, Calendar, Drive, Docs */
   grants: string[]
   /** What it should cover but does not — a box left unticked */
@@ -214,6 +215,7 @@ export type TypeSafeStatus = {
 /** The host behind the routes — production is the keychain and the machine, tests script it. */
 export interface ConnectionsHost {
   permissions?: SendPermissions
+  gmailTrash?: GmailTrashPermissions
   /** The keychain — in tests, a store in memory */
   secrets: SecretsProvider
   /** The model providers, by id and in plain words — a key stored under one is named after it */
@@ -358,6 +360,7 @@ export async function describeConnections(host: ConnectionsHost, includeSecrets 
         email,
         grants,
         ...(mail && host.permissions ? { sending: await host.permissions.enabled({ provider: 'gmail', email }) } : {}),
+        ...(mail && host.gmailTrash ? { trash: await host.gmailTrash.enabled(email) } : {}),
         missing: tokens ? GRANTS.map(([, label]) => label).filter((label) => !grants.includes(label)) : [],
         ...(tokens?.setup ? { setup: tokens.setup } : {}),
       }
@@ -495,6 +498,31 @@ export function createConnectionsRoutes(host: ConnectionsHost): Hono {
     if (!c.req.header('Content-Type')?.startsWith('application/json'))
       return c.json({ message: 'Expected a JSON request.' }, 400)
   }
+
+  app.post('/google/trash', async (c) => {
+    if (!host.gmailTrash) return c.json({ message: 'Gmail Trash is unavailable here.' }, 503)
+    const refusal = permissionRefusal(c)
+    if (refusal) return refusal
+    const parsed = z
+      .strictObject({ email: z.email(), enabled: z.boolean() })
+      .safeParse(await c.req.json().catch(() => null))
+    if (!parsed.success) return c.json({ message: 'Choose a connected Gmail account.' }, 400)
+    const { email, enabled } = parsed.data
+    try {
+      if (enabled) {
+        const tokens = await loadAccountTokens(host.secrets, email)
+        if (!tokens || !hasGmailScope(tokens))
+          return c.json({ message: `Reconnect ${email} with Mail access before allowing moves to Trash.` }, 409)
+      }
+      await host.gmailTrash.set(email, enabled)
+      return c.json({ enabled })
+    } catch {
+      return c.json(
+        { message: `Could not save the Trash setting for ${email}. Check the connection and try again.` },
+        503,
+      )
+    }
+  })
 
   const senderSchema = z.discriminatedUnion('provider', [
     z.strictObject({ provider: z.literal('slack'), userId: z.string().regex(/^[UW][A-Z0-9]+$/), workspace: z.url() }),
@@ -857,6 +885,7 @@ export function createConnectionsRoutes(host: ConnectionsHost): Hono {
       const index = await host.secrets.list(category)
       if (!index.some((e) => e.name === name)) return c.json({ message: `nothing stored as ${category}/${name}` }, 404)
       if (category === GOOGLE_SECRETS_CATEGORY && name.includes('@')) {
+        await host.gmailTrash?.set(name, false)
         await host.permissions?.set({ provider: 'gmail', email: name }, false)
       }
       await host.secrets.delete(category, name)

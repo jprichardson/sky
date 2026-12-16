@@ -14,6 +14,7 @@
 
 import { Button, PasswordInput, SegmentedControl, Switch, TextInput } from '@mantine/core'
 import { Fragment, useCallback, useEffect, useRef, useState } from 'react'
+import { PermissionSwitch } from './PermissionSwitch.tsx'
 import { SendingPermission } from './SendingPermission.tsx'
 import { saveSetting, type SettingsData } from './settings.tsx'
 import { Block, refusalOf, Row, UNREACHABLE } from './settingsBlocks.tsx'
@@ -391,7 +392,7 @@ function AccountsBlock({
                   )}
                 </>
               }
-              last={account === lastAccount && account.sending === undefined}
+              last={account === lastAccount && account.sending === undefined && account.trash === undefined}
             >
               {account.missing.length > 0 ? (
                 <Button size="compact-sm" variant="primary" onClick={() => void signIn.start(account.email)}>
@@ -414,7 +415,18 @@ function AccountsBlock({
               <SendingPermission
                 sender={{ provider: 'gmail', email: account.email }}
                 enabled={account.sending}
-                onChanged={(enabled) => gmailPermissionChanged(account.email, enabled)}
+                onChanged={(enabled) => gmailPermissionChanged(account.email, 'sending', enabled)}
+                last={account === lastAccount && account.trash === undefined}
+              />
+            )}
+            {account.trash !== undefined && (
+              <PermissionSwitch
+                label="Allow moving email to Trash"
+                ariaLabel={`Allow moving email to Trash in ${account.email}`}
+                sub="Sky asks before moving mail in chat or voice. Gmail permanently deletes messages after 30 days in Trash."
+                enabled={account.trash}
+                save={(enabled) => postJson(`${API}/google/trash`, { email: account.email, enabled })}
+                onChanged={(enabled) => gmailPermissionChanged(account.email, 'trash', enabled)}
                 last={account === lastAccount}
               />
             )}

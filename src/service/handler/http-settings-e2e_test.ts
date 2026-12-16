@@ -273,6 +273,64 @@ test(
         actual: [await page.title(), ciAttrs, overflow, errors],
         expected: ['sky · About Sky', [ciRunUrl, '_blank', 'noreferrer'], false, []],
       })
+
+      // The Gmail permissions are per mailbox and only change after a successful save.
+      const email = 'jane@example.com'
+      const mailbox = {
+        email,
+        grants: ['Mail', 'Calendar', 'Drive', 'Docs'],
+        missing: [],
+        sending: false,
+        trash: false,
+      }
+      const changes: unknown[] = []
+      await page.route('**/settings/_api/connections?accountsOnly=true', (route) =>
+        route.fulfill({ json: { google: { accounts: [mailbox], leftovers: [], setup: [] }, secrets: [] } }),
+      )
+      await page.route('**/settings/_api/connections/google/trash', (route) => {
+        const input = route.request().postDataJSON()
+        changes.push(input)
+        if (changes.length === 1) return route.fulfill({ status: 409, json: { message: 'Reconnect Mail to retry.' } })
+        mailbox.trash = input.enabled
+        return route.fulfill({ json: { enabled: mailbox.trash } })
+      })
+      const trash = page.getByLabel(`Allow moving email to Trash in ${email}`)
+      const sending = page.getByLabel(`Allow sending in Gmail from ${email}`)
+      await page.goto(`${base}/settings/connections/google`)
+      await trash.waitFor({ state: 'attached' })
+      const initial = [await page.title(), await trash.isChecked()]
+      await trash.press('Space')
+      await page.getByText('Reconnect Mail to retry.').waitFor()
+      const afterRefusal = await trash.isChecked()
+      await trash.press('Space')
+      await trash.and(page.locator(':checked')).waitFor({ state: 'attached' })
+      await maybeScreenshot(page, 'gmail-trash-phone.png')
+      const wide = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth)
+      await page.setViewportSize({ width: 1440, height: 1100 })
+      await page.getByRole('button', { name: '‹ Connections' }).click()
+      await page.waitForFunction(() => document.title === 'sky · Connections')
+      await page.goBack()
+      await trash.waitFor({ state: 'attached' })
+      const restored = [await page.title(), await trash.isChecked(), await sending.isChecked()]
+      await maybeScreenshot(page, 'gmail-trash.png')
+      await page.goForward()
+      await page.getByRole('button', { name: 'Google settings' }).click()
+      await trash.press('Space')
+      await trash.and(page.locator(':not(:checked)')).waitFor({ state: 'attached' })
+      assert({
+        given: 'a refused change, a retry, navigation and turning Gmail Trash off again',
+        should: 'preserve the saved choice across history, keep sending off and fit the phone screen',
+        actual: [initial, afterRefusal, wide, restored, await page.title(), changes, errors],
+        expected: [
+          ['sky · Google', false],
+          false,
+          false,
+          ['sky · Google', true, false],
+          'sky · Google',
+          [true, true, false].map((enabled) => ({ email, enabled })),
+          [],
+        ],
+      })
     } finally {
       await browser?.close()
       await new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve())))
