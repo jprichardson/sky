@@ -146,5 +146,5 @@ export function useRecipientSearch(path: string, email: boolean, query: string, 
   const resolving = !!recipient && loading && !rows.length
   if (missing && enabled && !loading && !error)
     error = `No Slack match for “${missing}”. Search by @handle or paste a DM link.`
-  return { suggested, results, error, loading, resolving, recipient }
+  return { suggested, results: enabled ? results : [], error: enabled ? error : '', loading, resolving, recipient }
 }

@@ -1,6 +1,6 @@
 ---
 created: 2026-09-08
-updated: 2026-12-15
+updated: 2026-12-16
 ---
 
 # Writing voice
@@ -89,12 +89,13 @@ The approval binds the provider, destination and text to a draft write and canno
 Slack checks for another draft before saving. Gmail creates an addressed draft with an optional subject.
 Both keep their draft links separate from delivery receipts.
 
-A one-to-one Slack reply carries the original message link in `slackReplyTo` across edits.
-The picker can also resolve an older draft's source or let the owner choose a message.
-The browser remembers the preferred reply location per Slack account. A fresh DM uses the main composer.
-The review binds the verified DM and thread root. A missing root cannot turn a reply into a new DM.
+A Slack reply carries the original message link in `slackReplyTo` across edits.
+The picker can also recover an older draft's source. The link identifies the conversation and thread together.
+Slack identifies group DMs through conversation metadata. A channel ID prefix alone cannot distinguish them.
+Reviews bind the destination, group DM membership and any thread root. A missing root stops a thread reply.
+The browser remembers the preferred reply location per account and conversation type. A fresh DM uses the main composer.
 Slack has a separate draft composer for each thread, so the check for existing words includes the root timestamp.
-Send deduplication still covers the person across both locations.
+Send deduplication covers the same person, group DM or channel across both locations.
 
 Beeper's capture rules and its sending permission are independent.
 The picker and chat tool use existing chats on the selected account.

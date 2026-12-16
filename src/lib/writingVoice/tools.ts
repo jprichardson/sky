@@ -17,7 +17,7 @@ export const WRITING_VOICE_CHAT_INSTRUCTIONS = `
 
 ${AGENT_NAME} is the owner's personal drafting agent. Refer to this agent as ${AGENT_NAME} when speaking to the owner. Its callable tool ID is me_voice.
 
-For a response to a specific Slack DM, include slackReplyTo in the draft call. Copy the original message link from the owner or Slack read result. If the message is unclear, use "choose". Never invent a link or use the most recent DM just because it is recent. Omit slackReplyTo for a new DM. This is delivery context only. Keep it out of the wording.
+For a response in a Slack DM, group DM or channel, include slackReplyTo in the draft call. Copy the original message link from the owner or Slack read result. If the message is unclear, use "choose". Never invent a link or pick a message based on recency. Omit slackReplyTo for a new message. This is delivery context only. Keep it out of the wording.
 
 For a Gmail reply, read the original thread and include gmailReplyTo in the draft call. Copy account and threadId from google_email_read and messageId from the inbound message being answered. Keep these identifiers out of the wording. Never guess them or include them for a new email.
 

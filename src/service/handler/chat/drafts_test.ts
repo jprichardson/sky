@@ -331,6 +331,32 @@ test('a Slack reply keeps its source across adoption and revisions without putti
     }
     const legacy = { ...before, input: { ...before.input, slackReplyTo: undefined, context: text, instruction: '' } }
     const hint = (content: string, runs: ToolRun[] = []) => slackReplyHint(legacy, [{ role: 'user', content }], runs)
+    const group = link.replace('D0JANE0001', 'C0GROUP001')
+    const channel = link.replace('D0JANE0001', 'G0ATLAS001')
+    const older = {
+      ...legacy,
+      input: {
+        ...legacy.input,
+        medium: 'Slack group DM reply',
+        recipient: 'Jane Doe and Pat Doe',
+        context: `Original thread: ${group}.`,
+      },
+    }
+    assert({
+      given: 'a revised group reply with a permalink in context, or a quotation from a channel',
+      should: 'recover the original conversation despite multiple recipients and avoid guessing between threads',
+      actual: [
+        slackReplyHint(older, [], [run]),
+        slackReplyHint({ ...older, turn: 0 }, [{ role: 'user', content: `Reply to ${channel}` }], []),
+        hint('Draft a response.', [
+          { ...run, tool: 'slack_read_channel', output: { messages: [{ text, link: channel }] } },
+        ]),
+        hint(`Reply to ${group} and ${link}.`),
+        hint(`Reply to ${channel} and ${group}.`),
+        hint(`Write a fresh post about ${channel}.`),
+      ],
+      expected: [group, group, channel, 'choose', 'choose', undefined],
+    })
     assert({
       given: 'an older card with a link, a quote, later reads, several possible parents or a fresh request',
       should: 'use only an identified parent, offer a choice for uncertainty and leave a fresh DM alone',

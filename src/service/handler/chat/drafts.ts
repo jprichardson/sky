@@ -107,6 +107,7 @@ function unsavedDrafts(
     const view = { ...draft, turn, unsaved: true }
     // Recover the source before adoption, including when the first edit happens in a draft discussion.
     view.input.gmailReplyTo = gmailReplyHint(view, thread.turns, thread.runs)
+    view.input.slackReplyTo = slackReplyHint(view, thread.turns, thread.runs)
     drafts.push(view)
   }
   return drafts
@@ -176,7 +177,11 @@ export function registerWritingDraftRoutes(
   // A saved draft can predate the reply field. Keep its stored editing context intact for retry checks.
   const withSource = (thread: Thread, draft: WritingDraftView): WritingDraftView => ({
     ...draft,
-    input: { ...draft.input, gmailReplyTo: gmailReplyHint(draft, thread.session.turns, thread.runs) },
+    input: {
+      ...draft.input,
+      gmailReplyTo: gmailReplyHint(draft, thread.session.turns, thread.runs),
+      slackReplyTo: slackReplyHint(draft, thread.session.turns, thread.runs),
+    },
   })
   const status = (error: unknown) =>
     error instanceof WritingVoiceError ? error.status : error instanceof z.ZodError ? 400 : 500
@@ -244,11 +249,7 @@ export function registerWritingDraftRoutes(
       const id = c.req.param('id')
       const thread = await read(id)
       const drafts = (await list(thread, id)).map((draft) => ({
-        ...draft,
-        input: {
-          ...withSource(thread, draft).input,
-          slackReplyTo: slackReplyHint(draft, thread.session.turns, thread.runs),
-        },
+        ...withSource(thread, draft),
         failedEdit: pendingDraftEdit(thread.runs, draft)?.offer,
       }))
       return c.json({ drafts, focused: thread.session.focusedWritingDraft })

@@ -137,17 +137,18 @@ export function RecipientPicker({
   onSelect: (recipient: Recipient) => void
 }) {
   const showDestinations = canSend || drafting
-  const matches = useRecipientSearch(path, false, query, hint, showDestinations)
+  const original = !query.trim() && replyTo && replyTo !== 'choose'
+  const matches = useRecipientSearch(path, false, query, original ? '' : hint, showDestinations && !original)
   const [choosing, setChoosing] = useState<Recipient>()
-  const { recipient } = matches
+  const recipient = original ? hint : matches.recipient
   const selected = !query.trim() && selectedThread
   const suggested = selected || matches.suggested
   const resolving = !selected && matches.resolving
   const source = selected ? selected.thread?.url : replyTo
   const reply = choosing ?? (source && !resolving && suggested?.kind === 'dm' ? suggested : undefined)
-  const replies = reply && showDestinations && (
+  const replies = (reply || original) && showDestinations && (
     <SlackReplies
-      key={reply.id}
+      key={reply?.id ?? source}
       path={path}
       sender={sender}
       workspace={workspace}

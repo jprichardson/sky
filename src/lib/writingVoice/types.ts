@@ -57,7 +57,7 @@ export const DraftInputSchema = z.object({
     .max(2000)
     .optional()
     .describe(
-      'For a reply to a specific Slack DM, copy the original message permalink. Use "choose" if the message is unclear. Omit for a fresh DM.',
+      'For a reply in a Slack DM, group DM or channel, copy the original message permalink. Use "choose" if the message is unclear. Omit for a fresh message.',
     ),
   context: z.string().max(40_000).default(''),
   instruction: z.string().max(4000).default(''),

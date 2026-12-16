@@ -1161,6 +1161,142 @@ test(
   },
 )
 
+for (const kind of ['group', 'channel'] as const) {
+  test(
+    { name: `Ghostwriter offers the original Slack ${kind} thread before searching for recipients`, timeout: 45000 },
+    async (t) => {
+      const group = kind === 'group'
+      const workspace = 'https://atlas.slack.com'
+      const senderId = 'U0SELF0001'
+      const id = group ? 'C0GROUP001' : 'G0ATLAS001'
+      const label = group ? 'Group DM with Jane Doe and Pat Doe' : '#atlas'
+      const memberIds = group ? ['U0JANE0001', 'U0PAT00001'] : undefined
+      const source = {
+        channel: id,
+        ts: '1739447467.000123',
+        url: `${workspace}/archives/${id}/p1739447467000123`,
+        excerpt: 'Could you review the Atlas launch plan before tomorrow?',
+        fromSelf: false,
+      }
+      await runWysiwygE2e(
+        t,
+        {
+          initialMarkdown: '# Mock notebook\n',
+          tempPrefix: 'sky-slack-thread-',
+          day: true,
+          chat: (root) => writingDraftTestHost(root, { medium: 'Slack reply', recipient: 'Jane Doe and Pat Doe' }),
+        },
+        async ({ page, origin, errors }) => {
+          page.setDefaultTimeout(6000)
+          const reads: unknown[] = []
+          const actions: unknown[] = []
+          let unavailable = false
+          await page.route('**/settings/_api/connections/slack', (route) =>
+            route.fulfill({ json: { installed: true, ok: true, userId: senderId, workspace, sending: true } }),
+          )
+          await page.route('**/chat/*/drafts/*/slack-destinations*', (route) => {
+            reads.push('unexpected directory lookup')
+            return route.fulfill({ json: [] })
+          })
+          await page.route('**/chat/*/drafts/*/slack-replies', (route) => {
+            reads.push(route.request().postDataJSON())
+            if (unavailable)
+              return route.fulfill({ status: 400, json: { message: 'The original Slack message is unavailable.' } })
+            return route.fulfill({
+              json: { senderId, workspace, recipient: { id, kind, label, memberIds }, messages: [source] },
+            })
+          })
+          await page.route('**/chat/*/drafts/*/send', (route) => {
+            const request = route.request().postDataJSON()
+            actions.push(request)
+            const review = {
+              provider: 'slack',
+              senderId,
+              sender: 'alex',
+              workspace,
+              targetId: id,
+              label,
+              memberIds,
+              text: ORIGINAL_DRAFT,
+              thread: request.destination?.replyTo ? source : undefined,
+            }
+            return route.fulfill({ json: { approvalId: 'prepared', review } })
+          })
+          const response = await page.request.post(origin + '/chat/main/messages', {
+            data: { message: `Respond to ${source.url}.`, profile: 'test-thread-model', contextTokens: 0, saves: true },
+          })
+          if (!response.ok() || (await response.text()).includes('event: error')) throw new Error(await response.text())
+          await page.goto(origin + '/thread/main')
+          const button = page
+            .locator('.sky-split-main .sky-writing-draft')
+            .first()
+            .getByRole('button', { name: 'Send to…' })
+          const picker = page.getByRole('group', { name: 'Destination' })
+          const options = picker.getByRole('group', { name: `Reply options for ${label}` })
+          const thread = options.getByRole('button', { name: 'Reply in thread', exact: true })
+          const main = options.getByRole('button', {
+            name: group ? 'Send to group DM' : 'Send to channel',
+            exact: true,
+          })
+          const review = page.locator('.mantine-Modal-content')
+          await button.click()
+          await thread.getByText(/Atlas launch plan/).waitFor()
+          await maybeScreenshot(picker, `slack-${kind}-thread.png`, { animations: 'disabled' })
+          assert({
+            given: 'a multi-person draft with a single original Slack link',
+            should: 'lead with that thread and skip directory and recent-conversation lookups',
+            actual: [await thread.getAttribute('aria-description'), reads.slice(), actions.slice()],
+            expected: ['Default for replies', [{ link: source.url }], []],
+          })
+          await thread.click()
+          const original = await review.getByRole('link', { name: /Atlas launch plan/ }).getAttribute('href')
+          await review.getByRole('button', { name: 'Back' }).click()
+          await main.click()
+          await review.getByText(group ? 'Main group DM' : 'Main channel').waitFor()
+          assert({
+            given: 'a thread review followed by an explicit choice to post outside the thread',
+            should: 'retain the exact conversation and wait for approval in either case',
+            actual: [original, actions.slice(), await review.getByRole('link').count()],
+            expected: [
+              source.url,
+              [
+                { action: 'review', revision: 1, destination: { kind, to: id, replyTo: source.url } },
+                { action: 'review', revision: 1, destination: { kind, to: id } },
+              ],
+              0,
+            ],
+          })
+          unavailable = true
+          await review.getByRole('button', { name: 'Back' }).click()
+          await picker.getByRole('alert').waitFor()
+          const fallback = await main.count()
+          unavailable = false
+          await page.setViewportSize({ width: 360, height: 720 })
+          await picker.getByRole('button', { name: 'Try again' }).click()
+          await thread.getByText(/Atlas launch plan/).waitFor()
+          await maybeScreenshot(picker, `slack-${kind}-thread-phone.png`, { animations: 'disabled' })
+          // Chromium may log the single deliberately refused thread lookup.
+          const refusal = errors.indexOf(
+            'console: Failed to load resource: the server responded with a status of 400 (Bad Request)',
+          )
+          if (refusal >= 0) errors.splice(refusal, 1)
+          assert({
+            given: 'a failed source check followed by a retry on a narrow screen',
+            should: 'keep the original thread, fit the menu and never substitute a new post',
+            actual: [
+              fallback,
+              await picker.evaluate((node) => node.scrollWidth <= node.clientWidth),
+              actions.length,
+              errors,
+            ],
+            expected: [0, true, 2, []],
+          })
+        },
+      )
+    },
+  )
+}
+
 test(
   {
     name: 'Ghostwriter offers the original DM thread, a remembered default and an explicit message picker',
@@ -1197,7 +1333,7 @@ test(
         const calls: unknown[] = []
         const reads: unknown[] = []
         let sending = true
-        const recipient = { kind: 'dm', id: to, label: 'Jane Doe', detail: '@jane' }
+        const recipient = { kind: 'dm', id: channel, peerId: to, label: 'Jane Doe', detail: '@jane' }
         await page.route('**/settings/_api/connections/slack', (route) =>
           route.fulfill({
             json: { installed: true, ok: true, userId: senderId, workspace, sending },
@@ -1215,7 +1351,7 @@ test(
           reads.push(request)
           const messages =
             request.link === source.url ? [source] : request.link === other.url ? [other] : [other, source]
-          return route.fulfill({ json: { senderId, workspace, messages } })
+          return route.fulfill({ json: { senderId, workspace, messages, ...(!request.to && { recipient }) } })
         })
         await page.route('**/chat/*/drafts/*/send', (route) => {
           const request = route.request().postDataJSON()
@@ -1232,6 +1368,7 @@ test(
             sender: 'alex',
             workspace,
             targetId: to,
+            dmChannel: thread ? undefined : channel,
             label: recipient.label,
             text: ORIGINAL_DRAFT,
             thread,
@@ -1259,7 +1396,7 @@ test(
           given: 'a draft answering a specific DM',
           should: 'show the verified original and put the thread first without opening history or preparing a send',
           actual: [await thread.getAttribute('aria-description'), reads.slice(), calls.slice()],
-          expected: ['Default for replies', [{ to, link: source.url }], []],
+          expected: ['Default for replies', [{ link: source.url }], []],
         })
         await thread.click()
         const original = review.getByRole('link', { name: /two quotes/ })
@@ -1284,8 +1421,8 @@ test(
             'Default for replies',
             0,
             [
-              { action: 'review', revision: 1, destination: { kind: 'dm', to, replyTo: source.url } },
-              { action: 'review', revision: 1, destination: { kind: 'dm', to } },
+              { action: 'review', revision: 1, destination: { kind: 'dm', to: channel, replyTo: source.url } },
+              { action: 'review', revision: 1, destination: { kind: 'dm', to: channel } },
             ],
           ],
         })
@@ -1325,9 +1462,13 @@ test(
           actual: [calls.slice(2), fits, errors],
           expected: [
             [
-              { action: 'review', revision: 1, destination: { kind: 'dm', to, replyTo: other.url } },
+              { action: 'review', revision: 1, destination: { kind: 'dm', to: channel, replyTo: other.url } },
               { action: 'send', approvalId: 'prepared' },
-              { action: 'review-slack-draft', revision: 1, destination: { kind: 'dm', to, replyTo: source.url } },
+              {
+                action: 'review-slack-draft',
+                revision: 1,
+                destination: { kind: 'dm', to: channel, replyTo: source.url },
+              },
               { action: 'save-slack-draft', approvalId: 'prepared' },
             ],
             true,

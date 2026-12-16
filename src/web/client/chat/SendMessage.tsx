@@ -139,11 +139,16 @@ function SendReview({
                     “{review.thread.excerpt}” ↗
                   </a>
                 </div>
-              ) : review.targetId.startsWith('U') || review.targetId.startsWith('W') ? (
+              ) : (
                 <div>
-                  <span>Via</span>Direct message
+                  <span>Via</span>
+                  {review.memberIds
+                    ? 'Main group DM'
+                    : /^[UW]/.test(review.targetId)
+                      ? 'Direct message'
+                      : 'Main channel'}
                 </div>
-              ) : null}
+              )}
               <div>
                 <span>From</span> {review.sender} · {new URL(review.workspace).hostname}{' '}
                 <small>{review.senderId}</small>
@@ -311,7 +316,7 @@ export function SendMessage({
     const { kind, id } = recipient
     const slackSelf = kind === 'self' && id === sender
     if (!sender || email || kind === 'gmail' || disabled || (!canSend && !drafting && !slackSelf)) return
-    if (recipient.thread) {
+    if (recipient.thread && kind === 'dm') {
       setSelectedThread(recipient)
       setQuery('')
     }
