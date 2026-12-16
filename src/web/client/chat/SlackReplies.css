@@ -1,0 +1,69 @@
+.sky-dm-row,
+.sky-dm-heading,
+.sky-dm-link {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.sky-dm-row .sky-send-row,
+.sky-dm-link .mantine-TextInput-root,
+.sky-dm-heading > span {
+  flex: 1;
+  min-width: 0;
+}
+.sky-dm-thread,
+.sky-dm-action,
+.sky-dm-default {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  min-height: 38px;
+  padding-inline: 9px;
+  border-radius: var(--mantine-radius-md);
+  font-size: 14px;
+  color: var(--sky-action-primary);
+  font-weight: 550;
+}
+.sky-dm-thread {
+  width: 40px;
+}
+.sky-dm-default {
+  color: var(--sky-text-2);
+}
+.sky-dm-thread:is(:hover, :focus-visible),
+.sky-dm-action:is(:hover, :focus-visible) {
+  background: var(--sky-s2);
+}
+.sky-dm-heading {
+  padding: 6px 0 6px 12px;
+  font-weight: 600;
+}
+.sky-dm-heading small {
+  font-size: 14px;
+  color: var(--sky-text-2);
+  font-weight: 400;
+}
+.sky-dm-link,
+.sky-dm-options {
+  border-bottom: 1px solid var(--sky-border-soft);
+  margin-bottom: 4px;
+  padding-bottom: 4px;
+}
+.sky-dm-link {
+  padding-left: 12px;
+}
+.sky-dm-quote,
+.sky-send-row small.sky-dm-quote {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  margin-top: 2px;
+}
+.sky-dm-message .sky-dm-quote {
+  -webkit-line-clamp: 3;
+}
+.sky-send-parent a {
+  color: var(--sky-action-primary);
+}

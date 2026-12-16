@@ -1040,3 +1040,181 @@ test(
     )
   },
 )
+
+test(
+  {
+    name: 'Ghostwriter offers the original DM thread, a remembered default and an explicit message picker',
+    timeout: 45000,
+  },
+  async (t) => {
+    const workspace = 'https://atlas.slack.com'
+    const channel = 'D0JANE0001'
+    const senderId = 'U0SELF0001'
+    const to = 'U0JANE0001'
+    const source = {
+      channel,
+      ts: '1739447467.000123',
+      url: workspace + '/archives/' + channel + '/p1739447467000123',
+      excerpt: 'Could you look over the two quotes for the Atlas launch before Friday?',
+      fromSelf: false,
+    }
+    const other = {
+      ...source,
+      ts: '1739447470.000123',
+      url: source.url.replace('467000123', '470000123'),
+      excerpt: 'How is the timeline looking?',
+    }
+    await runWysiwygE2e(
+      t,
+      {
+        initialMarkdown: '# Mock drafting notebook\n',
+        tempPrefix: 'sky-dm-thread-',
+        day: true,
+        chat: (root) => writingDraftTestHost(root, { medium: 'Slack DM', slackReplyTo: source.url }),
+      },
+      async ({ page, origin, errors }) => {
+        page.setDefaultTimeout(6000)
+        const calls: unknown[] = []
+        const reads: unknown[] = []
+        let sending = true
+        const recipient = { kind: 'dm', id: to, label: 'Jane Doe', detail: '@jane' }
+        await page.route('**/settings/_api/connections/slack', (route) =>
+          route.fulfill({
+            json: { installed: true, ok: true, userId: senderId, workspace, sending },
+          }),
+        )
+        await page.route('**/chat/*/drafts/*/slack-destinations*', (route) =>
+          route.fulfill({
+            json: route.request().url().endsWith('?recipient=1')
+              ? [recipient]
+              : [{ kind: 'channel', id: 'C0ATLAS001', label: '#atlas' }],
+          }),
+        )
+        await page.route('**/chat/*/drafts/*/slack-replies', (route) => {
+          const request = route.request().postDataJSON()
+          reads.push(request)
+          const messages =
+            request.link === source.url ? [source] : request.link === other.url ? [other] : [other, source]
+          return route.fulfill({ json: { senderId, workspace, messages } })
+        })
+        await page.route('**/chat/*/drafts/*/send', (route) => {
+          const request = route.request().postDataJSON()
+          calls.push(request)
+          const thread =
+            request.destination?.replyTo === source.url
+              ? source
+              : request.destination?.replyTo === other.url
+                ? other
+                : undefined
+          const review = {
+            provider: 'slack',
+            senderId,
+            sender: 'alex',
+            workspace,
+            targetId: to,
+            label: recipient.label,
+            text: ORIGINAL_DRAFT,
+            thread,
+          }
+          return route.fulfill({
+            json: request.action.startsWith('review') ? { approvalId: 'prepared', review } : { url: source.url },
+          })
+        })
+        const response = await page.request.post(origin + '/chat/main/messages', {
+          data: { message: 'Reply to Jane in Slack.', profile: 'test-thread-model', contextTokens: 0, saves: true },
+        })
+        if (!response.ok() || (await response.text()).includes('event: error')) throw new Error(await response.text())
+        await page.goto(origin + '/thread/main')
+        const card = page.locator('.sky-split-main .sky-writing-draft').first()
+        const button = card.getByRole('button', { name: 'Send to…' })
+        const picker = page.getByRole('group', { name: 'Destination' })
+        const options = picker.getByRole('group', { name: 'Reply options for Jane Doe' })
+        const thread = options.getByRole('button', { name: 'Reply in thread', exact: true })
+        const dm = options.getByRole('button', { name: 'Send via DM', exact: true })
+        const review = page.locator('.mantine-Modal-content')
+        await button.click()
+        await thread.getByText(/two quotes/).waitFor()
+        await maybeScreenshot(picker, 'dm-thread-default.png', { animations: 'disabled' })
+        assert({
+          given: 'a draft answering a specific DM',
+          should: 'show the verified original and put the thread first without opening history or preparing a send',
+          actual: [await thread.getAttribute('aria-description'), reads.slice(), calls.slice()],
+          expected: ['Default for replies', [{ to, link: source.url }], []],
+        })
+        await thread.click()
+        const original = review.getByRole('link', { name: /two quotes/ })
+        await original.waitFor()
+        await maybeScreenshot(review, 'dm-thread-review.png', { animations: 'disabled' })
+        const parent = await original.getAttribute('href')
+        await review.getByRole('button', { name: 'Back' }).click()
+        await options.getByRole('button', { name: /Make Send via DM/ }).click()
+        await options.getByText('✓ Default').waitFor()
+        await page.reload()
+        await button.click()
+        await thread.getByText(/two quotes/).waitFor()
+        const preferred = await dm.getAttribute('aria-description')
+        await dm.click()
+        await review.getByText('Direct message').waitFor()
+        assert({
+          given: 'a thread review, a change of default and a reload',
+          should: 'show the exact parent and keep a regular DM free of reply metadata with both awaiting approval',
+          actual: [parent, preferred, await review.getByRole('link').count(), calls.slice()],
+          expected: [
+            source.url,
+            'Default for replies',
+            0,
+            [
+              { action: 'review', revision: 1, destination: { kind: 'dm', to, replyTo: source.url } },
+              { action: 'review', revision: 1, destination: { kind: 'dm', to } },
+            ],
+          ],
+        })
+        await review.getByRole('button', { name: 'Back' }).click()
+        await options.getByRole('button', { name: 'Change message' }).waitFor()
+        await page.waitForFunction(() => {
+          const menu = document.querySelector('.sky-send-menu[aria-label="Destination"]')
+          return menu && getComputedStyle(menu).opacity === '1' && menu.getBoundingClientRect().top >= 0
+        })
+        await maybeScreenshot(page, 'dm-thread-back.png', { animations: 'disabled' })
+        await options.getByRole('button', { name: 'Change message' }).click()
+        await picker.getByRole('button', { name: /timeline looking/ }).waitFor()
+        await maybeScreenshot(picker, 'dm-thread-list.png', { animations: 'disabled' })
+        await picker.getByLabel('Slack message link').fill(other.url)
+        await picker.getByRole('button', { name: 'Find' }).click()
+        await picker.getByRole('button', { name: /two quotes/ }).waitFor({ state: 'hidden' })
+        await picker.getByRole('button', { name: /timeline looking/ }).click()
+        await review.getByRole('link', { name: /timeline looking/ }).waitFor()
+        await review.getByRole('button', { name: 'Reply in thread' }).click()
+        await card.getByRole('link', { name: /Open in Slack/ }).waitFor()
+        sending = false
+        await page.setViewportSize({ width: 360, height: 720 })
+        await page.reload()
+        await button.click()
+        await picker.getByRole('button', { name: 'Create draft', exact: true }).click()
+        await thread.getByText(/two quotes/).waitFor()
+        await maybeScreenshot(picker, 'dm-thread-phone.png', { animations: 'disabled' })
+        const fits = await picker.evaluate(
+          (element) =>
+            element.scrollWidth <= element.clientWidth && element.getBoundingClientRect().right <= window.innerWidth,
+        )
+        await thread.click()
+        await card.getByRole('link', { name: /Open in Slack/ }).waitFor()
+        assert({
+          given: 'a manually selected message, followed by a private thread draft with sending off on a phone',
+          should: 'keep each choice bound to its own parent, send only on approval and fit the menu',
+          actual: [calls.slice(2), fits, errors],
+          expected: [
+            [
+              { action: 'review', revision: 1, destination: { kind: 'dm', to, replyTo: other.url } },
+              { action: 'send', approvalId: 'prepared' },
+              { action: 'review-slack-draft', revision: 1, destination: { kind: 'dm', to, replyTo: source.url } },
+              { action: 'save-slack-draft', approvalId: 'prepared' },
+            ],
+            true,
+            [],
+          ],
+        })
+      },
+    )
+  },
+)

@@ -1,49 +1,22 @@
 import { Loader, TextInput, UnstyledButton } from '@mantine/core'
-import { useRef, type KeyboardEvent } from 'react'
+import { useRef, useState, type KeyboardEvent } from 'react'
+import { RecipientIcon as Icon } from './RecipientIcon.tsx'
+import { SlackReplies } from './SlackReplies.tsx'
 import type { Recipient } from './useMessageDelivery.ts'
 import { useRecipientSearch } from './useRecipientSearch.ts'
-
-const paths = {
-  draft: 'M13 4H5a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h13a2 2 0 0 0 2-2v-8 M18 2l4 4-11 11-5 1 1-5Z',
-  right: 'm9 6 6 6-6 6',
-  back: 'M19 12H5m6-6-6 6 6 6',
-  self: 'M4 21v-2a5 5 0 0 1 5-5h6a5 5 0 0 1 5 5v2 M16 7a4 4 0 1 1-8 0 4 4 0 1 1 8 0',
-  dm: 'M21 11a9 9 0 0 1-9 9 10 10 0 0 1-4-.8L3 21l1.6-5a9 9 0 1 1 16.4-5Z',
-  channel: 'M5 9h16M3 15h16M10 3 6 21M18 3l-4 18',
-  gmail: 'M3 6a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z M3 6l9 7 9-7',
-  search: 'M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0m-2 5 6 6',
-  lock: 'M7 10V7a5 5 0 0 1 10 0v3 M5 10h14v11H5Z',
-}
-
-function Icon({ name }: { name: keyof typeof paths }) {
-  return (
-    <svg
-      className="sky-send-icon"
-      viewBox="0 0 24 24"
-      width="18"
-      height="18"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.75"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-    >
-      <path d={paths[name]} />
-    </svg>
-  )
-}
 
 function RecipientRow({
   row,
   onSelect,
+  onThread,
   pending,
 }: {
   row: Recipient
   onSelect: (recipient: Recipient) => void
+  onThread: (recipient: Recipient) => void
   pending?: boolean
 }) {
-  return (
+  const button = (
     <UnstyledButton
       className="sky-send-row"
       disabled={pending}
@@ -59,6 +32,20 @@ function RecipientRow({
       {pending ? <Loader size={14} /> : row.likely ? <small>Likely match</small> : row.lookup && <small>Look up</small>}
     </UnstyledButton>
   )
+  if (row.kind !== 'dm' || pending || !/^[DUW][A-Z0-9]{6,}$/.test(row.id)) return button
+  return (
+    <div className="sky-dm-row">
+      {button}
+      <UnstyledButton
+        className="sky-dm-thread"
+        title="Reply in thread"
+        aria-label={`Choose a thread with ${row.label}${row.detail ? ` (${row.detail})` : ''}`}
+        onClick={() => onThread(row)}
+      >
+        <Icon name="reply" />
+      </UnstyledButton>
+    </div>
+  )
 }
 
 function Destinations({
@@ -66,11 +53,13 @@ function Destinations({
   query,
   onQuery,
   onSelect,
+  onThread,
 }: {
   matches: ReturnType<typeof useRecipientSearch>
   query: string
   onQuery: (query: string) => void
   onSelect: (recipient: Recipient) => void
+  onThread: (recipient: Recipient) => void
 }) {
   const { results, error, loading, suggested } = matches
   const search = useRef<HTMLInputElement>(null)
@@ -78,7 +67,7 @@ function Destinations({
   const navigate = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp' && event.key !== 'Enter') return
     if (event.nativeEvent.isComposing) return
-    const options = Array.from(event.currentTarget.querySelectorAll('button'))
+    const options = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('button.sky-send-row'))
     const at = options.indexOf(event.target as HTMLButtonElement)
     if (event.key === 'Enter') {
       if (at === -1 && !suggested && results.length === 1 && !loading) {
@@ -109,7 +98,7 @@ function Destinations({
       {!!results.length && (
         <div className="sky-send-options">
           {results.map((row) => (
-            <RecipientRow key={row.kind + row.id} row={row} onSelect={onSelect} />
+            <RecipientRow key={row.kind + row.id} row={row} onSelect={onSelect} onThread={onThread} />
           ))}
         </div>
       )}
@@ -123,6 +112,9 @@ function Destinations({
 export function RecipientPicker({
   path,
   sender,
+  workspace,
+  replyTo,
+  selectedThread,
   hint,
   canSend,
   drafting,
@@ -133,6 +125,9 @@ export function RecipientPicker({
 }: {
   path: string
   sender: string
+  workspace?: string | null
+  replyTo?: string
+  selectedThread?: Recipient
   hint: string
   canSend: boolean
   drafting: boolean
@@ -143,7 +138,28 @@ export function RecipientPicker({
 }) {
   const showDestinations = canSend || drafting
   const matches = useRecipientSearch(path, false, query, hint, showDestinations)
-  const { suggested, resolving, recipient } = matches
+  const [choosing, setChoosing] = useState<Recipient>()
+  const { recipient } = matches
+  const selected = !query.trim() && selectedThread
+  const suggested = selected || matches.suggested
+  const resolving = !selected && matches.resolving
+  const source = selected ? selected.thread?.url : replyTo
+  const reply = choosing ?? (source && !resolving && suggested?.kind === 'dm' ? suggested : undefined)
+  const replies = reply && showDestinations && (
+    <SlackReplies
+      key={reply.id}
+      path={path}
+      sender={sender}
+      workspace={workspace}
+      recipient={reply}
+      source={source}
+      choosing={!!choosing}
+      onChoose={setChoosing}
+      drafting={drafting}
+      onSelect={onSelect}
+    />
+  )
+  if (choosing && replies) return replies
   return (
     <>
       {drafting && (
@@ -160,7 +176,10 @@ export function RecipientPicker({
           <Icon name="dm" /> <span>{recipient}</span> <Loader size={14} />
         </div>
       )}
-      {showDestinations && suggested && <RecipientRow row={suggested} pending={resolving} onSelect={onSelect} />}
+      {replies ||
+        (showDestinations && suggested && (
+          <RecipientRow row={suggested} pending={resolving} onSelect={onSelect} onThread={setChoosing} />
+        ))}
       {!drafting && (
         <UnstyledButton
           className="sky-send-row"
@@ -176,7 +195,7 @@ export function RecipientPicker({
         <Icon name="self" /> <span>Self</span>
       </UnstyledButton>
       {showDestinations ? (
-        <Destinations matches={matches} query={query} onQuery={onQuery} onSelect={onSelect} />
+        <Destinations matches={matches} query={query} onQuery={onQuery} onSelect={onSelect} onThread={setChoosing} />
       ) : (
         <div className="sky-send-off">
           <Icon name="lock" /> Sending to others is off

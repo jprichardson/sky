@@ -97,6 +97,18 @@ function SendReview({
               <div>
                 <span>To</span> <strong>{review.label}</strong> <small>{review.targetId}</small>
               </div>
+              {review.thread ? (
+                <div className="sky-send-parent">
+                  <span>Thread</span>
+                  <a href={review.thread.url} target="_blank" rel="noopener noreferrer">
+                    “{review.thread.excerpt}” ↗
+                  </a>
+                </div>
+              ) : review.targetId.startsWith('U') || review.targetId.startsWith('W') ? (
+                <div>
+                  <span>Via</span>Direct message
+                </div>
+              ) : null}
               <div>
                 <span>From</span> {review.sender} · {new URL(review.workspace).hostname}{' '}
                 <small>{review.senderId}</small>
@@ -119,7 +131,7 @@ function SendReview({
             Back
           </Button>
           <Button variant="delivery" disabled={disabled} loading={busy} onClick={confirm}>
-            Send via {app}
+            {review.provider === 'slack' && review.thread ? 'Reply in thread' : `Send via ${app}`}
           </Button>
         </div>
       </div>
@@ -142,6 +154,7 @@ export function SendMessage({
   const selected = delivery.serviceFor(draft.id)
   const [drafting, setDrafting] = useState(false)
   const [query, setQuery] = useState('')
+  const [selectedThread, setSelectedThread] = useState<Recipient>()
   const [form, setForm] = useState<EmailForm>()
   const email = selected ? selected !== 'slack' : /mail/i.test(draft.input.medium)
   const { accounts, slack, mailError, slackError } = useMessageConnections(menu, email)
@@ -180,7 +193,10 @@ export function SendMessage({
             ? 'Check your signed-in Slack account.'
             : '')
   const chooseService = (value: string) => {
-    if (service !== value) setQuery('')
+    if (service !== value) {
+      setQuery('')
+      setSelectedThread(undefined)
+    }
     delivery.chooseService(draft.id, value)
     setDrafting(false)
     setMenu(undefined)
@@ -212,10 +228,14 @@ export function SendMessage({
     const { kind, id } = recipient
     const slackSelf = kind === 'self' && id === sender
     if (!sender || email || kind === 'gmail' || disabled || (!canSend && !drafting && !slackSelf)) return
+    if (recipient.thread) {
+      setSelectedThread(recipient)
+      setQuery('')
+    }
     setMenu(undefined)
     void delivery.run(draft, {
       recipient,
-      destination: kind === 'self' ? { kind } : { kind, to: id },
+      destination: kind === 'self' ? { kind } : { kind, to: id, replyTo: recipient.thread?.url },
       sender,
       workspace: connected?.workspace,
       saveDraft: drafting,
@@ -289,7 +309,9 @@ export function SendMessage({
         <Popover
           position="top-end"
           offset={7}
-          width={email ? 430 : 340}
+          preventPositionChangeWhenVisible={false}
+          middlewares={{ shift: { padding: 10, crossAxis: true } }}
+          width={email ? 430 : draft.input.slackReplyTo || selectedThread ? 385 : 340}
           radius="lg"
           shadow="md"
           trapFocus
@@ -336,6 +358,7 @@ export function SendMessage({
                     <small>
                       {review.targetId} · {new URL(review.workspace).hostname}
                     </small>
+                    {review.thread && <small>Reply in thread · “{review.thread.excerpt}”</small>}
                   </span>
                 </UnstyledButton>
               </>
@@ -386,6 +409,9 @@ export function SendMessage({
               <RecipientPicker
                 path={draftPath(chatId, state?.savedId ?? draft.id)}
                 sender={sender}
+                workspace={connected?.workspace}
+                replyTo={draft.input.slackReplyTo}
+                selectedThread={selectedThread}
                 canSend={!!canSend}
                 hint={draft.input.recipient}
                 drafting={drafting}

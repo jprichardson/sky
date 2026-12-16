@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import type { DmRoot } from '#commands/all/slack/lib/dmReplies.ts'
 import type { SlackSuggestion } from '#commands/all/slack/read/lib/targets.ts'
 import { addressLabel, emailDraftParts, sameRecipients } from '#lib/messaging/email.ts'
 import type { Destination, Review } from '#lib/messaging/send.ts'
@@ -7,7 +8,7 @@ import type { EmailForm } from './emailRecipients.ts'
 
 type Action = 'send' | 'save-slack-draft' | 'save-gmail-draft'
 type Preview = { approvalId: string; review: Review; action: Action }
-export type Recipient = Omit<SlackSuggestion, 'kind'> & { kind: Destination['kind']; lookup?: boolean }
+export type Recipient = Omit<SlackSuggestion, 'kind'> & { kind: Destination['kind']; lookup?: boolean; thread?: DmRoot }
 type Result = { message: string; url?: string; error?: boolean }
 type Delivery = {
   draftId: string
@@ -110,6 +111,9 @@ export function useMessageDelivery(chatId: string, initialEmail: (draft: Writing
               review.text !== emailDraftParts(currentDraftVersion(draft).text).body ||
               review.subject !== destination.subject
             : review.senderId !== sender ||
+              recipient?.thread?.url !== review.thread?.url ||
+              recipient?.thread?.excerpt !== review.thread?.excerpt ||
+              (recipient?.thread && recipient.id !== review.targetId && recipient.id !== review.thread?.channel) ||
               (destination.kind === 'self' && review.targetId !== sender) ||
               (workspace && new URL(workspace).origin !== review.workspace))
         ) {
@@ -135,7 +139,12 @@ export function useMessageDelivery(chatId: string, initialEmail: (draft: Writing
       update({ pending: action === 'send' ? 'Sending…' : 'Creating draft…', preview: choice ? undefined : preview })
       const receipt = await post({ action, approvalId })
       if (!receipt) return
-      const label = review.provider === 'gmail' ? addressLabel(review.to) : review.label
+      const label =
+        review.provider === 'gmail'
+          ? addressLabel(review.to)
+          : review.thread
+            ? `${review.label} · Thread reply`
+            : review.label
       const app = review.provider === 'gmail' ? 'Gmail' : 'Slack'
       update({
         result: {

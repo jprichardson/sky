@@ -83,6 +83,13 @@ The approval binds the provider, destination and text to a draft write and canno
 Slack checks for another draft before saving. Gmail creates an addressed draft with an optional subject.
 Both keep their draft links separate from delivery receipts.
 
+A one-to-one Slack reply carries the original message link in `slackReplyTo` across edits.
+The picker can also resolve an older draft's source or let the owner choose a message.
+The browser remembers the preferred reply location per Slack account. A fresh DM uses the main composer.
+The review binds the verified DM and thread root. A missing root cannot turn a reply into a new DM.
+Slack has a separate draft composer for each thread, so the check for existing words includes the root timestamp.
+Send deduplication still covers the person across both locations.
+
 `delivery.ts` reserves a chat draft version and target under the draft lock before dispatch.
 A receipt links to the sent message. A definite refusal releases the reservation.
 After a lost response or interruption the reservation remains, so a reload or another tab cannot repeat that send.
