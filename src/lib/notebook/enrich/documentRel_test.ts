@@ -5,6 +5,7 @@ import {
   type DocumentRelInput,
   type DocumentRelServices,
   documentReferenceWindows,
+  documentRelServices,
   documentTimeRef,
   mergeDocumentRel,
   resolveDocumentRel,
@@ -446,4 +447,29 @@ test('document rel - a dated reference resolves to the same-day context document
     },
     expected: { refs: [video.replace(/\.md$/, '')], searchedDay: '2026-10-06', type: 'video' },
   })
+})
+
+test('document rel - saves running together send Sky a few searches at a time', async () => {
+  const original = globalThis.fetch
+  let open = 0
+  let most = 0
+  globalThis.fetch = (async () => {
+    open++
+    most = Math.max(most, open)
+    await new Promise((resolve) => setTimeout(resolve, 1))
+    open--
+    return Response.json({ data: { documents: [{ path: 'time/a.md' }] } })
+  }) as unknown as typeof fetch
+  try {
+    const { search } = documentRelServices
+    const found = await Promise.all(Array.from({ length: 60 }, () => search({ bodyContains: 'Atlas' }, 61)))
+    assert({
+      given: 'sixty searches asked for at once',
+      should: 'answer them all with no more than eight waiting on Sky',
+      actual: { answered: found.flat().length, most },
+      expected: { answered: 60, most: 8 },
+    })
+  } finally {
+    globalThis.fetch = original
+  }
 })

@@ -1,6 +1,7 @@
 import * as path from 'node:path'
 import { generateText, Output } from 'ai'
 import { z } from 'zod'
+import mapLimit from '#commands/all/slack/lib/mapLimit.ts'
 import { logAIError } from '#shared/ai/errorLog.ts'
 import { aiModelFor, OPUS } from '#shared/ai/models.ts'
 import { PORT_SERVER } from '#shared/config.ts'
@@ -56,6 +57,8 @@ export interface DocumentRelServices {
 
 const WINDOW_CHARS = 24_000
 const SEARCH_LIMIT = 60
+/** References looked up at once: each is several searches and one judgment. */
+const CONCURRENCY = 6
 const GENERIC_TERMS = new Set([
   'meeting',
   'meetings',
@@ -335,27 +338,24 @@ export async function resolveDocumentRel(
   services: DocumentRelServices = documentRelServices,
 ): Promise<string[] | undefined> {
   try {
-    const mentions: DocumentMention[] = []
-    for (const window of documentReferenceWindows(input.turns, input.today)) {
-      // Detection sees only conversation. Showing candidate paths here can
-      // turn a general topic into an invented reference to a background file.
-      mentions.push(...(await services.extract(window, input.today)))
-    }
+    // Detection sees only conversation. Showing candidate paths here can
+    // turn a general topic into an invented reference to a background file.
+    const extracted = await Promise.all(
+      documentReferenceWindows(input.turns, input.today).map((window) => services.extract(window, input.today)),
+    )
+    const seen = new Set<string>()
     // Phrases that state a reference outright are read without the model;
     // the matcher below still decides what they refer to.
-    mentions.push(...scanReferenceMentions(input.turns, input.today))
+    const mentions = [...extracted.flat(), ...scanReferenceMentions(input.turns, input.today)].filter((mention) => {
+      const key = `${mention.message}:${mention.quote}`
+      if (seen.has(key) || !mention.quote.trim()) return false
+      seen.add(key)
+      return input.turns[mention.message]?.content.includes(mention.quote) ?? false
+    })
     const excluded = new Set((input.excludePaths ?? []).map((p) => documentTimeRef(p, input.baseDir)))
-    const refs = new Set<string>()
-    const seen = new Set<string>()
     const reads = new Map<string, Promise<string | null>>()
-    for (const mention of mentions) {
+    const resolved = await mapLimit(mentions, CONCURRENCY, async (mention): Promise<string | undefined> => {
       try {
-        const turn = input.turns[mention.message]
-        if (!turn || !mention.quote.trim() || !turn.content.includes(mention.quote)) continue
-        const key = `${mention.message}:${mention.quote}`
-        if (seen.has(key)) continue
-        seen.add(key)
-
         const candidates = new Set<string>()
         const hinted = mention.path ? documentTimeRef(mention.path, input.baseDir) : undefined
         // A model-invented path is not a hint. It must occur in a turn or be one
@@ -371,7 +371,7 @@ export async function resolveDocumentRel(
           if (mention.type) where.type = mention.type
           if (mention.dateGte && /^\d{4}-\d{2}-\d{2}$/.test(mention.dateGte)) where.dateGte = mention.dateGte
           if (mention.dateLte && /^\d{4}-\d{2}-\d{2}$/.test(mention.dateLte)) where.dateLte = mention.dateLte
-          if (terms.length === 0 && !where.dateGte && !where.dateLte) continue
+          if (terms.length === 0 && !where.dateGte && !where.dateLte) return undefined
           // A dated reference ("today's memo") can mean a document the chat
           // already had in context that day: those are candidates by date,
           // not only by a term in their filename.
@@ -402,13 +402,13 @@ export async function resolveDocumentRel(
                 ]),
           )
           // A lone visible candidate is not unique when a search omitted others.
-          if (results.some((paths) => paths.length > SEARCH_LIMIT)) continue
+          if (results.some((paths) => paths.length > SEARCH_LIMIT)) return undefined
           for (const p of results.flat()) {
             const ref = documentTimeRef(p, input.baseDir)
             if (ref) candidates.add(ref)
           }
         }
-        if (candidates.size > SEARCH_LIMIT) continue
+        if (candidates.size > SEARCH_LIMIT) return undefined
         const verified: DocumentRelCandidate[] = []
         for (const ref of candidates) {
           if (excluded.has(ref)) continue
@@ -418,24 +418,48 @@ export async function resolveDocumentRel(
           if (content !== null && content !== undefined)
             verified.push({ ref, details: candidateDetails(content, terms) })
         }
-        if (verified.length === 0) continue
+        if (verified.length === 0) return undefined
         const matches = [...new Set(await services.match(mention, conversationAround(input, mention), verified))]
         if (matches.length === 1 && verified.some((candidate) => candidate.ref === matches[0])) {
           // Keep the extension for file reads; stored rel uses the extensionless time ref.
-          refs.add(matches[0].replace(/\.md$/, ''))
+          return matches[0].replace(/\.md$/, '')
         }
       } catch (err) {
         await services.reportError((err as Error).message)
       }
-    }
-    return refs.size > 0 ? [...refs] : undefined
+      return undefined
+    })
+    const refs = [...new Set(resolved.filter((ref): ref is string => ref !== undefined))]
+    return refs.length > 0 ? refs : undefined
   } catch (err) {
     await services.reportError((err as Error).message)
     return undefined
   }
 }
 
+/**
+ * A search takes Sky milliseconds, but it answers one at a time and drops a
+ * request left waiting ten seconds. Several chats saving at once
+ * sent hundreds together, and every one dropped cost a link (2026-12-16). They
+ * wait here instead, across every save in the process.
+ */
+const MAX_REQUESTS = 8
+let sent = 0
+const queued: Array<() => void> = []
+
 async function query<T>(query: string, variables: Record<string, unknown>): Promise<T> {
+  if (sent < MAX_REQUESTS) sent++
+  else await new Promise<void>((send) => queued.push(send))
+  try {
+    return await request<T>(query, variables)
+  } finally {
+    const next = queued.shift()
+    if (next) next()
+    else sent--
+  }
+}
+
+async function request<T>(query: string, variables: Record<string, unknown>): Promise<T> {
   const response = await fetch(`http://localhost:${PORT_SERVER}/graphql`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
