@@ -3009,28 +3009,55 @@ function Choice({
 /** The filed document's front matter, editable through the explorer's own rail. */
 function FiledDetails({ file }: { file: string }) {
   const [doc, setDoc] = useState<{ content: string; version: number } | null>(null)
+  const docRef = useRef<{ content: string; version: number } | null>(null)
+  const saveQueue = useRef<Promise<void>>(Promise.resolve())
   const [saveError, setSaveError] = useState<string | null>(null)
   const encoded = file.split('/').map(encodeURIComponent).join('/')
+  const encodedRef = useRef(encoded)
+  encodedRef.current = encoded
   useEffect(() => {
+    let alive = true
+    docRef.current = null
+    setDoc(null)
+    setSaveError(null)
     fetch(`/docs/_api/content/${encoded}`)
       .then((r) => (r.ok ? r.json() : null))
-      .then((b) => b && setDoc(b as { content: string; version: number }))
+      .then((b) => {
+        if (!alive || !b) return
+        const loaded = b as { content: string; version: number }
+        docRef.current = loaded
+        setDoc(loaded)
+      })
       .catch(() => {})
+    return () => {
+      alive = false
+    }
   }, [encoded])
   const split = useMemo(() => splitFrontmatter(doc?.content ?? ''), [doc?.content])
-  const save = async (text: string | null) => {
-    if (!doc) return
-    setSaveError(null)
-    const content = joinFrontmatter(text, split.body)
-    const r = await fetch(`/docs/_api/content/${encoded}`, {
-      method: 'PUT',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ content, version: doc.version }),
-    })
-    const b = (await r.json().catch(() => ({}))) as { version?: number; message?: string }
-    if (!r.ok || b.version === undefined)
-      throw new Error(b.message ?? 'Could not save the changes. Open the record and try again.')
-    setDoc({ content, version: b.version })
+  const save = (text: string | null) => {
+    const target = encoded
+    const task = saveQueue.current
+      .catch(() => {})
+      .then(async () => {
+        const current = docRef.current
+        if (!current || encodedRef.current !== target) return
+        setSaveError(null)
+        const content = joinFrontmatter(text, splitFrontmatter(current.content).body)
+        const r = await fetch(`/docs/_api/content/${target}`, {
+          method: 'PUT',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ content, version: current.version }),
+        })
+        const b = (await r.json().catch(() => ({}))) as { version?: number; message?: string }
+        if (!r.ok || b.version === undefined)
+          throw new Error(b.message ?? 'Could not save the changes. Open the record and try again.')
+        if (encodedRef.current !== target) return
+        const next = { content, version: b.version }
+        docRef.current = next
+        setDoc(next)
+      })
+    saveQueue.current = task
+    return task
   }
   const state = useFrontmatter(
     doc ? split.frontmatter : null,

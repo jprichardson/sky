@@ -14,7 +14,7 @@ import { renderStatic } from '../editor/wysiwyg/render.ts'
 import { RenderedHtml } from '../lib/renderedHtml.tsx'
 import { LinkTypeFilters, linkTypesHaveDates, linkTypesLabel } from './linkFilters.tsx'
 import { LinkIcon } from './linkIcon.tsx'
-import { webLinkOf } from './links.ts'
+import { currentLinkSearch, type LinkSearchOutcome, linkSearchQuery, webLinkOf } from './links.ts'
 
 async function request<T>(url: string, body?: unknown): Promise<T> {
   const response = await fetch(
@@ -96,8 +96,12 @@ function Preview({ item }: { item: LinkItem }) {
   )
 }
 
-function Picker({
+function PickerBody({
   opened,
+  phone,
+  busy,
+  onBusyChange,
+  onEscapeBlockedChange,
   onClose,
   onPick,
   selected,
@@ -105,13 +109,16 @@ function Picker({
   file,
 }: {
   opened: boolean
+  phone: boolean
+  busy: boolean
+  onBusyChange: (busy: boolean) => void
+  onEscapeBlockedChange: (blocked: boolean) => void
   onClose: () => void
   onPick: (items: LinkItem[]) => Promise<void>
   selected: string[]
   selectedPaths: string[]
   file?: string
 }) {
-  const phone = useMediaQuery('(max-width: 900px)') ?? false
   const [query, setQuery] = useState('')
   const [kinds, setKinds] = useState<LinkKind[]>([])
   const [filtersOpened, setFiltersOpened] = useState(false)
@@ -119,43 +126,32 @@ function Picker({
   const [day, setDay] = useState('')
   const [today, setToday] = useState(PlainDate.today().ymd)
   const [offset, setOffset] = useState(0)
-  const [result, setResult] = useState<LinkSearch | null>(null)
-  const [error, setError] = useState<string | null>(null)
-  const [busy, setBusy] = useState(false)
+  const [loaded, setLoaded] = useState<LinkSearchOutcome<LinkSearch> | null>(null)
+  const [actionError, setActionError] = useState<string | null>(null)
   const [pending, setPending] = useState<LinkItem[]>([])
   const [preview, setPreview] = useState<string | null>(null)
   const list = useRef<HTMLDivElement>(null)
+  const requestKey = linkSearchQuery({ query, kinds, day, offset, file })
+  const { result, error: searchError, loading } = currentLinkSearch(opened, requestKey, loaded)
+  const error = actionError ?? searchError
   useEffect(() => {
-    if (opened) {
-      setQuery('')
-      setKinds([])
-      setFiltersOpened(false)
-      setDatesOpened(false)
-      setDay('')
-      setOffset(0)
-      setPreview(null)
-      setError(null)
-      setPending([])
-    }
-  }, [opened])
+    onEscapeBlockedChange(filtersOpened || datesOpened)
+    return () => onEscapeBlockedChange(false)
+  }, [filtersOpened, datesOpened, onEscapeBlockedChange])
   useEffect(() => {
     if (!opened) return
     let alive = true
-    setResult(null)
-    setError(null)
     const timer = window.setTimeout(
       () => {
-        const params = new URLSearchParams({ q: query, day, offset: String(offset), exclude: file ?? '' })
-        for (const kind of kinds) params.append('kind', kind)
-        void request<LinkSearch>(`/docs/_api/links?${params}`)
+        void request<LinkSearch>(`/docs/_api/links?${requestKey}`)
           .then((data) => {
             if (alive) {
-              setResult(data)
+              setLoaded({ key: requestKey, data })
               setToday(data.today)
             }
           })
           .catch((failure: Error) => {
-            if (alive) setError(failure.message)
+            if (alive) setLoaded({ key: requestKey, error: failure.message })
           })
       },
       query ? 180 : 0,
@@ -164,17 +160,18 @@ function Picker({
       alive = false
       window.clearTimeout(timer)
     }
-  }, [opened, query, kinds, day, offset, file])
+  }, [opened, query, requestKey])
   const changeKinds = (next: LinkKind[]) => {
     setKinds(next)
     if (!linkTypesHaveDates(next)) setDay('')
     setOffset(0)
     setPreview(null)
+    setActionError(null)
   }
   const choose = async () => {
     if (busy || !pending.length) return
-    setBusy(true)
-    setError(null)
+    onBusyChange(true)
+    setActionError(null)
     try {
       const choices: LinkItem[] = []
       for (const item of pending) {
@@ -187,9 +184,9 @@ function Picker({
       await onPick(choices)
       onClose()
     } catch (failure) {
-      setError((failure as Error).message)
+      setActionError((failure as Error).message)
     } finally {
-      setBusy(false)
+      onBusyChange(false)
     }
   }
   const close = () => {
@@ -225,10 +222,10 @@ function Picker({
           : dateLabel(item.date, today)
     groups.set(label, [...(groups.get(label) ?? []), item])
   }
-  const body = (
+  return (
     <div
       className="sky-link-picker"
-      aria-busy={busy || (!result && !error)}
+      aria-busy={busy || loading}
       onKeyDown={(event) => {
         // Escape belongs to this picker or its popover, not the enclosing Details rail.
         if (event.key === 'Escape') event.stopPropagation()
@@ -242,6 +239,7 @@ function Picker({
         onChange={(e) => {
           setQuery(e.currentTarget.value)
           setOffset(0)
+          setActionError(null)
         }}
         onKeyDown={move}
       />
@@ -275,6 +273,7 @@ function Picker({
                 onChange={(v) => {
                   setDay(v ?? '')
                   setOffset(0)
+                  setActionError(null)
                 }}
                 allowDeselect={false}
                 disabled={busy}
@@ -287,7 +286,7 @@ function Picker({
             </p>
           )}
           <div className="sky-link-results" ref={list} onKeyDown={move} aria-live="polite">
-            {!result && !error ? (
+            {loading ? (
               <p>Loading records…</p>
             ) : result?.items.length === 0 ? (
               <p>No matching records. Try another title, person, or date.</p>
@@ -310,13 +309,14 @@ function Picker({
                           wrapperProps={{ 'data-selected': checked || undefined, 'data-linked': chosen || undefined }}
                           checked={chosen || checked}
                           disabled={chosen || busy}
-                          onChange={() =>
+                          onChange={() => {
+                            setActionError(null)
                             setPending((choices) =>
                               choices.some((choice) => choice.path === item.path)
                                 ? choices.filter((choice) => choice.path !== item.path)
                                 : [...choices, item],
                             )
-                          }
+                          }}
                           aria-label={`${chosen ? 'Linked' : 'Select'} ${title}${item.org ? ` · ${item.org}` : ''}`}
                           label={
                             <>
@@ -374,6 +374,46 @@ function Picker({
       </div>
     </div>
   )
+}
+
+function Picker({
+  opened,
+  openId,
+  onClose,
+  onPick,
+  selected,
+  selectedPaths,
+  file,
+}: {
+  opened: boolean
+  openId: number
+  onClose: () => void
+  onPick: (items: LinkItem[]) => Promise<void>
+  selected: string[]
+  selectedPaths: string[]
+  file?: string
+}) {
+  const phone = useMediaQuery('(max-width: 900px)') ?? false
+  const [busy, setBusy] = useState(false)
+  const [escapeBlocked, setEscapeBlocked] = useState(false)
+  const close = () => {
+    if (!busy) onClose()
+  }
+  const body = (
+    <PickerBody
+      key={openId}
+      opened={opened}
+      phone={phone}
+      busy={busy}
+      onBusyChange={setBusy}
+      onEscapeBlockedChange={setEscapeBlocked}
+      onClose={onClose}
+      onPick={onPick}
+      selected={selected}
+      selectedPaths={selectedPaths}
+      file={file}
+    />
+  )
   return phone ? (
     <Drawer
       opened={opened}
@@ -383,7 +423,7 @@ function Picker({
       size="90dvh"
       classNames={{ content: 'sky-link-dialog-content', body: 'sky-link-dialog-body' }}
       closeButtonProps={{ disabled: busy }}
-      closeOnEscape={!filtersOpened && !datesOpened}
+      closeOnEscape={!escapeBlocked}
     >
       {body}
     </Drawer>
@@ -396,7 +436,7 @@ function Picker({
       size={820}
       classNames={{ content: 'sky-link-dialog-content', body: 'sky-link-dialog-body' }}
       closeButtonProps={{ disabled: busy }}
-      closeOnEscape={!filtersOpened && !datesOpened}
+      closeOnEscape={!escapeBlocked}
     >
       {body}
     </Modal>
@@ -416,6 +456,7 @@ export function LinksInput({
   file?: string
 }) {
   const [opened, setOpened] = useState(false)
+  const [openId, setOpenId] = useState(0)
   const [items, setItems] = useState<Record<string, LinkItem>>({})
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -486,7 +527,15 @@ export function LinksInput({
         )
       })}
       {!readOnly && onChange && (
-        <Button size="sm" variant="secondary" disabled={busy} onClick={() => setOpened(true)}>
+        <Button
+          size="sm"
+          variant="secondary"
+          disabled={busy}
+          onClick={() => {
+            setOpenId((n) => n + 1)
+            setOpened(true)
+          }}
+        >
           + Add link
         </Button>
       )}
@@ -497,6 +546,7 @@ export function LinksInput({
       )}
       <Picker
         opened={opened}
+        openId={openId}
         onClose={() => setOpened(false)}
         file={file}
         selected={values}

@@ -1,5 +1,5 @@
 import { assert, test } from '#test'
-import { splitLinks, webLinkOf } from './links.ts'
+import { currentLinkSearch, linkSearchQuery, splitLinks, webLinkOf } from './links.ts'
 
 test({ name: 'links - an address in a sentence becomes a run of its own, punctuation left to the sentence' }, () => {
   assert({
@@ -67,3 +67,37 @@ test({ name: 'links - a saved link that is not a web address stays as it was sav
     expected: [null, null, null, null],
   })
 })
+
+test(
+  { name: 'links - search state drops stale results synchronously when query, filters or open state change' },
+  () => {
+    const initialKey = linkSearchQuery({ query: '', kinds: [], day: '', offset: 0, file: 'notes/preview.md' })
+    const typedKey = linkSearchQuery({ query: 'jd', kinds: [], day: '', offset: 0, file: 'notes/preview.md' })
+    const filteredKey = linkSearchQuery({
+      query: '',
+      kinds: ['video'],
+      day: '2026-01-27',
+      offset: 0,
+      file: 'notes/preview.md',
+    })
+    const loaded = { key: initialKey, data: ['Jane Doe', 'Jane Example'] }
+    assert({
+      given: 'a loaded empty search followed by a new query, filter change, matching error, or closed picker',
+      should: 'only expose results whose request key matches the current search while opened',
+      actual: [
+        currentLinkSearch(true, initialKey, loaded),
+        currentLinkSearch(true, typedKey, loaded),
+        currentLinkSearch(true, filteredKey, loaded),
+        currentLinkSearch(true, typedKey, { key: typedKey, error: 'Search failed' }),
+        currentLinkSearch(false, initialKey, loaded),
+      ],
+      expected: [
+        { result: ['Jane Doe', 'Jane Example'], error: null, loading: false },
+        { result: null, error: null, loading: true },
+        { result: null, error: null, loading: true },
+        { result: null, error: 'Search failed', loading: false },
+        { result: null, error: null, loading: false },
+      ],
+    })
+  },
+)

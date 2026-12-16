@@ -1,8 +1,9 @@
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import * as path from 'node:path'
+import type { Page } from 'playwright'
 import { env } from '#shared/sys/mod.ts'
 import { assert, test } from '#test'
-import { runWysiwygE2e } from './httpWysiwygE2eTestHelpers.ts'
+import { runWysiwygE2e, waitForSaveResponse } from './httpWysiwygE2eTestHelpers.ts'
 import { readSrt } from './import/readback.ts'
 
 const DAY = '2026-01-28'
@@ -13,6 +14,36 @@ const BRANCH = `${CHAT.slice(0, -3)}/10-00_Budget.md`
 const MESSAGE = 'time/2026/W05/01-27/actions/messages/Email_Atlas.md'
 const FILED = 'time/2026/W05/01-28/actions/videos/Loom_followup.md'
 const SRT = '1\n00:00:00,000 --> 00:00:02,000\nHere is the Atlas follow-up.\n'
+
+async function waitForLinkSearch(
+  page: Page,
+  expected: { query?: string; kinds?: string[]; day?: string },
+  action: () => Promise<unknown>,
+) {
+  const [response] = await Promise.all([
+    page.waitForResponse((response) => {
+      const url = new URL(response.url())
+      if (url.pathname !== '/docs/_api/links') return false
+      if (expected.query !== undefined && url.searchParams.get('q') !== expected.query) return false
+      if (expected.day !== undefined && url.searchParams.get('day') !== expected.day) return false
+      if (expected.kinds !== undefined) {
+        const actualKinds = url.searchParams.getAll('kind')
+        if (actualKinds.length !== expected.kinds.length || expected.kinds.some((k, i) => actualKinds[i] !== k))
+          return false
+      }
+      return true
+    }),
+    action(),
+  ])
+  await response.finished()
+  assert({
+    given: `link search response for ${response.url()}`,
+    should: 'succeed with HTTP 200',
+    actual: response.ok(),
+    expected: true,
+  })
+  await page.locator('.sky-link-picker[aria-busy="false"]').waitFor()
+}
 
 test(
   { name: 'link search favors frequently linked names and retains specific records and aliases', timeout: 30000 },
@@ -38,14 +69,8 @@ test(
       async ({ page, origin, relativePath, file, errors }) => {
         await page.goto(`${origin}/explorer/${relativePath}`)
         await page.getByRole('button', { name: 'Edit', exact: true }).click()
-        const search = async (query: string) => {
-          const response = page.waitForResponse((response) => {
-            const url = new URL(response.url())
-            return url.pathname === '/docs/_api/links' && url.searchParams.get('q') === query
-          })
-          await page.getByLabel('Search notebook links').fill(query)
-          await response
-          await page.locator('.sky-link-picker[aria-busy="false"]').waitFor()
+        const search = async (query: string, kinds?: string[]) => {
+          await waitForLinkSearch(page, { query, kinds }, () => page.getByLabel('Search notebook links').fill(query))
           return page.locator('.sky-link-title').allTextContents()
         }
         for (const width of [1500, 430]) {
@@ -68,27 +93,26 @@ test(
           assert({
             given: `person search at ${width}px, with exact and substring matches sharing a date`,
             should: 'show names and aliases by relevance without regrouping them by date',
-            actual: await search('jay'),
+            actual: await search('jay', ['person']),
             expected: ['Jane Doe', 'Jayden Doe', 'Sanjay Example', 'Bob Example'],
           })
           await page.getByRole('button', { name: 'Cancel', exact: true }).click()
+          await page.locator('.sky-link-picker').waitFor({ state: 'hidden' })
         }
         await page.getByRole('button', { name: '+ Add link', exact: true }).click()
-        await page.getByLabel('Search notebook links').fill('jd')
+        await search('jd')
         await page.getByRole('heading', { name: 'Search results', exact: true }).waitFor()
         await page.getByLabel('Search notebook links').press('ArrowDown')
-        const saved = page.waitForResponse(
-          (response) => response.url().includes('/docs/_api/content/') && response.request().method() === 'PUT',
-        )
         await page.keyboard.press('Enter')
-        await page.getByRole('button', { name: 'Add 1 link', exact: true }).click()
-        await saved
+        const saved = await waitForSaveResponse(page, `/docs/_api/content/${relativePath}`, () =>
+          page.getByRole('button', { name: 'Add 1 link', exact: true }).click(),
+        )
         await page.locator('[data-section="links"] a').filter({ hasText: 'Jane Doe' }).waitFor()
         assert({
           given: 'a person selected by alias with the keyboard',
           should: 'save the canonical name without browser errors',
-          actual: [(await readFile(file, 'utf8')).includes('  - Jane Doe'), errors],
-          expected: [true, []],
+          actual: [saved.ok(), (await readFile(file, 'utf8')).includes('  - Jane Doe'), errors],
+          expected: [true, true, []],
         })
       },
     )
@@ -163,7 +187,9 @@ test(
             .dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: transfer }))
         }, SRT)
         await page.getByText('New video from a transcript', { exact: true }).waitFor()
-        await page.getByRole('button', { name: '+ Add link', exact: true }).click()
+        await waitForLinkSearch(page, { query: '' }, () =>
+          page.getByRole('button', { name: '+ Add link', exact: true }).click(),
+        )
         await page.getByRole('checkbox', { name: 'Select Atlas walkthrough', exact: true }).waitFor()
         await page.getByRole('button', { name: 'Preview Atlas walkthrough' }).click()
         await page.getByText('The original walkthrough explains the launch checklist.', { exact: true }).waitFor()
@@ -173,22 +199,30 @@ test(
         await page.getByRole('link', { name: 'Open full record ↗' }).click()
         await (await popup).close()
         await page.getByRole('button', { name: 'More types', exact: true }).click()
-        await page.getByRole('checkbox', { name: 'Include Videos', exact: true }).check()
+        await waitForLinkSearch(page, { query: '', kinds: ['video'] }, () =>
+          page.getByRole('checkbox', { name: 'Include Videos', exact: true }).check(),
+        )
         await page.getByRole('combobox', { name: 'Link date', exact: true }).click()
-        await page.getByRole('option', { name: 'Yesterday', exact: true }).click()
+        await waitForLinkSearch(page, { query: '', kinds: ['video'], day: '2026-01-27' }, () =>
+          page.getByRole('option', { name: 'Yesterday', exact: true }).click(),
+        )
         await page.getByRole('checkbox', { name: 'Select Atlas walkthrough', exact: true }).check()
         await page.getByRole('button', { name: 'Add 1 link', exact: true }).click()
+        await page.locator('.sky-link-picker').waitFor({ state: 'hidden' })
         await page.locator('.sky-import-links a').filter({ hasText: 'Atlas walkthrough' }).waitFor()
         await page.getByRole('button', { name: 'Start', exact: true }).click()
         await page.getByRole('button', { name: 'Looks right', exact: true }).waitFor()
         await page.reload()
         await page.locator('.sky-import-links a').filter({ hasText: 'Atlas walkthrough' }).waitFor()
         await page.getByRole('button', { name: '+ Add link', exact: true }).click()
-        await page.getByLabel('Search notebook links').fill('budget')
+        await waitForLinkSearch(page, { query: 'budget' }, () =>
+          page.getByLabel('Search notebook links').fill('budget'),
+        )
         await page.getByText('From turn 2 of Atlas planning', { exact: true }).waitFor()
         await page.getByLabel('Search notebook links').press('ArrowDown')
         await page.keyboard.press('Enter')
         await page.getByRole('button', { name: 'Add 1 link', exact: true }).click()
+        await page.locator('.sky-link-picker').waitFor({ state: 'hidden' })
         await page.locator('.sky-import-links a').filter({ hasText: 'Budget questions' }).waitFor()
         await page.getByRole('button', { name: 'Looks right', exact: true }).click()
         await page.getByRole('link', { name: 'Open it', exact: true }).waitFor()
@@ -208,13 +242,19 @@ test(
 
         await page.setViewportSize({ width: 430, height: 900 })
         await page.getByRole('button', { name: '+ Add link', exact: true }).click()
-        await page.getByLabel('Search notebook links').fill('follow-up email')
+        await waitForLinkSearch(page, { query: 'follow-up email' }, () =>
+          page.getByLabel('Search notebook links').fill('follow-up email'),
+        )
         await page.getByRole('checkbox', { name: 'Select Atlas follow-up email', exact: true }).waitFor()
         if (previewDir) await page.screenshot({ path: path.join(previewDir, 'mobile.png'), animations: 'disabled' })
         await page.getByRole('checkbox', { name: 'Select Atlas follow-up email', exact: true }).check()
-        await page.getByRole('button', { name: 'Add 1 link', exact: true }).click()
+        const addedAfterFiling = await waitForSaveResponse(page, `/docs/_api/content/${FILED}`, () =>
+          page.getByRole('button', { name: 'Add 1 link', exact: true }).click(),
+        )
         await page.locator('[data-section="links"] a').filter({ hasText: 'Atlas follow-up email' }).waitFor()
-        await page.getByRole('button', { name: 'Remove link to Budget questions' }).click()
+        const removedAfterFiling = await waitForSaveResponse(page, `/docs/_api/content/${FILED}`, () =>
+          page.getByRole('button', { name: 'Remove link to Budget questions' }).click(),
+        )
         await page
           .locator('[data-section="links"] a')
           .filter({ hasText: 'Budget questions' })
@@ -224,12 +264,14 @@ test(
           given: 'links edited after filing on a phone',
           should: 'add the message and remove only the chosen branch',
           actual: [
+            addedAfterFiling.ok(),
+            removedAfterFiling.ok(),
             edited.includes('actions/messages/Email_Atlas'),
             edited.includes('10-00_Budget'),
             edited.includes('actions/videos/Loom_Atlas'),
             edited.includes('Existing context'),
           ],
-          expected: [true, false, true, true],
+          expected: [true, true, true, false, true, true],
         })
         const backlinks = await (await page.request.get(`${origin}/docs/_api/backlinks?path=${VIDEO}`)).json()
         assert({
