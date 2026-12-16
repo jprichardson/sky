@@ -156,6 +156,7 @@
   margin-inline-start: auto;
 }
 .sky-send-menu a,
+.sky-beeper-receipt,
 .sky-send-result a,
 .sky-writing-draft .sky-writing-receipt a {
   color: var(--sky-action-primary);
@@ -163,6 +164,7 @@
   font-weight: 550;
 }
 .sky-send-menu a:hover,
+.sky-beeper-receipt:hover,
 .sky-send-result a:hover,
 .sky-writing-receipt a:hover {
   text-decoration: underline;

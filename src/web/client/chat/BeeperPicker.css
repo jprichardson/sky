@@ -1,0 +1,25 @@
+.sky-send-search .mantine-Input-section[data-position='right']:has(.sky-beeper-attach) {
+  width: 42px;
+}
+.sky-send-search:has(.sky-beeper-attach) input {
+  padding-inline-end: 42px;
+}
+.sky-beeper-attach {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: var(--mantine-radius-md);
+}
+.sky-beeper-attach:is(:hover, :focus-visible),
+.sky-beeper-file {
+  background: var(--sky-s2);
+}
+.sky-beeper-file {
+  font-size: 14px;
+}
+.sky-beeper-identity {
+  display: block;
+  font-size: 14px;
+  color: var(--sky-text-2);
+}

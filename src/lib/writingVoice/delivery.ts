@@ -1,5 +1,6 @@
 import { slackDraftText } from '#commands/all/slack/draft/lib/format.ts'
 import { reviewSlackMessage, saveSlackDraft } from '#commands/all/slack/lib/send.ts'
+import { reviewBeeperMessage, saveBeeperDraft } from '#lib/beeper/send.ts'
 import { reviewEmail, saveGmailDraft } from '#lib/google/send.ts'
 import { addressLabel, emailDraftParts, emailLists } from '#lib/messaging/email.ts'
 import { SendError } from '#lib/messaging/permissions.ts'
@@ -22,6 +23,13 @@ export type DraftSendHost = MessageHost & {
 }
 
 function destination(review: Review) {
+  if (review.provider === 'beeper')
+    return {
+      provider: review.provider,
+      sender: review.accountID,
+      target: review.targetId,
+      label: `${review.label} · ${review.network}`,
+    }
   if (review.provider === 'gmail') {
     // Reordering or moving the same recipients between fields must not bypass a prior attempt.
     // Preserve old single-address keys and keep blind copies out of the visible receipt.
@@ -57,11 +65,15 @@ function check(draft: WritingDraft | undefined, revision: number, text?: string)
 function checkUnsent(draft: WritingDraft, review: Review) {
   const target = destination(review)
   const prior = currentDraftVersion(draft).deliveries?.find(
-    (sent) => sent.provider === target.provider && sent.workspace === target.workspace && sent.target === target.target,
+    (sent) =>
+      sent.provider === target.provider &&
+      sent.workspace === target.workspace &&
+      sent.target === target.target &&
+      (sent.provider !== 'beeper' || sent.sender === target.sender),
   )
   if (prior)
     throw new WritingVoiceError(
-      prior.url
+      prior.url || prior.beeperMessageID
         ? `This version was already sent to ${prior.label}. Open the sent message from the draft.`
         : `A send to ${prior.label} is unconfirmed. Check the conversation. Sky will not send this version twice.`,
       409,
@@ -108,22 +120,43 @@ export async function reviewProviderDraft(
   revision: number,
   target: Destination,
   signal?: AbortSignal,
+  file?: File,
 ) {
   const { text, draftId, commit } = await prepareDraft(host, id, revision)
   const review =
-    target.kind === 'gmail'
-      ? await reviewEmail(host, target, emailDraftParts(text).body, 'draft')
-      : await reviewSlackMessage('draft', target, slackDraftText(text), signal)
+    target.kind === 'beeper'
+      ? await reviewBeeperMessage(host, target, text, true, file)
+      : target.kind === 'gmail'
+        ? await reviewEmail(host, target, emailDraftParts(text).body, 'draft')
+        : await reviewSlackMessage('draft', target, slackDraftText(text), signal)
   return {
     review,
     draftId,
     saveDraft: (signal?: AbortSignal) =>
       commit(signal, async (draft, save) => {
+        const version = currentDraftVersion(draft)
+        if (review.provider === 'beeper') {
+          const receipt = await saveBeeperDraft(host, review, file, signal)
+          version.beeperDrafts = [
+            ...(version.beeperDrafts ?? []).filter(
+              (copy) => copy.id !== receipt.id || copy.accountID !== review.accountID,
+            ),
+            { ...receipt, accountID: review.accountID, label: `${review.label} · ${review.network}` },
+          ]
+          try {
+            await save()
+          } catch {
+            throw new SendError(
+              `The draft for ${review.label} was saved in Beeper. Sky couldn’t record it. Nothing was sent.`,
+              true,
+            )
+          }
+          return receipt
+        }
         const receipt =
           review.provider === 'gmail'
             ? await saveGmailDraft(host, review, signal)
             : await saveSlackDraft(review, signal)
-        const version = currentDraftVersion(draft)
         if (review.provider === 'gmail') {
           const copies = (version.gmailDrafts ??= [])
           copies.push({ ...receipt, account: review.account, to: review.to })
@@ -155,10 +188,11 @@ export async function reviewDraftSend(
   revision: number,
   target: Destination,
   signal?: AbortSignal,
+  file?: File,
 ): Promise<ReviewedSend & { draftId: () => string }> {
   const { shown, text, draftId, commit } = await prepareDraft(host, id, revision)
   const body = target.kind === 'gmail' ? emailDraftParts(text).body : text
-  const { review, send: dispatch } = await reviewMessage(host, target, body, signal)
+  const { review, send: dispatch } = await reviewMessage(host, target, body, signal, file)
   checkUnsent(shown, review)
   return {
     review,
@@ -182,12 +216,13 @@ export async function reviewDraftSend(
           }
           throw error
         }
-        attempt.url = receipt.url
+        if ('beeperMessageID' in receipt) attempt.beeperMessageID = receipt.beeperMessageID
+        else attempt.url = receipt.url
         try {
           await save()
         } catch {
           throw new SendError(
-            `The message was sent to ${attempt.label}, but Sky could not save its receipt. Do not resend. ${receipt.url}`,
+            `The message was sent to ${attempt.label}, but Sky could not save its receipt. Do not resend. ${'url' in receipt ? receipt.url : 'Check Beeper.'}`,
             true,
           )
         }

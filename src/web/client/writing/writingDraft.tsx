@@ -6,6 +6,7 @@ import { MAX_WRITING_CHARS } from '#lib/writingVoice/types.ts'
 import { MarkdownField } from '../editor/markdownEditor.tsx'
 import { renderStatic } from '../editor/wysiwyg/render.ts'
 import { RenderedHtml } from '../lib/renderedHtml.tsx'
+import { BeeperReceipt } from './BeeperReceipt.tsx'
 import { writingDraftDiffHtml } from './writingDraftDiff.ts'
 import { WritingVoiceQuestions } from './writingVoice.tsx'
 import './writingDraft.css'
@@ -476,13 +477,24 @@ export function WritingDraftEditor<T extends WritingDraft>({
           </a>
         </div>
       ))}
+      {current.beeperDrafts?.map((copy) => (
+        <div key={copy.accountID + copy.id} className="sky-writing-draft-actions sky-writing-receipt" role="status">
+          <BeeperReceipt chat={copy.id}>{`Draft for ${copy.label} · Open in Beeper`}</BeeperReceipt>
+        </div>
+      ))}
       {current.deliveries?.map((delivery) => (
         <div
-          key={(delivery.workspace ?? delivery.provider) + delivery.target}
+          key={(delivery.workspace ?? delivery.provider) + delivery.sender + delivery.target}
           className="sky-writing-draft-actions sky-writing-receipt"
           role="status"
         >
-          {delivery.url ? (
+          {delivery.provider === 'beeper' ? (
+            <BeeperReceipt chat={delivery.target}>
+              {delivery.beeperMessageID
+                ? `Sent to ${delivery.label} · Open in Beeper`
+                : `Delivery to ${delivery.label} is unconfirmed · Check Beeper`}
+            </BeeperReceipt>
+          ) : delivery.url ? (
             <a href={delivery.url} target="_blank" rel="noopener noreferrer">
               Sent to {delivery.label} · Open in {delivery.provider === 'gmail' ? 'Gmail' : 'Slack'} ↗
             </a>

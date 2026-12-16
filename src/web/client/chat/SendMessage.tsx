@@ -1,12 +1,15 @@
 import { Button, Loader, Menu, Modal, Popover, UnstyledButton } from '@mantine/core'
 import { useMediaQuery } from '@mantine/hooks'
 import { useMemo, useState } from 'react'
+import type { BeeperRecipient, BeeperReply } from '#lib/beeper/destinations.ts'
 import { addressLabel } from '#lib/messaging/email.ts'
 import type { Review } from '#lib/messaging/send.ts'
 import { currentDraftVersion, type WritingDraftView } from '#lib/writingVoice/draftTypes.ts'
 import { ServiceLogo } from '../day/ServiceLogo.tsx'
 import { renderStatic } from '../editor/wysiwyg/render.ts'
 import { RenderedHtml } from '../lib/renderedHtml.tsx'
+import { BeeperReceipt } from '../writing/BeeperReceipt.tsx'
+import { BeeperPicker } from './BeeperPicker.tsx'
 import { chatLinkHref, onChatLinkClick } from './chatLinks.ts'
 import { EmailPicker } from './EmailPicker.tsx'
 import type { EmailForm } from './emailRecipients.ts'
@@ -50,7 +53,7 @@ function SendReview({
   const [raw, setRaw] = useState(false)
   const phone = useMediaQuery('(max-width: 600px)')
   const html = useMemo(() => renderStatic(review.text, chatLinkHref), [review.text])
-  const app = review.provider === 'gmail' ? 'Gmail' : 'Slack'
+  const app = review.provider === 'gmail' ? 'Gmail' : review.provider === 'beeper' ? review.network : 'Slack'
   return (
     <Modal
       opened
@@ -70,7 +73,26 @@ function SendReview({
     >
       <div className="sky-send-scroll" tabIndex={0} onClick={onChatLinkClick}>
         <div className="sky-send-address">
-          {review.provider === 'gmail' ? (
+          {review.provider === 'beeper' ? (
+            <>
+              <div>
+                <span>To</span> <strong>{review.label}</strong> <small>{review.detail}</small>
+              </div>
+              <div>
+                <span>From</span> {review.sender} · {review.network} via Beeper
+              </div>
+              {review.reply && (
+                <div>
+                  <span>Reply to</span> {review.reply.author} · “{review.reply.excerpt}”
+                </div>
+              )}
+              {review.attachment && (
+                <div>
+                  <span>File</span> {review.attachment.name} · {Math.ceil(review.attachment.size / 1024)} KB
+                </div>
+              )}
+            </>
+          ) : review.provider === 'gmail' ? (
             <>
               <div>
                 <span>To</span> <strong>{addressLabel(review.to)}</strong>
@@ -156,46 +178,71 @@ export function SendMessage({
   const [query, setQuery] = useState('')
   const [selectedThread, setSelectedThread] = useState<Recipient>()
   const [form, setForm] = useState<EmailForm>()
-  const email = selected ? selected !== 'slack' : /mail/i.test(draft.input.medium)
-  const { accounts, slack, mailError, slackError } = useMessageConnections(menu, email)
+  const [file, setFile] = useState<File>()
+  const medium = draft.input.medium
+  const network = medium.match(
+    /\b(Beeper|Signal|iMessage|SMS|WhatsApp|Telegram|Discord|Messenger|Instagram|LinkedIn|Google Messages|Google Voice|Google Chat|Viber|WeChat|LINE|Tumblr|X DM)\b/i,
+  )?.[0]
+  const viaBeeper = selected ? selected.startsWith('beeper:') : !!network
+  const email = !viaBeeper && (selected ? selected !== 'slack' : /mail/i.test(medium))
+  const { accounts, slack, mailError, slackError, beeper, beeperError } = useMessageConnections(menu, email, viaBeeper)
+  const candidates = beeper?.filter((row) => network?.toLowerCase() === row.network.toLowerCase())
+  const beeperFrom = viaBeeper
+    ? selected
+      ? beeper?.find((row) => 'beeper:' + row.id === selected)
+      : candidates?.length === 1
+        ? candidates[0]
+        : undefined
+    : undefined
   const suggested = useEmailAccount(
     draftPath(chatId, draft.id),
     draft.revision,
     email && !selected && !disabled,
     accounts?.length === 1 ? accounts[0]?.email : undefined,
   )
-  const service = selected ?? (email ? (suggested.account ?? 'gmail') : 'slack')
+  const service =
+    selected ?? (viaBeeper ? 'beeper:' + (beeperFrom?.id ?? '') : email ? (suggested.account ?? 'gmail') : 'slack')
   const from = accounts?.find((row) => row.email === service)
   const connected = slack?.installed && slack.ok ? slack : undefined
-  const sender = email ? from?.email : connected?.userId
-  const canSend = email ? from?.sending : connected?.sending
-  const serviceName = email ? 'Gmail' : 'Slack'
-  const label = email ? (service === 'gmail' ? 'Email' : service) : 'Slack'
+  const sender = viaBeeper ? beeperFrom?.id : email ? from?.email : connected?.userId
+  const canSend = viaBeeper ? beeperFrom?.sending : email ? from?.sending : connected?.sending
+  const serviceName = viaBeeper ? (beeperFrom?.network ?? network ?? 'Beeper') : email ? 'Gmail' : 'Slack'
+  const label = email ? (service === 'gmail' ? 'Email' : service) : serviceName
   const state = delivery.forDraft(draft)
   const preview = state?.preview
   const review = preview?.review
   const confirming = preview?.action === 'send'
   const current = currentDraftVersion(draft)
   const receipt = state?.result
-  const persisted =
-    receipt?.url &&
-    [current.slackDrafts, current.gmailDrafts, current.deliveries].some((copies) =>
-      copies?.some((copy) => copy.url === receipt.url),
-    )
-  const connectionError = email
-    ? mailError || (accounts && !accounts.length ? 'Connect a Google account with Mail access.' : '')
-    : slackError ||
-      (slack && !slack.installed
-        ? 'Connect Slack to continue.'
-        : slack?.installed && !slack.ok
-          ? slack.error
-          : connected && !sender
-            ? 'Check your signed-in Slack account.'
-            : '')
+  const persisted = receipt?.beeperChat
+    ? current.beeperDrafts?.some((copy) => copy.id === receipt.beeperChat) ||
+      current.deliveries?.some(
+        (copy) => copy.provider === 'beeper' && copy.target === receipt.beeperChat && copy.beeperMessageID,
+      )
+    : receipt?.url &&
+      [current.slackDrafts, current.gmailDrafts, current.deliveries].some((copies) =>
+        copies?.some((copy) => copy.url === receipt.url),
+      )
+  const connectionError = viaBeeper
+    ? beeperError ||
+      (beeperFrom?.status && !/^(connected|backfilling|unknown)$/i.test(beeperFrom.status)
+        ? `Check ${beeperFrom.network} in Beeper Desktop.`
+        : '')
+    : email
+      ? mailError || (accounts && !accounts.length ? 'Connect a Google account with Mail access.' : '')
+      : slackError ||
+        (slack && !slack.installed
+          ? 'Connect Slack to continue.'
+          : slack?.installed && !slack.ok
+            ? slack.error
+            : connected && !sender
+              ? 'Check your signed-in Slack account.'
+              : '')
   const chooseService = (value: string) => {
     if (service !== value) {
       setQuery('')
       setSelectedThread(undefined)
+      setFile(undefined)
     }
     delivery.chooseService(draft.id, value)
     setDrafting(false)
@@ -204,6 +251,8 @@ export function SendMessage({
   }
   const openTarget = () => {
     setDrafting(false)
+    setFile(undefined)
+    if (viaBeeper) setQuery(draft.input.recipient)
     if (email && !form) setForm(delivery.initialEmail(draft))
     delivery.dismiss()
     setMenu('target')
@@ -222,6 +271,16 @@ export function SendMessage({
         ...(bcc.length && { bcc }),
       },
       saveDraft,
+    })
+  }
+  const selectBeeper = (chat: BeeperRecipient, reply?: BeeperReply) => {
+    if (!beeperFrom || disabled || (!canSend && !drafting)) return
+    setMenu(undefined)
+    void delivery.run(draft, {
+      sender: beeperFrom.id,
+      destination: { kind: 'beeper', account: beeperFrom.id, to: chat.id, replyTo: reply?.id },
+      saveDraft: drafting,
+      beeper: { account: beeperFrom, chat, reply, file },
     })
   }
   const select = (recipient: Recipient) => {
@@ -263,7 +322,7 @@ export function SendMessage({
               className="sky-send-service"
               disabled={disabled}
               aria-label={`Send via ${label}`}
-              title={!email && connected?.team ? connected.team : label}
+              title={viaBeeper ? (beeperFrom?.identity ?? label) : !email && connected?.team ? connected.team : label}
             >
               <ServiceLogo service={serviceName} />
               <span className="sky-send-name">{label}</span>
@@ -273,7 +332,7 @@ export function SendMessage({
           <Menu.Dropdown className="sky-send-menu">
             <Menu.Item
               leftSection={<ServiceLogo service="slack" />}
-              rightSection={!email && '✓'}
+              rightSection={service === 'slack' && '✓'}
               aria-label="Slack"
               onClick={() => chooseService('slack')}
             >
@@ -303,6 +362,33 @@ export function SendMessage({
               </Menu.Item>
             ) : (
               !accounts && <Menu.Label>Loading email accounts…</Menu.Label>
+            )}
+            <Menu.Divider />
+            {beeper?.length ? <Menu.Label>Beeper</Menu.Label> : null}
+            {beeper?.map((row) => (
+              <Menu.Item
+                key={row.id}
+                leftSection={<ServiceLogo service={row.network} />}
+                aria-label={[row.network, row.identity].filter(Boolean).join(' · ')}
+                rightSection={beeperFrom?.id === row.id && '✓'}
+                onClick={() => chooseService('beeper:' + row.id)}
+              >
+                {row.network}
+                {row.identity && <small className="sky-beeper-identity">{row.identity}</small>}
+              </Menu.Item>
+            ))}
+            {beeperError ? (
+              <Menu.Item
+                component="a"
+                href="/settings/connections/beeper"
+                target="_blank"
+                rel="noopener noreferrer"
+                leftSection={<ServiceLogo service="Beeper" />}
+              >
+                {beeperError} ↗
+              </Menu.Item>
+            ) : (
+              !beeper && <Menu.Label>Loading Beeper accounts…</Menu.Label>
             )}
           </Menu.Dropdown>
         </Menu>
@@ -368,11 +454,45 @@ export function SendMessage({
                 <a
                   target="_blank"
                   rel="noopener noreferrer"
-                  href={`/settings/connections/${email ? 'google' : 'slack'}`}
+                  href={`/settings/connections/${viaBeeper ? 'beeper' : email ? 'google' : 'slack'}`}
                 >
                   Settings ↗
                 </a>
               </p>
+            ) : viaBeeper && beeperFrom ? (
+              <BeeperPicker
+                key={beeperFrom.id}
+                path={draftPath(chatId, state?.savedId ?? draft.id)}
+                account={beeperFrom}
+                drafting={drafting}
+                onDrafting={setDrafting}
+                query={query}
+                onQuery={setQuery}
+                file={file}
+                onFile={setFile}
+                onSelect={selectBeeper}
+              />
+            ) : viaBeeper && beeper?.length ? (
+              <>
+                <p>{selected ? 'This account is unavailable. Choose a Beeper account.' : 'Choose a Beeper account'}</p>
+                {beeper.map((row) => (
+                  <UnstyledButton
+                    key={row.id}
+                    className="sky-send-row"
+                    onClick={() => {
+                      delivery.chooseService(draft.id, 'beeper:' + row.id)
+                      setQuery(draft.input.recipient)
+                      setFile(undefined)
+                    }}
+                  >
+                    <ServiceLogo service={row.network} />
+                    <span>
+                      {row.network}
+                      <small>{row.identity}</small>
+                    </span>
+                  </UnstyledButton>
+                ))}
+              </>
             ) : !sender && email && accounts?.length && !suggested.pending ? (
               <>
                 <p>
@@ -427,6 +547,7 @@ export function SendMessage({
       {receipt && !persisted && (
         <div role={receipt.error ? 'alert' : 'status'} className="sky-send-result">
           {receipt.error && receipt.message}
+          {receipt.beeperChat && <BeeperReceipt chat={receipt.beeperChat}>{receipt.message}</BeeperReceipt>}
           {receipt.url && (
             <a href={receipt.url} target="_blank" rel="noopener noreferrer">
               {receipt.error ? 'Open conversation in Slack' : receipt.message} ↗

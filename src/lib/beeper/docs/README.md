@@ -1,6 +1,6 @@
 ---
 created: 2026-09-16
-updated: 2026-12-08
+updated: 2026-12-15
 ---
 
 # Beeper — every chat on this Mac, saved as messages
@@ -9,7 +9,8 @@ Beeper Desktop keeps WhatsApp, iMessage, Signal, Telegram, Instagram,
 LinkedIn and the rest behind one local API on this Mac. `lib/beeper/`
 connects Sky to that app, saves its chats into the notebook the way Slack
 and Gmail captures are saved, and lets Outbox place a reply into a chat's
-composer. Message access stays local: the app answers on `127.0.0.1:23373`, only while it is running.
+composer. Ghostwriter can also [send a reviewed message](../../writingVoice/docs/README.md#reviewed-sending).
+The desktop app answers on `127.0.0.1:23373` only while it is running.
 Optional pitch screening sends conversation evidence to TypeSafe's Jev before capture.
 
 ## The pieces
@@ -278,9 +279,8 @@ Beeper brings the app forward on the chat.
   admission and joining; `service/handler/outbox/beeper_test.ts` for
   placement rules; `service/handler/settings/connections_test.ts` for the
   routes.
-- Browser: `SKY_BROWSER_TESTS=1 bun test service/handler/http-beeper-page-e2e_test.ts`
-  walks the page over a scripted host; `SKY_BEEPER_SCREENSHOTS=<dir>`
-  keeps captures.
+- `bun test service/handler/http-chat-send-e2e_test.ts` exercises the Beeper account switch and Ghostwriter picker
+  with simulated accounts.
 - Live: `sky beeper:auth --status` lists the networks; `sky beeper:inbox:sync
   --dry-run` shows what a run would save.
 

@@ -6,6 +6,7 @@ import * as path from 'node:path'
 import { addGmailAccount, withGmail } from '#commands/all/google/email/lib/testGmail.ts'
 import { slackConnection } from '#commands/all/slack/lib/agentSlack.ts'
 import { createSendMessageTool } from '#commands/lib/chat/sendMessage.ts'
+import { saveBeeperGrant } from '#lib/beeper/secrets.ts'
 import { saveAccountTokens } from '#lib/google/tokens.ts'
 import { SendPermissions } from '#lib/messaging/permissions.ts'
 import type { MessageHost } from '#lib/messaging/send.ts'
@@ -998,6 +999,235 @@ test('DM replies use the verified parent for selection, draft, review, send and 
     credentials.mockRestore()
     requests.mockRestore()
     runner.mockRestore()
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('Beeper binds an existing chat, reply and attachment to the approved account and draft version', async () => {
+  const root = await mkdtemp(path.join(tmpdir(), 'sky-beeper-send-'))
+  const permissions = new SendPermissions(root)
+  const secrets = new TestSecretsProvider()
+  await saveBeeperGrant(secrets, { token: 'mock', source: 'oauth', scope: 'read write' })
+  const sender = { provider: 'beeper', accountID: 'atlas', userId: 'owner' } as const
+  const account = {
+    accountID: 'atlas',
+    network: 'Signal',
+    status: 'connected',
+    user: { id: 'owner', username: 'alex' },
+  }
+  const chat = {
+    id: '!direct',
+    title: 'Jane Doe',
+    accountID: 'atlas',
+    network: 'Signal',
+    type: 'single',
+    isReadOnly: false,
+    participants: { items: [{ id: 'jane', username: 'janedoe' }] },
+  }
+  const original = {
+    chatID: chat.id,
+    accountID: 'atlas',
+    id: 'first',
+    senderID: 'jane',
+    senderName: 'Jane',
+    text: 'Could you take a look?',
+    sortKey: '1',
+    timestamp: '2025-01-01T10:00:00Z',
+  }
+  const destination = { kind: 'beeper', account: account.accountID, to: chat.id }
+  const writes: unknown[] = []
+  let existing = ''
+  let uncertain = false
+  let checks = 0
+  let merged = false
+  const calls = spyOn(globalThis, 'fetch').mockImplementation((async (input: unknown, init?: RequestInit) => {
+    const { pathname, searchParams } = new URL(String(input))
+    if (pathname === '/v1/accounts') return Response.json([account, { accountID: 'slack', network: 'Slack' }])
+    if (pathname === '/v1/chats/search' && searchParams.get('accountIDs') === 'atlas')
+      return Response.json({
+        items: [
+          chat,
+          { ...chat, id: 'other', accountID: 'unrelated' },
+          { ...chat, id: 'combo', merge: { chatIDs: ['!direct', 'other'] } },
+          { ...chat, id: 'news', title: 'News', isReadOnly: true },
+        ],
+      })
+    if (pathname === '/v1/chats/!direct') {
+      if (init?.method === 'PATCH') {
+        const body = JSON.parse(String(init.body))
+        writes.push(body)
+        existing = body.draft.text
+      }
+      return Response.json({
+        ...chat,
+        draft: { text: existing },
+        merge: merged ? { chatIDs: ['one', 'two'] } : undefined,
+      })
+    }
+    if (pathname === '/v1/chats/!direct/messages/first') return Response.json(original)
+    if (pathname === '/v1/chats/!direct/messages/pending') {
+      checks++
+      return Response.json({ ...original, id: 'final', isSender: true, sendStatus: { status: 'SUCCESS' } })
+    }
+    if (pathname === '/v1/assets/upload') {
+      const file = (init!.body as FormData).get('file') as File
+      writes.push([file.name, await file.text()])
+      return Response.json({ uploadID: 'uploaded' })
+    }
+    if (pathname === '/v1/chats/!direct/messages') {
+      if (init?.method === 'POST') {
+        writes.push(JSON.parse(String(init.body)))
+        if (uncertain) throw new Error('Response lost')
+        return Response.json({ chatID: chat.id, pendingMessageID: 'pending' })
+      }
+      return Response.json({ items: [original, { ...original, id: 'wrong', chatID: '!elsewhere' }] })
+    }
+    throw new Error('Unexpected Beeper request')
+  }) as typeof fetch)
+  try {
+    const sending = { permissions, secrets }
+    const { current, post, app, review, prepare, route } = await withDraft(root, sending)
+    const initial = await current()
+    const recipients = '/main/drafts/' + initial.id + '/beeper-destinations'
+    const search = (extra: object) => post(recipients, { account: 'atlas', ...extra })
+    const options = await search({ query: 'Jane' })
+    const replies = await search({ chatID: chat.id })
+    assert({
+      given: 'a connected account with sending off',
+      should: 'filter destinations, show only the selected conversation, and block sends without adopting or writing',
+      actual: [
+        await options.json(),
+        await replies.json(),
+        (await review(initial, destination)).status,
+        (await review(initial, { ...destination, account: 'slack' })).status,
+        (await current()).unsaved,
+        writes.length,
+      ],
+      expected: [
+        { chats: [{ id: chat.id, label: chat.title, detail: 'janedoe', group: false, canReply: true }] },
+        { messages: [{ id: 'first', author: 'Jane', excerpt: original.text }] },
+        400,
+        400,
+        true,
+        0,
+      ],
+    })
+    const draftReview = (draft: WritingDraftView) =>
+      post(route(draft), { action: 'review-beeper-draft', revision: draft.revision, destination })
+    const prepared = await draftReview(initial)
+    const { approvalId } = (await prepared.json()) as { approvalId: string }
+    const swapped = await post(route(initial), { action: 'send', approvalId })
+    const saved = await post(route(initial), { action: 'save-beeper-draft', approvalId })
+    const draft = await current()
+    assert({
+      given: 'an explicit provider draft action, then a second draft in the same composer',
+      should: 'save without sending, never substitute a send for draft approval and leave the occupied composer alone',
+      actual: [
+        swapped.status,
+        saved.status,
+        currentDraftVersion(draft).beeperDrafts,
+        (await draftReview(draft)).status,
+        writes.slice(),
+      ],
+      expected: [
+        409,
+        200,
+        [{ id: chat.id, accountID: 'atlas', label: 'Jane Doe · Signal' }],
+        400,
+        [{ draft: { text: ORIGINAL_DRAFT } }],
+      ],
+    })
+    await permissions.set(sender, true)
+    const off = await prepare(draft, destination)
+    await permissions.set(sender, false)
+    const blocked = await off.send()
+    await permissions.set(sender, true)
+    const moved = await prepare(draft, destination)
+    chat.accountID = 'switched'
+    const wrong = await moved.send()
+    chat.accountID = 'atlas'
+    const changed = await prepare(draft, { ...destination, replyTo: 'first' })
+    original.text = 'Edited question'
+    const stale = await changed.send()
+    chat.isReadOnly = true
+    const readOnly = await review(draft, destination)
+    chat.isReadOnly = false
+    const individual = await prepare(draft, destination)
+    merged = true
+    const rerouted = await individual.send()
+    merged = false
+    assert({
+      given: 'revoked permission, wrong account, an edited original, a read-only chat or a new merge',
+      should: 'stop every post even after approval',
+      actual: [blocked.status, wrong.status, stale.status, readOnly.status, rerouted.status, writes.length],
+      expected: [400, 400, 400, 400, 400, 1],
+    })
+    const form = new FormData()
+    form.set(
+      'input',
+      JSON.stringify({ action: 'review', revision: draft.revision, destination: { ...destination, replyTo: 'first' } }),
+    )
+    form.set('file', new File(['A sample'], 'atlas.txt', { type: 'text/plain' }))
+    const fileReview = await app.request(route(draft), { method: 'POST', body: form })
+    if (!fileReview.ok) throw new Error(await fileReview.text())
+    const info = (await fileReview.json()) as { approvalId: string; review: { attachment: unknown } }
+    const confirm = { action: 'send', approvalId: info.approvalId }
+    const tool = createSendMessageTool(sending)
+    const terminal = await tool.prepare({
+      destination: { kind: 'beeper', account: 'Signal', to: chat.title, byName: true },
+      text: 'Hello',
+    })
+    assert({
+      given: 'a reply and file, then an attempt to replace the destination or replay the approval',
+      should: 'send only the reviewed payload and check the pending ID before recording success',
+      actual: [
+        info.review.attachment,
+        terminal.lines[0],
+        writes.length,
+        (await post(route(draft), { ...confirm, destination })).status,
+        (await post(route(draft), confirm)).status,
+        (await post(route(draft), confirm)).status,
+        (await review(draft, destination)).status,
+        writes.slice(1),
+        checks,
+        currentDraftVersion(await current()).deliveries?.[0]?.beeperMessageID,
+      ],
+      expected: [
+        { name: 'atlas.txt', size: 8 },
+        'Send via Signal in Beeper to Jane Doe (janedoe)?',
+        1,
+        400,
+        200,
+        409,
+        409,
+        [
+          ['atlas.txt', 'A sample'],
+          {
+            text: ORIGINAL_DRAFT,
+            replyToMessageID: 'first',
+            attachment: { uploadID: 'uploaded', fileName: 'atlas.txt' },
+          },
+        ],
+        1,
+        'final',
+      ],
+    })
+    uncertain = true
+    const second = await withDraft(path.join(root, 'second'), sending)
+    const entry = await second.current()
+    const unknown = await second.prepare(entry, destination)
+    assert({
+      given: 'a lost response after submitting a Beeper send',
+      should: 'keep the reservation after reloading, with no second post',
+      actual: [
+        (await unknown.send()).status,
+        (await second.review(await second.current(), destination)).status,
+        writes.length,
+      ],
+      expected: [503, 409, 4],
+    })
+  } finally {
+    calls.mockRestore()
     await rm(root, { recursive: true, force: true })
   }
 })

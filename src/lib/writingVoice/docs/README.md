@@ -54,7 +54,7 @@ a change applies to the next draft in an existing session.
 
 ### Reviewed sending
 
-Sending starts off independently for each Gmail address and each Slack workspace and user.
+Sending starts off independently for each Gmail address, Slack workspace and user, and Beeper account and user.
 Settings → Connections records that choice in local state through `SendPermissions`.
 Reading and saving provider drafts need no send permission.
 With Slack sending off, the owner can still approve a message to their own verified DM.
@@ -89,6 +89,14 @@ The browser remembers the preferred reply location per Slack account. A fresh DM
 The review binds the verified DM and thread root. A missing root cannot turn a reply into a new DM.
 Slack has a separate draft composer for each thread, so the check for existing words includes the root timestamp.
 Send deduplication still covers the person across both locations.
+
+Beeper's capture rules and its sending permission are independent.
+The picker and chat tool use existing chats on the selected account.
+A merged conversation can route to a different network after review, so Sky addresses only individual member chats.
+The host rechecks the account, recipient and any quoted message before sending.
+Beeper first returns a pending ID. Sky looks that ID up to confirm the send, keeping the reservation if the result is
+uncertain. Receipts open the conversation through Beeper Desktop.
+Private drafts go into an empty main composer. Outbox keeps its separate handoff.
 
 `delivery.ts` reserves a chat draft version and target under the draft lock before dispatch.
 A receipt links to the sent message. A definite refusal releases the reservation.

@@ -22,7 +22,7 @@ export function createSendMessageTool(host: MessageHost | DraftSendHost) {
   return {
     tool: tool({
       description:
-        'Send one Slack message or Gmail email after the owner approves the exact sender, destination and message. Use replyTo for a Slack DM thread. Only for explicit requests to send. Never retry an uncertain send. ' +
+        'Send one Slack, Beeper or Gmail message after the owner approves the exact sender, destination and message. Use replyTo for a Slack DM thread or a specific Beeper message. Only for explicit requests to send. Never retry an uncertain send. ' +
         (drafts
           ? 'Use the current me_voice draftId and draftRevision, including for a new message.'
           : 'Pass the exact Markdown as text, without a surrounding review quote.'),
@@ -54,28 +54,37 @@ export function createSendMessageTool(host: MessageHost | DraftSendHost) {
           : await reviewMessage(host, input.destination, input.text, signal)
       const { review } = prepared
       const lines =
-        review.provider === 'gmail'
+        review.provider === 'beeper'
           ? [
-              `Send email to ${addressLabel(review.to)}?`,
-              ...(review.cc?.length ? [`Cc: ${addressLabel(review.cc)}`] : []),
-              ...(review.bcc?.length ? [`Bcc: ${addressLabel(review.bcc)}`] : []),
-              `From ${review.account}`,
-              `Subject: ${review.subject}`,
+              `Send via ${review.network} in Beeper to ${review.label} (${review.detail})?`,
+              `Chat ${review.targetId}`,
+              `From ${review.sender} (${review.accountID})`,
+              ...(review.reply ? [`Reply to ${review.reply.author}: “${review.reply.excerpt}”`] : []),
               '',
               review.text,
             ]
-          : [
-              ...(review.thread
-                ? [
-                    `Reply in the Slack thread with ${review.label} (${review.targetId})?`,
-                    review.thread.url,
-                    `Original message: “${review.thread.excerpt}”`,
-                  ]
-                : [`Send in Slack to ${review.label} (${review.targetId})?`]),
-              `From ${review.sender} (${review.senderId}) · ${new URL(review.workspace).hostname}`,
-              '',
-              review.text,
-            ]
+          : review.provider === 'gmail'
+            ? [
+                `Send email to ${addressLabel(review.to)}?`,
+                ...(review.cc?.length ? [`Cc: ${addressLabel(review.cc)}`] : []),
+                ...(review.bcc?.length ? [`Bcc: ${addressLabel(review.bcc)}`] : []),
+                `From ${review.account}`,
+                `Subject: ${review.subject}`,
+                '',
+                review.text,
+              ]
+            : [
+                ...(review.thread
+                  ? [
+                      `Reply in the Slack thread with ${review.label} (${review.targetId})?`,
+                      review.thread.url,
+                      `Original message: “${review.thread.excerpt}”`,
+                    ]
+                  : [`Send in Slack to ${review.label} (${review.targetId})?`]),
+                `From ${review.sender} (${review.senderId}) · ${new URL(review.workspace).hostname}`,
+                '',
+                review.text,
+              ]
       let granted = false
       return {
         lines,

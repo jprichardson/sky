@@ -1,3 +1,4 @@
+import { Buffer } from 'node:buffer'
 import { gmailThreadUrl } from '#lib/google/gmailLinks.ts'
 import { assert, test } from '#test'
 import { ORIGINAL_DRAFT, writingDraftTestHost } from './chat/draftsTestHelpers.ts'
@@ -1211,6 +1212,208 @@ test(
               { action: 'save-slack-draft', approvalId: 'prepared' },
             ],
             true,
+            [],
+          ],
+        })
+      },
+    )
+  },
+)
+
+test(
+  {
+    name: 'Beeper network selection, private drafts and reviewed replies respect per-account settings',
+    timeout: 45000,
+  },
+  async (t) => {
+    await runWysiwygE2e(
+      t,
+      {
+        initialMarkdown: '# Mock notebook\n',
+        tempPrefix: 'sky-beeper-picker-',
+        day: true,
+        chat: (root) => writingDraftTestHost(root, { medium: 'Signal', recipient: 'Jane Doe' }),
+      },
+      async ({ page, origin, errors }) => {
+        page.setDefaultTimeout(5500)
+        const first = {
+          id: 'signal-one',
+          network: 'Signal',
+          identity: 'alex',
+          userId: 'owner',
+          sending: false,
+          status: 'connected',
+          save: false,
+          chosen: true,
+          groups: false,
+          holdUnknown: true,
+          chats: 0,
+        }
+        const other = { ...first, id: 'telegram-two', identity: 'work', network: 'Telegram' }
+        const choices: unknown[] = []
+        const actions: unknown[] = []
+        const jane = { label: 'Jane Doe', detail: '@jane', id: '!jane', group: false, canReply: true }
+        const reply = { id: 'ask', author: 'Jane', excerpt: 'Could you check the new schedule?' }
+        await page.route('**/settings/_api/settings', (route) =>
+          route.fulfill({
+            json: { theme: 'system', textSize: 'default', experimental: {}, providers: [], models: [], profiles: [] },
+          }),
+        )
+        await page.route('**/settings/_api/connections**', (route) => {
+          const url = new URL(route.request().url())
+          if (url.pathname.endsWith('/beeper'))
+            return route.fulfill({ json: { running: true, connected: true, accounts: [first, other], held: [] } })
+          if (url.pathname.endsWith('/sending')) {
+            const change = route.request().postDataJSON()
+            choices.push(change)
+            first.sending = change.enabled
+            return route.fulfill({ json: { enabled: first.sending } })
+          }
+          if (url.pathname.endsWith('/mac-messages')) return route.fulfill({ json: { supported: false } })
+          return route.fulfill({ json: { google: { accounts: [], leftovers: [], setup: [] }, secrets: [] } })
+        })
+        await page.route('**/chat/*/drafts/*/beeper-destinations', (route) => {
+          const body = route.request().postDataJSON()
+          return route.fulfill({
+            json: body.chatID
+              ? { messages: [reply] }
+              : { chats: body.query === 'Jane Doe' || body.query === 'jan' ? [jane] : [] },
+          })
+        })
+        await page.route('**/chat/*/drafts/*/send', async (route) => {
+          const req = route.request()
+          const type = req.headers()['content-type'] ?? ''
+          const form = type.startsWith('multipart/form-data')
+            ? await new Response(new Uint8Array(req.postDataBuffer()!), {
+                headers: { 'Content-Type': type },
+              }).formData()
+            : null
+          const body = form ? JSON.parse(String(form.get('input'))) : req.postDataJSON()
+          const file = form?.get('file')
+          actions.push(body)
+          const review = {
+            provider: 'beeper',
+            attachment: file instanceof File ? { name: file.name, size: file.size } : undefined,
+            network: first.network,
+            accountID: first.id,
+            userId: first.userId,
+            sender: first.identity,
+            targetId: jane.id,
+            label: jane.label,
+            detail: jane.detail,
+            group: false,
+            text: ORIGINAL_DRAFT,
+            reply: body.destination?.replyTo ? reply : undefined,
+          }
+          return route.fulfill({
+            json: body.action.startsWith('review')
+              ? { review, approvalId: 'mock' }
+              : { id: jane.id, beeperMessageID: 'confirmed' },
+          })
+        })
+        const response = await page.request.post(origin + '/chat/main/messages', {
+          data: { message: 'Write Jane a Signal message', profile: 'test-thread-model', contextTokens: 0, saves: true },
+        })
+        if (!response.ok() || (await response.text()).includes('event: error'))
+          throw new Error('Could not create test draft')
+        await page.goto(origin + '/thread/main')
+        const card = page.locator('.sky-split-main .sky-writing-draft').first()
+        const service = card.getByRole('button', { name: 'Send via Signal' })
+        const send = card.getByRole('button', { name: 'Send to…' })
+        const menu = page.getByRole('group', { name: 'Destination' })
+        await service.click()
+        await page.getByRole('menuitem', { name: 'Telegram · work' }).waitFor()
+        await maybeScreenshot(page.locator('.mantine-Menu-dropdown').last(), 'beeper-services.png', {
+          animations: 'disabled',
+        })
+        await page.getByRole('menuitem', { name: 'Signal · alex' }).click()
+        await send.click()
+        const settings = await menu.getByRole('link', { name: /Settings/ }).getAttribute('href')
+        await menu.getByRole('button', { name: 'Create draft' }).click()
+        await menu.getByRole('button', { name: /Jane Doe/ }).click()
+        await card.getByRole('button', { name: /Draft for Jane Doe/ }).waitFor()
+        await page.goto(origin + settings)
+        const toggle = page.getByLabel('Allow sending via Beeper from Signal · alex')
+        await toggle.waitFor({ state: 'attached' })
+        const off = await toggle.isChecked()
+        await toggle.press('Space')
+        await toggle.and(page.locator(':checked')).waitFor({ state: 'attached' })
+        await maybeScreenshot(page, 'beeper-settings.png', { animations: 'disabled' })
+        await page.goBack()
+        await send.waitFor()
+        const title = await page.title()
+        await page.goForward()
+        await toggle.waitFor({ state: 'attached' })
+        assert({
+          given: 'a Signal draft while sending is off, then explicit opt-in and navigation',
+          should: 'save a private copy, keep other networks blocked and identify both screens',
+          actual: [
+            off,
+            settings,
+            choices,
+            actions.slice(),
+            await toggle.isChecked(),
+            await page.getByLabel('Allow sending via Beeper from Telegram · work').isChecked(),
+            await page.title(),
+            title.includes('Write Jane'),
+          ],
+          expected: [
+            false,
+            '/settings/connections/beeper',
+            [{ sender: { provider: 'beeper', accountID: first.id, userId: first.userId }, enabled: true }],
+            [
+              {
+                action: 'review-beeper-draft',
+                revision: 1,
+                destination: { kind: 'beeper', account: first.id, to: jane.id },
+              },
+              { action: 'save-beeper-draft', approvalId: 'mock' },
+            ],
+            true,
+            false,
+            'sky · Beeper',
+            true,
+          ],
+        })
+        await page.goBack()
+        await page.setViewportSize({ width: 360, height: 750 })
+        await send.click()
+        const query = menu.getByRole('textbox', { name: 'Search Beeper chats' })
+        await query.fill('jan')
+        const choose = menu.getByRole('button', { name: /Reply to a message in Jane/ })
+        await choose.waitFor()
+        const picker = page.waitForEvent('filechooser')
+        await menu.getByRole('button', { name: 'Attach a file' }).click()
+        await (await picker).setFiles({ name: 'schedule.txt', mimeType: 'text/plain', buffer: Buffer.from('Example') })
+        await menu.getByRole('button', { name: 'Remove schedule.txt' }).waitFor()
+        await maybeScreenshot(menu, 'beeper-chat-phone.png', { animations: 'disabled' })
+        const fits = await menu.evaluate(
+          (el) => el.scrollWidth <= el.clientWidth && el.getBoundingClientRect().right <= window.innerWidth,
+        )
+        await choose.click()
+        await menu.getByRole('button', { name: /new schedule/ }).click()
+        const modal = page.locator('.mantine-Modal-content')
+        await modal.getByText(/new schedule/).waitFor()
+        await modal.getByText(/schedule\.txt/).waitFor()
+        const before = actions.length
+        await maybeScreenshot(modal, 'beeper-review.png', { animations: 'disabled' })
+        await modal.getByRole('button', { name: 'Send via Signal' }).click()
+        await card.getByRole('button', { name: /Sent to Jane Doe/ }).waitFor()
+        assert({
+          given: 'the owner selects an existing message and approves a reply',
+          should: 'prefill the right network on reload and require review before dispatch, even on a phone',
+          actual: [fits, before, actions.slice(2), errors],
+          expected: [
+            true,
+            3,
+            [
+              {
+                action: 'review',
+                revision: 1,
+                destination: { kind: 'beeper', account: first.id, to: jane.id, replyTo: reply.id },
+              },
+              { action: 'send', approvalId: 'mock' },
+            ],
             [],
           ],
         })

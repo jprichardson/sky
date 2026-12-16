@@ -18,6 +18,9 @@ export const DraftVersionSchema = z.object({
   created: z.string(),
   direction: z.string().max(4000),
   accepted: z.boolean(),
+  beeperDrafts: z
+    .array(z.object({ id: z.string().min(1), accountID: z.string().min(1), label: z.string() }))
+    .optional(),
   /** Private copies in Slack's composer, separate from the confirmed and attempted sends below. */
   slackDrafts: z
     .array(
@@ -42,7 +45,8 @@ export const DraftVersionSchema = z.object({
   deliveries: z
     .array(
       z.object({
-        provider: z.enum(['slack', 'gmail']),
+        provider: z.enum(['slack', 'gmail', 'beeper']),
+        beeperMessageID: z.string().min(1).optional(),
         sender: z.string(),
         workspace: z.string().url().optional(),
         target: z.string(),

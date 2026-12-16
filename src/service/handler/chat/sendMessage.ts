@@ -1,19 +1,28 @@
 import { randomUUID } from 'node:crypto'
 import type { Hono } from 'hono'
+import { bodyLimit } from 'hono/body-limit'
 import { z } from 'zod'
 import { SlackDestination, SlackDraftProblem, slackReplyOptions } from '#commands/all/slack/lib/send.ts'
 import { createSlackMemberSearch } from '#commands/all/slack/read/lib/memberSearch.ts'
 import { slackSuggestions } from '#commands/all/slack/read/lib/targets.ts'
+import { BeeperDestination, beeperDestinations } from '#lib/beeper/destinations.ts'
 import { GmailDraftDestination } from '#lib/google/send.ts'
 import { SendError } from '#lib/messaging/permissions.ts'
 import { Destination } from '#lib/messaging/send.ts'
 import { reviewDraftSend, reviewProviderDraft, type DraftSendHost } from '#lib/writingVoice/delivery.ts'
 import { WritingDraftId } from '#lib/writingVoice/draftId.ts'
 import { WritingVoiceError } from '#lib/writingVoice/types.ts'
+import { chatFileError, MAX_CHAT_FILE_BYTES } from '#universal/ai/chatFiles.ts'
 import { hold } from '../../activity.ts'
 import type { Thread } from './mod.ts'
 
 const Request = z.discriminatedUnion('action', [
+  z.strictObject({
+    action: z.literal('review-beeper-draft'),
+    revision: z.number().int().positive(),
+    destination: BeeperDestination,
+  }),
+  z.strictObject({ action: z.literal('save-beeper-draft'), approvalId: z.uuid() }),
   z.strictObject({ action: z.literal('review'), revision: z.number().int().positive(), destination: Destination }),
   z.strictObject({
     action: z.literal('review-slack-draft'),
@@ -35,6 +44,12 @@ const ReplyOptions = z.strictObject({
   link: z.string().trim().min(1).max(2000).optional(),
 })
 
+const BeeperSearch = z.strictObject({
+  account: z.string().min(1).max(512),
+  query: z.string().trim().max(300).default(''),
+  chatID: z.string().min(1).max(1024).optional(),
+})
+
 /** Only this thread's most recent preview for a draft can be consumed, once, with no replacement fields. */
 export function registerMessageSend(
   app: Hono,
@@ -44,7 +59,10 @@ export function registerMessageSend(
 ) {
   type Pending = { approvalId: string } & (
     | { action: 'send'; prepared: Awaited<ReturnType<typeof reviewDraftSend>> }
-    | { action: 'save-slack-draft' | 'save-gmail-draft'; prepared: Awaited<ReturnType<typeof reviewProviderDraft>> }
+    | {
+        action: 'save-slack-draft' | 'save-gmail-draft' | 'save-beeper-draft'
+        prepared: Awaited<ReturnType<typeof reviewProviderDraft>>
+      }
   )
   const pending = new WeakMap<Thread, Map<string, Pending>>()
   const members = createSlackMemberSearch()
@@ -84,17 +102,57 @@ export function registerMessageSend(
       return c.json({ message: 'Could not read this Slack DM. Check the connection or paste a message link.' }, 503)
     }
   })
-  app.post('/:id/drafts/:draft/send', async (c) => {
+  app.post('/:id/drafts/:draft/beeper-destinations', async (c) => {
+    const origin = c.req.header('Origin')
+    if ((origin && origin !== new URL(c.req.url).origin) || c.req.header('Sec-Fetch-Site') === 'cross-site')
+      return c.json({ message: 'Open this draft in Sky to choose a Beeper chat.' }, 403)
+    if (!c.req.header('Content-Type')?.startsWith('application/json'))
+      return c.json({ message: 'Choose a Beeper account.' }, 400)
+    const search = BeeperSearch.safeParse(await c.req.json().catch(() => null))
+    if (!search.success) return c.json({ message: 'Choose a Beeper account and chat.' }, 400)
+    try {
+      const id = c.req.param('id')
+      const context = drafts(await read(id), id)
+      if (!(await context.find(c.req.param('draft')))) return c.json({ message: 'Draft not found.' }, 404)
+      const { account, query, chatID } = search.data
+      const result = await beeperDestinations(context, account, query, chatID)
+      return c.json(result, 200, { 'Cache-Control': 'no-store' })
+    } catch (error) {
+      return c.json(
+        { message: error instanceof SendError ? error.message : 'Check your Beeper connection and try again.' },
+        400,
+      )
+    }
+  })
+  app.post('/:id/drafts/:draft/send', bodyLimit({ maxSize: MAX_CHAT_FILE_BYTES + 1024 * 1024 }), async (c) => {
     const origin = c.req.header('Origin')
     if ((origin && origin !== new URL(c.req.url).origin) || c.req.header('Sec-Fetch-Site') === 'cross-site')
       return c.json({ message: 'Open the draft in Sky to send it.' }, 403)
-    if (!c.req.header('Content-Type')?.startsWith('application/json'))
+    const multipart = c.req.header('Content-Type')?.startsWith('multipart/form-data')
+    if (!multipart && !c.req.header('Content-Type')?.startsWith('application/json'))
       return c.json({ message: 'Review the draft in Sky before sending.' }, 400)
     let confirming: Pending | undefined
     try {
       const id = c.req.param('id')
       const draft = WritingDraftId.parse(c.req.param('draft'))
-      const input = Request.parse(await c.req.json())
+      const form = multipart ? await c.req.formData() : undefined
+      const input = Request.parse(form ? JSON.parse(String(form.get('input'))) : await c.req.json())
+      let file: File | undefined
+      if (form) {
+        const attachment = form.get('file')
+        if (
+          !('destination' in input) ||
+          input.destination.kind !== 'beeper' ||
+          !(attachment instanceof File) ||
+          form.getAll('file').length !== 1 ||
+          !attachment.name ||
+          /[\r\n]/.test(attachment.name)
+        )
+          return c.json({ message: 'Choose one file when reviewing a Beeper message.' }, 400)
+        const problem = chatFileError([attachment])
+        if (problem) return c.json({ message: problem }, 400)
+        file = attachment
+      }
       const thread = await read(id)
       if (thread.busy || host.accepting.has(id))
         throw new WritingVoiceError(
@@ -110,16 +168,26 @@ export function registerMessageSend(
         const pendingReview: Pending =
           input.action !== 'review'
             ? {
-                action: input.action === 'review-slack-draft' ? 'save-slack-draft' : 'save-gmail-draft',
+                action:
+                  input.action === 'review-slack-draft'
+                    ? 'save-slack-draft'
+                    : input.action === 'review-beeper-draft'
+                      ? 'save-beeper-draft'
+                      : 'save-gmail-draft',
                 approvalId,
-                prepared: await reviewProviderDraft(context, draft, input.revision, input.destination, signal),
+                prepared: await reviewProviderDraft(context, draft, input.revision, input.destination, signal, file),
               }
             : {
                 action: 'send',
                 approvalId,
-                prepared: await reviewDraftSend(context, draft, input.revision, input.destination, signal),
+                prepared: await reviewDraftSend(context, draft, input.revision, input.destination, signal, file),
               }
         reviews.set(draft, pendingReview)
+        // A dismissed file review must not retain its attachment for the life of the conversation.
+        if (file)
+          setTimeout(() => {
+            if (reviews.get(draft)?.approvalId === approvalId) reviews.delete(draft)
+          }, 10 * 60_000).unref()
         return c.json({ approvalId, review: pendingReview.prepared.review })
       }
       const selected = reviews.get(draft)
@@ -160,7 +228,7 @@ export function registerMessageSend(
       if (confirming && confirming.action !== 'send')
         return c.json(
           {
-            message: `Sky could not confirm the draft. Check Drafts in ${confirming.action === 'save-gmail-draft' ? 'Gmail' : 'Slack'} before trying again. Nothing was sent.`,
+            message: `Sky could not confirm the draft. Check Drafts in ${confirming.action === 'save-gmail-draft' ? 'Gmail' : confirming.action === 'save-beeper-draft' ? 'Beeper' : 'Slack'} before trying again. Nothing was sent.`,
             draftId: confirming.prepared.draftId(),
           },
           500,
