@@ -1,7 +1,6 @@
 import { z } from 'zod'
 import { slackMessageId } from '#shared/models/Message/slack/write.ts'
 import { messageLink } from '../../land/lib/links.ts'
-import { parseSlackMessageLink } from '../../lib/parseSlackMessageLink.ts'
 import { requestSlackApi, SlackApiError } from '../../lib/slack-api.ts'
 import { compareTs } from '../../pull/lib/ts.ts'
 import {
@@ -12,10 +11,9 @@ import {
   readSlackCredentials,
   resolveSlackUserNames,
   slackMessageRowSchema,
-  slackReadTimestamp,
   type SlackReadMessage,
 } from './common.ts'
-import type { ThreadTarget } from './targets.ts'
+import { replyParent, type ThreadTarget } from './targets.ts'
 
 const slackThreadPageSchema = z.object({
   messages: z.array(slackMessageRowSchema),
@@ -65,12 +63,8 @@ export async function readSlackThread(input: {
     page = await fetchPage(threadTs)
   } catch (error) {
     if (after || !(error instanceof SlackApiError) || error.code !== 'thread_not_found') throw error
-    // A bare reply permalink may need Slack to tell us the parent timestamp.
-    const result = await api('chat.getPermalink', { channel: channelId, message_ts: threadTs }).catch(() => undefined)
-    signal?.throwIfAborted()
-    const link = typeof result?.permalink === 'string' ? parseSlackMessageLink(result.permalink).parsed : undefined
-    const parent = slackReadTimestamp(link?.threadTs ?? '')
-    if (!parent || parent === threadTs || link?.channelId !== channelId) throw error
+    const parent = await replyParent(credentials, channelId, threadTs, signal)
+    if (!parent) throw error
     threadTs = parent
     page = await fetchPage(threadTs)
   }

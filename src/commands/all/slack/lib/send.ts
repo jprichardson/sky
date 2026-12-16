@@ -13,6 +13,7 @@ import {
 } from '../read/lib/targets.ts'
 import { slackConnection } from './agentSlack.ts'
 import { SlackConnectionError, type SlackCredentials } from './connection.ts'
+import { readDmRoot, recentDmRoots, type DmRoot } from './dmReplies.ts'
 import { verifySelfDm } from './selfDm.ts'
 import { requestSlackApi, SlackApiError } from './slack-api.ts'
 
@@ -24,6 +25,15 @@ export const SlackDestination = z.object({
     .max(300)
     .optional()
     .describe('Omit for self. Use a full name or Slack user/DM ID for a DM, or a #channel name or channel ID.'),
+  replyTo: z
+    .string()
+    .trim()
+    .min(1)
+    .max(2000)
+    .optional()
+    .describe(
+      'Only for a threaded one-to-one DM reply. Copy the original Slack message link here and put the person in to. Omit for a top-level DM.',
+    ),
 })
 
 export type SlackDestination = z.infer<typeof SlackDestination>
@@ -33,6 +43,7 @@ export type SlackReview = {
   senderId: string
   sender: string
   targetId: string
+  thread?: DmRoot
   label: string
   text: string
 }
@@ -97,10 +108,21 @@ async function channelLabel(credentials: SlackCredentials, id: string, signal?: 
   return `#${channel.name}`
 }
 
+/** The picker can inspect an existing DM even when the account only allows draft writes. */
+export async function slackReplyOptions(to: string, link: string | undefined, signal?: AbortSignal) {
+  if (!userId.test(to) && !dmId.test(to)) throw new SendError('Choose one Slack person before selecting a message.')
+  const credentials = await slackConnection.credentials()
+  const { senderId, workspace } = await account(credentials, signal)
+  const messages = link
+    ? [await readDmRoot(credentials, senderId, to, link, signal)]
+    : await recentDmRoots(credentials, senderId, to, signal)
+  return { senderId, workspace, messages }
+}
+
 /** Reads only. Even opening a DM waits until the owner has approved the identified person. */
 export async function reviewSlackMessage(
   permissions: SendPermissions | 'draft',
-  { kind, to: destination = '' }: SlackDestination,
+  { kind, to: destination = '', replyTo }: SlackDestination,
   text: string,
   signal?: AbortSignal,
 ): Promise<SlackReview> {
@@ -109,8 +131,10 @@ export async function reviewSlackMessage(
     throw new SendError('Use a nonempty message up to 12,000 characters without control characters. Nothing was sent.')
   if (kind === 'self' ? destination : !destination)
     throw new SendError('Choose one Slack destination. Nothing was sent.')
+  if (replyTo !== undefined && (kind !== 'dm' || !replyTo.trim()))
+    throw new SendError('Choose a person and an original message for a threaded DM reply.')
   if (parseThreadTarget(destination))
-    throw new SendError('Use a conversation link here. To draft a thread reply, ask Sky in chat with the message link.')
+    throw new SendError('Choose the person as the destination and the original message under Reply in thread.')
   try {
     if (kind === 'channel') {
       const parsed = parseChannelInput(destination)
@@ -144,7 +168,10 @@ export async function reviewSlackMessage(
       throw new SlackTargetResolutionError('Choose a one-to-one DM or a Slack user ID.')
     const target = { ...from, targetId }
     await requirePosting(permissions, target)
-    if (targetId === from.senderId) return { ...target, label: 'Yourself', text }
+    if (targetId === from.senderId) {
+      if (replyTo) throw new SendError('Choose a DM with another person to reply in a thread.')
+      return { ...target, label: 'Yourself', text }
+    }
     const info = await requestSlackApi(credentials, 'users.info', { user: targetId }, signal)
     const user = info.user as Record<string, unknown> | undefined
     const profile = user && extractUserProfile(user)
@@ -153,7 +180,12 @@ export async function reviewSlackMessage(
     // Live reads can select a fuzzy match. Only a verified exact name or ID can address a send.
     if (parsed.kind === 'names' && !profile.aliases.some((alias) => normalize(alias) === normalize(parsed.names[0])))
       throw new SlackTargetResolutionError(`Did you mean ${profile.name} (${targetId})? Use the full name or user ID.`)
-    return { ...target, label: profile.name, text }
+    const review = { ...target, label: profile.name, text }
+    if (!replyTo) return review
+    const thread = await readDmRoot(credentials, from.senderId, targetId, replyTo, signal)
+    if (dm && dm.channelId !== thread.channel)
+      throw new SendError('The message is in another conversation. Check the DM and choose the original message again.')
+    return { ...review, thread }
   } catch (error) {
     throw refused(error, destination || 'yourself')
   }
@@ -170,7 +202,16 @@ async function approvedConversation(permissions: SendPermissions | 'draft', revi
     if (credentials.workspace !== workspace || (await account(credentials, signal)).senderId !== review.senderId)
       throw new SlackTargetResolutionError('The connected Slack account changed. Review the message again.')
     await requirePosting(permissions, review)
-    if (permissions !== 'draft' && targetId === review.senderId) {
+    if (review.thread) {
+      const current = await readDmRoot(credentials, review.senderId, targetId, review.thread.url, signal)
+      if (
+        current.channel !== review.thread.channel ||
+        current.ts !== review.thread.ts ||
+        current.excerpt !== review.thread.excerpt
+      )
+        throw new SendError('The original Slack message changed. Review the thread again before continuing.')
+      channel = current.channel
+    } else if (permissions !== 'draft' && targetId === review.senderId) {
       const opened = await requestSlackApi(
         credentials,
         'conversations.open',
@@ -208,7 +249,8 @@ export class SlackDraftProblem extends SendError {
 export async function saveSlackDraft(review: SlackReview, signal?: AbortSignal) {
   const { workspace, label, text } = review
   const { credentials, channel } = await approvedConversation('draft', review, signal)
-  const url = draftLink(workspace, { channel_id: channel })!
+  const threadTs = review.thread?.ts
+  const url = draftLink(workspace, { channel_id: channel, thread_ts: threadTs })!
   const run = (args: string[]) => slackConnection.run(args, credentials)
   const page = await listActiveDrafts(workspace, run)
   if ('error' in page)
@@ -217,7 +259,7 @@ export async function saveSlackDraft(review: SlackReview, signal?: AbortSignal) 
     )
   // Like Outbox, never replace words the owner may have written directly in Slack.
   const occupied = page.drafts.some((draft) =>
-    draft.destinations.some((target) => target.channel_id === channel && !target.thread_ts),
+    draft.destinations.some((target) => target.channel_id === channel && target.thread_ts === threadTs),
   )
   if (occupied || page.hasMore) {
     const why = occupied
@@ -226,12 +268,12 @@ export async function saveSlackDraft(review: SlackReview, signal?: AbortSignal) 
     throw new SlackDraftProblem(`${why} Check the composer in Slack. Nothing was replaced or sent.`, url)
   }
   signal?.throwIfAborted()
-  const result = await createDraft(workspace, { target: channel, text }, run)
+  const result = await createDraft(workspace, { target: channel, text, threadTs }, run)
   const matches = (draft: SlackDraft) =>
     !draft.date_scheduled &&
     draft.destinations.length === 1 &&
     draft.destinations[0]?.channel_id === channel &&
-    !draft.destinations[0].thread_ts
+    draft.destinations[0].thread_ts === threadTs
   let draft = result.ok ? result.draft : undefined
   // Some agent-slack builds acknowledge a create without echoing the draft. Read back once, never create twice.
   if (result.ok && !draft) {
@@ -270,6 +312,7 @@ export async function sendSlackMessage(
       'chat.postMessage',
       {
         channel,
+        thread_ts: review.thread?.ts,
         markdown_text: text,
         unfurl_links: false,
         unfurl_media: false,
@@ -283,7 +326,9 @@ export async function sendSlackMessage(
       !/^\d{1,12}\.\d{6}$/.test(posted.ts)
     )
       throw uncertain
-    return { channel, ts: posted.ts, url: messageLink(workspace, channel, posted.ts) }
+    const returned = posted.message as { thread_ts?: string } | undefined
+    if (returned?.thread_ts && returned.thread_ts !== review.thread?.ts) throw uncertain
+    return { channel, ts: posted.ts, url: messageLink(workspace, channel, posted.ts, review.thread?.ts) }
   } catch (error) {
     if (
       (error instanceof SlackConnectionError && error.issue.reason === 'expired') ||
@@ -292,6 +337,8 @@ export async function sendSlackMessage(
           'missing_scope',
           'not_in_channel',
           'channel_not_found',
+          'thread_not_found',
+          'thread_locked',
           'is_archived',
           'msg_too_long',
           'no_text',

@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import type { Hono } from 'hono'
 import { z } from 'zod'
-import { SlackDestination, SlackDraftProblem } from '#commands/all/slack/lib/send.ts'
+import { SlackDestination, SlackDraftProblem, slackReplyOptions } from '#commands/all/slack/lib/send.ts'
 import { createSlackMemberSearch } from '#commands/all/slack/read/lib/memberSearch.ts'
 import { slackSuggestions } from '#commands/all/slack/read/lib/targets.ts'
 import { GmailDraftDestination } from '#lib/google/send.ts'
@@ -29,6 +29,11 @@ const Request = z.discriminatedUnion('action', [
   z.strictObject({ action: z.literal('save-slack-draft'), approvalId: z.uuid() }),
   z.strictObject({ action: z.literal('save-gmail-draft'), approvalId: z.uuid() }),
 ])
+
+const ReplyOptions = z.strictObject({
+  to: z.string().regex(/^[DUW][A-Z0-9]{6,}$/),
+  link: z.string().trim().min(1).max(2000).optional(),
+})
 
 /** Only this thread's most recent preview for a draft can be consumed, once, with no replacement fields. */
 export function registerMessageSend(
@@ -59,6 +64,24 @@ export function registerMessageSend(
       return c.json(matches, 200, { 'Cache-Control': 'no-store' })
     } catch {
       return c.json({ message: 'Could not load Slack conversations. Enter a full name, channel or link.' }, 503)
+    }
+  })
+  app.post('/:id/drafts/:draft/slack-replies', async (c) => {
+    const origin = c.req.header('Origin')
+    if ((origin && origin !== new URL(c.req.url).origin) || c.req.header('Sec-Fetch-Site') === 'cross-site')
+      return c.json({ message: 'Open the draft in Sky to choose a message.' }, 403)
+    if (!c.req.header('Content-Type')?.startsWith('application/json'))
+      return c.json({ message: 'Choose a Slack DM.' }, 400)
+    try {
+      const id = c.req.param('id')
+      const draft = await drafts(await read(id), id).find(c.req.param('draft'))
+      if (!draft) return c.json({ message: 'Draft not found.' }, 404)
+      const { to, link } = ReplyOptions.parse(await c.req.json())
+      const result = await slackReplyOptions(to, link, c.req.raw.signal)
+      return c.json(result, 200, { 'Cache-Control': 'no-store' })
+    } catch (error) {
+      if (error instanceof SendError) return c.json({ message: error.message }, 400)
+      return c.json({ message: 'Could not read this Slack DM. Check the connection or paste a message link.' }, 503)
     }
   })
   app.post('/:id/drafts/:draft/send', async (c) => {

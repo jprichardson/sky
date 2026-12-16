@@ -28,6 +28,19 @@ const MAX_SUGGESTIONS = 6
 
 export type ThreadTarget = { channelId: string; ts: string; workspace?: string }
 
+/** A bare reply link can omit thread_ts. Only Slack's permalink for that exact message can supply it. */
+export async function replyParent(credentials: SlackCredentials, channel: string, ts: string, signal?: AbortSignal) {
+  const result = await requestSlackApi(credentials, 'chat.getPermalink', { channel, message_ts: ts }, signal).catch(
+    () => undefined,
+  )
+  signal?.throwIfAborted()
+  if (typeof result?.permalink !== 'string') return
+  const link = parseSlackMessageLink(result.permalink).parsed
+  if (link?.channelId !== channel || slackReadTimestamp(link.messageTs ?? '') !== ts) return
+  const parent = slackReadTimestamp(link.threadTs ?? '')
+  return parent !== ts ? parent : undefined
+}
+
 function isSlackOrigin(url: URL): boolean {
   if (url.protocol === 'slack:') return true
   if (url.protocol !== 'https:' || url.username || url.password || url.port) return false

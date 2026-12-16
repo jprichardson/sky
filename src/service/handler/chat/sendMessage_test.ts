@@ -19,8 +19,8 @@ const gmail = { provider: 'gmail', email: 'jane@example.com' } as const
 const email = { kind: 'gmail', account: gmail.email, to: 'alex@example.com', subject: 'Atlas' }
 const slack = { provider: 'slack', workspace: 'https://atlas.slack.com', userId: 'U0SELF0001' } as const
 
-async function withDraft(root: string, sending: MessageHost) {
-  const host = writingDraftTestHost(root)
+async function withDraft(root: string, sending: MessageHost, slackReplyTo?: string) {
+  const host = writingDraftTestHost(root, slackReplyTo ? { medium: 'Slack DM', slackReplyTo } : {})
   const app = createChatRoutes({ ...host, sending })
   const post = (url: string, body: unknown, headers = {}) =>
     app.request(url, {
@@ -29,7 +29,7 @@ async function withDraft(root: string, sending: MessageHost) {
       body: JSON.stringify(body),
     })
   const response = await post('/main/messages', {
-    message: 'Draft an email to Jane.',
+    message: slackReplyTo ? 'Reply to Jane on Slack.' : 'Draft an email to Jane.',
     profile: 'test-thread-model',
     contextTokens: 0,
     saves: true,
@@ -825,6 +825,179 @@ test('saving a native Slack draft works with sends off and never authorizes a po
     credentials.mockRestore()
     runner.mockRestore()
     requests.mockRestore()
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('DM replies use the verified parent for selection, draft, review, send and receipt', async () => {
+  const root = await mkdtemp(path.join(tmpdir(), 'sky-dm-reply-'))
+  const permissions = new SendPermissions(root)
+  const sending = { permissions, secrets: new TestSecretsProvider() }
+  const channel = 'D0JANE0001'
+  const to = 'U0JANE0001'
+  const ts = '1739447467.000123'
+  const link = slack.workspace + '/archives/' + channel + '/p1739447467000123'
+  const replyTo = slack.workspace + '/archives/' + channel + '/p1739447470000123?thread_ts=' + ts + '&cid=' + channel
+  const destination = { kind: 'dm' as const, to, replyTo }
+  const original = { ts, user: to, text: 'Could you check the Atlas announcement?' }
+  const parent = { channel, ts, url: link, excerpt: original.text, fromSelf: false }
+  const credentials = spyOn(slackConnection, 'credentials').mockResolvedValue({
+    workspace: slack.workspace,
+    token: 'test',
+  })
+  const posts: (string | null)[][] = []
+  const writes: string[][] = []
+  const unexpected: string[] = []
+  let peer = to
+  let deleted = false
+  const copies: unknown[] = [{ id: 'other', text: 'Unrelated DM draft', destinations: [{ channel_id: channel }] }]
+  const runner = spyOn(slackConnection, 'run').mockImplementation(async (args) => {
+    const ok = (value: unknown) => ({ success: true, code: 0, stdout: JSON.stringify(value), stderr: '' })
+    if (args[2] === 'list') return ok({ drafts: copies })
+    writes.push(args)
+    const draft = { id: 'thread', text: args.at(-1), destinations: [{ channel_id: channel, thread_ts: ts }] }
+    copies.push(draft)
+    return ok({ draft })
+  })
+  const requests = spyOn(globalThis, 'fetch').mockImplementation((async (input: unknown, init?: RequestInit) => {
+    const form = init?.body as URLSearchParams
+    const method = new URL(String(input)).pathname
+    const ok = (value: object) => Response.json({ ok: true, ...value })
+    switch (method) {
+      case '/api/auth.test':
+        return ok({ user_id: slack.userId, user: 'alex', url: slack.workspace })
+      case '/api/users.info':
+        return ok({ user: { id: to, real_name: 'Jane Doe' } })
+      case '/api/client.userBoot':
+        return ok({ ims: [{ id: channel, user: to, is_im: true }] })
+      case '/api/conversations.info':
+        return ok({ channel: { id: channel, user: peer, is_im: true } })
+      case '/api/conversations.history':
+        return ok({
+          messages: [
+            { ts: '1739447477.000123', subtype: 'tombstone' },
+            { ts: '1739447476.000123', text: 'A child', thread_ts: ts },
+            original,
+          ],
+        })
+      case '/api/chat.getPermalink':
+        return ok({ permalink: replyTo })
+      case '/api/conversations.replies':
+        if (form.get('ts') === '1739447470.000123') return Response.json({ ok: false, error: 'thread_not_found' })
+        return ok({ messages: !deleted && form.get('ts') === ts && form.get('channel') === channel ? [original] : [] })
+      case '/api/chat.postMessage':
+        posts.push(['channel', 'thread_ts', 'reply_broadcast', 'markdown_text'].map((key) => form.get(key)))
+        return ok({ channel, ts: '1739447470.000123', message: { thread_ts: ts } })
+      default:
+        unexpected.push(method)
+        throw new Error('Unexpected Slack call')
+    }
+  }) as typeof fetch)
+  try {
+    const { current, post, prepare, review, route } = await withDraft(root, sending, replyTo)
+    const draft = await current()
+    const options = (body: unknown) => post(`/main/drafts/${draft.id}/slack-replies`, body)
+    const recent = await options({ to })
+    const known = await options({ to, link: replyTo })
+    const bare = await options({ to, link: replyTo.split('?')[0] })
+    const result = { senderId: slack.userId, workspace: slack.workspace, messages: [parent] }
+    assert({
+      given: 'a saved link to a child and a recent history containing a deleted message and a reply',
+      should: 'resolve both to the exact parent without adopting, opening or posting, even with sending off',
+      actual: [
+        draft.input.slackReplyTo,
+        await recent.json(),
+        await known.json(),
+        await bare.json(),
+        (await current()).unsaved,
+        (await review(draft, destination)).status,
+        posts.length,
+        writes.length,
+      ],
+      expected: [replyTo, result, result, result, true, 400, 0, 0],
+    })
+    const save = async (shown: WritingDraftView) => {
+      const res = await post(route(shown), { action: 'review-slack-draft', revision: shown.revision, destination })
+      if (!res.ok) throw new Error(await res.text())
+      const { approvalId } = (await res.json()) as { approvalId: string }
+      return post(route(shown), { action: 'save-slack-draft', approvalId })
+    }
+    const saved = await save(draft)
+    const adopted = await current()
+    assert({
+      given: 'an occupied main composer and two attempts to create the same thread draft',
+      should: 'write only into the empty thread composer and retain its link on reload',
+      actual: [
+        saved.status,
+        (await save(adopted)).status,
+        writes.map((call) => call.slice(5)),
+        currentDraftVersion(adopted).slackDrafts,
+        adopted.input.slackReplyTo,
+        posts.length,
+      ],
+      expected: [
+        200,
+        400,
+        [['--thread-ts', ts, '--', channel, ORIGINAL_DRAFT]],
+        [{ id: 'thread', label: 'Jane Doe · Thread reply', url: link }],
+        replyTo,
+        0,
+      ],
+    })
+    await permissions.set(slack, true)
+    const wrongWorkspace = await review(adopted, { ...destination, replyTo: link.replace('atlas.', 'other.') })
+    const wrongType = await review(adopted, { kind: 'self', replyTo })
+    const wrongChannel = await review(adopted, { ...destination, replyTo: link.replace(channel, 'C0ATLAS001') })
+    const changed = await prepare(adopted, destination)
+    peer = 'U0OTHER001'
+    const wrongPerson = await review(adopted, destination)
+    const moved = await changed.send()
+    peer = to
+    const missing = await prepare(adopted, destination)
+    deleted = true
+    const gone = await missing.send()
+    deleted = false
+    assert({
+      given: 'a different workspace, self, channel, wrong peer, changed membership or a missing original on approval',
+      should: 'block every case without falling back to the main DM',
+      actual: [
+        wrongWorkspace.status,
+        wrongType.status,
+        wrongChannel.status,
+        wrongPerson.status,
+        moved.status,
+        gone.status,
+        posts.length,
+      ],
+      expected: [400, 400, 400, 400, 400, 400, 0],
+    })
+    const tool = createSendMessageTool(sending)
+    const approval = await tool.prepare({ destination, text: ORIGINAL_DRAFT })
+    const ready = await prepare(adopted, destination)
+    const spoof = await post(route(adopted), { ...ready.confirm, replyTo: link })
+    const sent = await ready.send()
+    const latest = currentDraftVersion(await current())
+    assert({
+      given: 'a reviewed reply and a later attempt to send the same version via DM',
+      should: 'show the source in both reviews, send in the thread exactly once and save the reply permalink',
+      actual: [
+        approval.lines.includes(link),
+        approval.lines.join(' ').includes(original.text),
+        (ready.preview as { thread: unknown }).thread,
+        spoof.status,
+        sent.status,
+        (await ready.send()).status,
+        (await review(adopted, { kind: 'dm', to })).status,
+        posts,
+        latest.deliveries?.[0]?.url,
+        unexpected,
+      ],
+      expected: [true, true, parent, 400, 200, 409, 409, [[channel, ts, null, ORIGINAL_DRAFT]], replyTo, []],
+    })
+  } finally {
+    credentials.mockRestore()
+    requests.mockRestore()
+    runner.mockRestore()
     await rm(root, { recursive: true, force: true })
   }
 })

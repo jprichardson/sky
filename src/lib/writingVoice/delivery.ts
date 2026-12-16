@@ -41,8 +41,9 @@ function destination(review: Review) {
     provider: review.provider,
     sender: review.senderId,
     workspace: review.workspace,
+    // A change of composer must not post a second copy to the same person after an uncertain send.
     target: review.targetId,
-    label: review.label,
+    label: review.thread ? `${review.label} · Thread reply` : review.label,
   }
 }
 
@@ -131,7 +132,7 @@ export async function reviewProviderDraft(
           // A composer has only one active draft. Keep its latest link if the previous copy has been cleared.
           version.slackDrafts = [
             ...copies.filter((copy) => copy.url !== receipt.url),
-            { ...receipt, label: review.label },
+            { ...receipt, label: review.thread ? `${review.label} · Thread reply` : review.label },
           ]
         }
         try {
