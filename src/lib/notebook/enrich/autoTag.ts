@@ -1,4 +1,4 @@
-import type { ModelChoice } from '#shared/ai/models.ts'
+import { type ModelChoice, OPUS } from '#shared/ai/models.ts'
 import { chooseTags } from './classify.ts'
 import { buildTagMenu, loadMessageCorpus, loadScoredTagMenu, type TagCount, tagHistoryFor } from './corpus.ts'
 
@@ -48,7 +48,7 @@ export type AutoTagInput = {
  */
 export async function autoTagMessage(
   input: AutoTagInput,
-  opts: { mediums: string[]; kind?: string; maxTags?: number; comprehensive?: boolean; role?: ModelChoice },
+  opts: { mediums: string[]; kind?: string; maxTags?: number; comprehensive?: boolean },
 ): Promise<string | undefined> {
   try {
     const corpus = await loadMessageCorpus(opts.mediums)
@@ -68,9 +68,10 @@ export async function autoTagMessage(
         tagHistory: tagHistoryFor(records, input.conversation ?? input.to),
         menu,
       },
-      // The classifier's model: the fast role by default; a medium whose
-      // captures are long and many-topic (chats) asks for a stronger one.
-      opts.role ?? 'fast',
+      // Every medium tags on Opus. On the same video write-ups the fast role got
+      // more than half its tags wrong, mostly the menu's commonest ones, and Opus
+      // almost none; on chats Opus tied for the most accurate of seven models.
+      OPUS,
     )
     return outcome.tags.length > 0 ? outcome.tags.join('; ') : undefined
   } catch {

@@ -1,6 +1,6 @@
 ---
 created: 2026-09-01
-updated: 2026-12-12
+updated: 2026-12-16
 ---
 
 # Chat model — the pieces under every chat host
@@ -136,18 +136,19 @@ after a chat about yesterday's meeting with Sam linked the user's top-scored
 Sam instead of the Sam who was there. Profile facts read the same list
 ([Person docs](../../Person/docs/README.md#who-rides-the-prompt)).
 
-Chat tag choice runs on a stronger model than the fast default other mediums
-keep (`CHAT_ENRICH.role`): run twice over the same fifty chats, the fast role
-picked the same tag set for 42% of them, the balanced role for 61%
+Tag choice runs on a stronger model than the fast role: run twice over the
+same fifty chats, the fast role picked the same tag set for 42% of them, the
+balanced role for 61%
 ([narrative](2026-10-10-enrichment-stability-before-accuracy.md)). Since
-2026-11-30 it runs on Opus 5.5, as every capture's rel pick does (`OPUS` in
-`ai/models.ts`): of seven models run over the same chats it tied for the most
+2026-11-30 it runs on Opus 5.5, as every capture's tags and rel do since
+2026-12-15 (`OPUS` in `ai/models.ts`): of seven models run over the same chats it tied for the most
 accurate tag pick and repeated its rel pick on every chat
 ([narrative](2026-11-30-nobody-waits-on-filing.md)).
 The choice names the Opus profile, not the reasoning role, so repointing that
 role does not move filing.
-Subject extraction stays on the fast role: the balanced role measured no gain
-there, and Opus listed fewer names.
+Subject extraction runs on it too. Opus listed fewer names while the prompt
+asked for one to three subjects; asked for every name, it offered more of the
+links the owner had filed by hand than the fast role did.
 None of the current models accept a sampling temperature, so consistency has to
 come from the model and from what it is allowed to answer.
 

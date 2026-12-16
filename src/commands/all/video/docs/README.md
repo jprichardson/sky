@@ -1,6 +1,6 @@
 ---
 created: 2026-09-25
-updated: 2026-11-22
+updated: 2026-12-15
 ---
 
 # Video commands
@@ -81,6 +81,11 @@ resolved against corrections and the glossary) comes first; auto-rel
 appends graph-validated refs it missed. `--no-auto-tag` and
 `--no-auto-rel` skip either half. The page shows the step as "Adding tags
 and links".
+
+Tags are picked on Opus, as every capture's are.
+From the same video write-ups the fast role got more than half its tags wrong: it leaned on the menu's commonest ones,
+so a recording imported years later was filed under products that did not exist when it was made.
+Stating the recording date in the prompt changed nothing; changing the model did.
 
 **The speaker is the conversation.** The enrichment stack keys its history
 prior on one identity per record: the Slack channel, the email

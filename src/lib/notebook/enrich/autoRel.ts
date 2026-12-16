@@ -2,7 +2,7 @@ import { generateText, Output } from 'ai'
 import { z } from 'zod'
 import { matchPlace, type PlaceMatch } from '#lib/places/catalog.ts'
 import { ensurePlaceRef } from '#lib/places/geography.ts'
-import { aiModel, OPUS, type Role } from '#shared/ai/models.ts'
+import { aiModelFor, OPUS } from '#shared/ai/models.ts'
 import { loadMessageCorpus, relHistoryFor } from './corpus.ts'
 import { type ExtractedSubjects, extractSubjects, MAX_TRANSCRIPT_CHARS } from './extract.ts'
 import { excludeParties, partyExclusionSet } from './parties.ts'
@@ -111,14 +111,6 @@ export interface AutoRelOptions {
   comprehensive?: boolean
   /** Saved chats can append newly discussed places while preserving their other entity links. */
   placesOnly?: boolean
-  /**
-   * Model role for subject extraction; selection always runs on Opus 5.5
-   * (`OPUS`), which repeated its pick on every chat it was run twice over
-   * (2026-11-30). Fast by default: on chats the balanced role measured no gain
-   * here (2026-10-10) and Opus listed fewer names, so fewer links were found;
-   * the candidate-bound selection is what keeps rel stable.
-   */
-  extractRole?: Role
 }
 
 export interface AutoRelServices {
@@ -231,7 +223,9 @@ export async function proposeRel(
     // places against the window that quoted them, so the union needs no
     // second grounding pass; one failed window loses its evidence, not the save.
     const outcomes = await Promise.all(
-      textWindows(input.body).map((body) => services.extract({ ...request, body }, opts.extractRole ?? 'fast')),
+      // Opus, as the selection is: told to list every name, it offered more of the
+      // links the owner had filed by hand than the fast role did (2026-11-30).
+      textWindows(input.body).map((body) => services.extract({ ...request, body }, OPUS)),
     )
     const failures = outcomes.filter((o) => o.error)
     if (failures.length === outcomes.length) return { rel: [], unresolvedPlaces: [], error: failures[0]!.error }
@@ -360,7 +354,7 @@ export async function scopeRel(
   const kind = opts.kind ?? 'text'
   try {
     const { output } = await generateText({
-      ...aiModel('balanced'),
+      ...aiModelFor(OPUS),
       output: Output.object({ schema: scopeSchema }),
       abortSignal: AbortSignal.timeout(60_000),
       instructions: [

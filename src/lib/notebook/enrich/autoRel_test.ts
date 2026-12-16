@@ -1,3 +1,4 @@
+import { OPUS } from '#shared/ai/models.ts'
 import { assert, test } from '#test'
 import { mergeRel, proposeRel, subsetOf, textWindows, unionSubjects } from './autoRel.ts'
 import { normalizeEntityName } from './resolve.ts'
@@ -200,25 +201,24 @@ test('proposeRel reads a subject named only at the end of a long conversation', 
   })
 })
 
-test("proposeRel extracts on the medium's role, fast unless the medium asks for more", async () => {
-  const roles: string[] = []
+test('proposeRel finds the names on Opus', async () => {
+  const models: unknown[] = []
   const services = {
     buildIndex: async () => ({ candidates: [], canResolve: () => false }),
     fetchScores: async () => new Map(),
     loadCorpus: async () => ({ records: [] }),
-    extract: async (_req: unknown, role: string) => {
-      roles.push(role)
+    extract: async (_req: unknown, model: unknown) => {
+      models.push(model)
       return { subjects: { people: [], orgs: [], projects: [], places: [] } }
     },
     select: async () => ({ rel: [] }),
   }
   await proposeRel({ body: 'A short note.' }, { mediums: ['message'] }, services as never)
-  await proposeRel({ body: 'A long chat.' }, { mediums: ['chat'], extractRole: 'balanced' }, services as never)
   assert({
-    given: 'a medium without a role and a medium asking for the balanced role',
-    should: 'extract on fast for the first and balanced for the second',
-    actual: roles,
-    expected: ['fast', 'balanced'],
+    given: 'a capture of any medium',
+    should: 'extract on the model the selection uses',
+    actual: models,
+    expected: [OPUS],
   })
 })
 

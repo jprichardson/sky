@@ -2,7 +2,7 @@ import { generateText, Output } from 'ai'
 import { Lexer } from 'marked'
 import { z } from 'zod'
 import { normalizePlaceName, type PlaceMention } from '#lib/places/catalog.ts'
-import { aiModel, type Role } from '#shared/ai/models.ts'
+import { aiModelFor, type ModelChoice } from '#shared/ai/models.ts'
 import { GEOGRAPHIC_KINDS } from '#shared/models/Place/mod.ts'
 import truncate from '#shared/strings/truncate.ts'
 import { partyNames } from './parties.ts'
@@ -126,10 +126,10 @@ export function buildExtractPrompt(req: ExtractRequest): string {
 }
 
 /** Never throws: model errors and timeouts come back with empty subjects and `error` set. */
-export async function extractSubjects(req: ExtractRequest, role: Role): Promise<ExtractOutcome> {
+export async function extractSubjects(req: ExtractRequest, model: ModelChoice): Promise<ExtractOutcome> {
   try {
     const { output } = await generateText({
-      ...aiModel(role),
+      ...aiModelFor(model),
       output: Output.object({ schema }),
       abortSignal: AbortSignal.timeout(AI_TIMEOUT_MS),
       instructions: buildExtractInstructions(req),
