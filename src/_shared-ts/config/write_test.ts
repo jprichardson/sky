@@ -70,6 +70,25 @@ test({ name: 'config write - an existing key changes in place' }, async () => {
   })
 })
 
+test('a first chat effort preference can leave the model assignment unset', async () => {
+  await withDir(async (dir) => {
+    const file = path.join(dir, 'config.jsonc')
+    setConfigValues(
+      [
+        { path: ['ai', 'roles', 'chat'], value: undefined },
+        { path: ['ai', 'chatEffort'], value: 'high' },
+      ],
+      file,
+    )
+    assert({
+      given: 'a new installation following the shipped chat model',
+      should: 'write only the new effort without creating a model assignment',
+      actual: parse(await readFile(file, 'utf-8')).ai,
+      expected: { chatEffort: 'high' },
+    })
+  })
+})
+
 test('config write publishes a role and its named preset together', async () => {
   await withDir(async (dir) => {
     const file = path.join(dir, 'config.jsonc')

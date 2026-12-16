@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import * as path from 'node:path'
-import { applyEdits, modify, parse } from 'jsonc-parser'
+import { applyEdits, findNodeAtLocation, modify, parse, parseTree } from 'jsonc-parser'
 import { SKY_CONFIG_PATH } from './loader.ts'
 
 /**
@@ -22,6 +22,11 @@ export function setConfigValue(keyPath: string[], value: unknown, configPath = S
 export function setConfigValues(edits: { path: string[]; value: unknown }[], configPath = SKY_CONFIG_PATH): void {
   let text = existsSync(configPath) ? readFileSync(configPath, 'utf-8') : NEW_FILE
   for (const edit of edits) {
+    // jsonc-parser throws on a deletion if even the parent is absent, e.g. a first chat preference.
+    if (edit.value === undefined) {
+      const root = parseTree(text)
+      if (!root || !findNodeAtLocation(root, edit.path)) continue
+    }
     text = applyEdits(
       text,
       modify(text, edit.path, edit.value, {
