@@ -73,7 +73,11 @@ function addressedTo(source: string, explicit = false): EmailLists {
       let end = 0
       for (const found of after.matchAll(address)) {
         const gap = after.slice(end, found.index)
-        if (/\b(from|sender|signature|via|reply-to|using|at the bottom|contact|example|about)\b|[.!?]\s/i.test(gap))
+        if (
+          /\b(from|sender|signature|via|reply-to|using|at the bottom|contact|example|about|account|mailbox|inbox)\b|[.!?]\s/i.test(
+            gap,
+          )
+        )
           break
         const name = (end ? gap.replace(/^[\s>),;&]*(?:and\s+)?/i, '') : gap).trim()
         if (name && !/^(?:[\p{L}'’-]+(?:[ \t]+[\p{L}'’-]+){0,4})?[ \t]*[<(]?$/u.test(name)) break
@@ -95,6 +99,8 @@ export function initialEmail(
 ): EmailForm {
   const version = currentDraftVersion(draft)
   const { subject } = emailDraftParts(version.text)
+  // Never substitute addresses mentioned in commentary for a Gmail reply's verified sender.
+  if (draft.input.gmailReplyTo) return { to: [], cc: [], bcc: [], subject }
   const { recipient, context, instruction } = draft.input
   const sources = [addressedTo(recipient, true)]
   const first = draft.turn * 2 - 1

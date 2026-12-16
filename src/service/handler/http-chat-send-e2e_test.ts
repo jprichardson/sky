@@ -7,6 +7,125 @@ import { maybeScreenshot, runWysiwygE2e } from './httpWysiwygE2eTestHelpers.ts'
 const message = '**Atlas update**\n\n' + ORIGINAL_DRAFT
 
 test(
+  { name: 'Ghostwriter opens an existing Gmail conversation as a reply before the picker is clicked', timeout: 45000 },
+  async (t) => {
+    await runWysiwygE2e(
+      t,
+      {
+        initialMarkdown: '# Mock notebook\n',
+        tempPrefix: 'sky-gmail-reply-',
+        day: true,
+        chat: (root) => writingDraftTestHost(root, { medium: 'Email', recipient: 'Jane Doe' }),
+      },
+      async ({ page, origin, errors }) => {
+        page.setDefaultTimeout(6000)
+        const account = 'owner@atlas.example'
+        const to = 'jane@example.com'
+        const subject = 'Re: Atlas schedule'
+        const replyTo = { threadId: 'atlas', messageId: 'original' }
+        const url = gmailThreadUrl(account, replyTo.threadId)
+        const actions: unknown[] = []
+        await page.route('**/settings/_api/connections**', (route) =>
+          route.fulfill({
+            json: {
+              google: {
+                accounts: [
+                  { email: 'other@example.com', sending: false },
+                  { email: account, sending: true },
+                ],
+              },
+            },
+          }),
+        )
+        await page.route('**/chat/*/drafts/*/email-account', (route) =>
+          route.fulfill({ json: { account, reply: { account, to, subject, ...replyTo } } }),
+        )
+        await page.route('**/chat/*/drafts/*/send', (route) => {
+          const body = route.request().postDataJSON()
+          actions.push(body)
+          return route.fulfill({
+            json: {
+              approvalId: 'preview',
+              review: {
+                provider: 'gmail',
+                account,
+                subject,
+                to,
+                text: ORIGINAL_DRAFT,
+                replyTo,
+                cc: body.destination.cc,
+              },
+            },
+          })
+        })
+        const response = await page.request.post(origin + '/chat/main/messages', {
+          data: {
+            message: 'Help me draft a reply to Jane Doe on Gmail.\n\n[Original conversation](' + url + ')',
+            profile: 'test-thread-model',
+            contextTokens: 0,
+            saves: true,
+          },
+        })
+        if (!response.ok() || (await response.text()).includes('event: error'))
+          throw new Error('Could not create draft')
+        const lookup = page.waitForResponse((result) => result.url().endsWith('/email-account'))
+        await page.goto(origin + '/thread/main')
+        const card = page.locator('.sky-split-main .sky-writing-draft').first()
+        const menu = page.getByRole('group', { name: 'Destination' })
+        await lookup
+        await card.getByRole('button', { name: 'Send via ' + account }).waitFor()
+        await card.getByRole('button', { name: 'Reply…', exact: true }).click()
+        const field = menu.getByRole('textbox', { name: 'Subject' })
+        await field.waitFor()
+        await maybeScreenshot(menu, 'gmail-reply.png', { animations: 'disabled' })
+        assert({
+          given: 'an existing Gmail reply request with two mailboxes and no subject in the wording',
+          should: 'preselect the original mailbox, sender, conversation and subject with no provider write',
+          actual: [
+            await menu.getByRole('link', { name: /Reply in thread/ }).getAttribute('href'),
+            await menu.locator('.sky-email-chip').allTextContents(),
+            await field.inputValue(),
+            await field.isEditable(),
+            actions.length,
+          ],
+          expected: [url, [to], subject, false, 0],
+        })
+        await menu.getByRole('button', { name: 'New email' }).click()
+        const editable = await field.isEditable()
+        await menu.getByRole('button', { name: 'Reply in thread' }).click()
+        await menu.getByRole('button', { name: 'Cc', exact: true }).click()
+        await menu.getByRole('textbox', { name: 'Cc', exact: true }).fill('sam@example.com')
+        await menu.getByRole('button', { name: 'Review reply' }).click()
+        const modal = page.locator('.mantine-Modal-content')
+        await modal.getByRole('button', { name: 'Reply in thread' }).waitFor()
+        assert({
+          given: 'a return from New email, an extra Cc and the review action',
+          should: 'show the original thread, bind the approved message ID and stop before sending',
+          actual: [
+            editable,
+            await modal.getByRole('link', { name: /Original email/ }).getAttribute('href'),
+            actions,
+            errors,
+          ],
+          expected: [
+            true,
+            url,
+            [
+              {
+                action: 'review',
+                revision: 1,
+                destination: { kind: 'gmail', account, subject, to, cc: ['sam@example.com'], replyTo },
+              },
+            ],
+            [],
+          ],
+        })
+      },
+    )
+  },
+)
+
+test(
   {
     name: 'inline Ghostwriter menus share destinations, honor connection settings and review only actual sends',
     timeout: 60000,

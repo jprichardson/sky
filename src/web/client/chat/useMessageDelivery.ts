@@ -138,6 +138,8 @@ export function useMessageDelivery(chatId: string, initialEmail: (draft: Writing
             : review.provider === 'gmail'
               ? review.account !== sender ||
                 destination.kind !== 'gmail' ||
+                review.replyTo?.threadId !== destination.replyTo?.threadId ||
+                review.replyTo?.messageId !== destination.replyTo?.messageId ||
                 !sameRecipients(review, destination) ||
                 review.text !== emailDraftParts(currentDraftVersion(draft).text).body ||
                 review.subject !== destination.subject

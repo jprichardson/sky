@@ -2,6 +2,7 @@ import { Button, Loader, Menu, Modal, Popover, UnstyledButton } from '@mantine/c
 import { useMediaQuery } from '@mantine/hooks'
 import { useMemo, useState } from 'react'
 import type { BeeperRecipient, BeeperReply } from '#lib/beeper/destinations.ts'
+import { gmailThreadUrl } from '#lib/google/gmailLinks.ts'
 import { addressLabel } from '#lib/messaging/email.ts'
 import type { Review } from '#lib/messaging/send.ts'
 import { currentDraftVersion, type WritingDraftView } from '#lib/writingVoice/draftTypes.ts'
@@ -113,6 +114,18 @@ function SendReview({
               <div>
                 <span>Subject</span> {review.subject}
               </div>
+              {review.replyTo && (
+                <div>
+                  <span>Thread</span>
+                  <a
+                    href={gmailThreadUrl(review.account, review.replyTo.threadId)}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                  >
+                    Original email ↗
+                  </a>
+                </div>
+              )}
             </>
           ) : (
             <>
@@ -153,7 +166,9 @@ function SendReview({
             Back
           </Button>
           <Button variant="delivery" disabled={disabled} loading={busy} onClick={confirm}>
-            {review.provider === 'slack' && review.thread ? 'Reply in thread' : `Send via ${app}`}
+            {(review.provider === 'slack' && review.thread) || (review.provider === 'gmail' && review.replyTo)
+              ? 'Reply in thread'
+              : `Send via ${app}`}
           </Button>
         </div>
       </div>
@@ -178,13 +193,16 @@ export function SendMessage({
   const [query, setQuery] = useState('')
   const [selectedThread, setSelectedThread] = useState<Recipient>()
   const [form, setForm] = useState<EmailForm>()
+  const [replyForm, setReplyForm] = useState<EmailForm>()
+  const [separateEmail, setSeparateEmail] = useState(false)
+  const source = draft.input.gmailReplyTo
   const [file, setFile] = useState<File>()
   const medium = draft.input.medium
   const network = medium.match(
     /\b(Beeper|Signal|iMessage|SMS|WhatsApp|Telegram|Discord|Messenger|Instagram|LinkedIn|Google Messages|Google Voice|Google Chat|Viber|WeChat|LINE|Tumblr|X DM)\b/i,
   )?.[0]
-  const viaBeeper = selected ? selected.startsWith('beeper:') : !!network
-  const email = !viaBeeper && (selected ? selected !== 'slack' : /mail/i.test(medium))
+  const viaBeeper = selected ? selected.startsWith('beeper:') : !source && !!network
+  const email = !viaBeeper && (selected ? selected !== 'slack' : !!source || /mail/i.test(medium))
   const { accounts, slack, mailError, slackError, beeper, beeperError } = useMessageConnections(menu, email, viaBeeper)
   const candidates = beeper?.filter((row) => network?.toLowerCase() === row.network.toLowerCase())
   const beeperFrom = viaBeeper
@@ -197,12 +215,16 @@ export function SendMessage({
   const suggested = useEmailAccount(
     draftPath(chatId, draft.id),
     draft.revision,
-    email && !selected && !disabled,
+    email && (!selected || !!source) && !disabled,
     accounts?.length === 1 ? accounts[0]?.email : undefined,
+    source,
   )
+  const replying = !!source && !separateEmail
+  const reply = replying ? suggested.reply : undefined
+  const envelope = reply && (replyForm ?? { to: [reply.to], cc: [], bcc: [], subject: reply.subject })
   const service =
     selected ?? (viaBeeper ? 'beeper:' + (beeperFrom?.id ?? '') : email ? (suggested.account ?? 'gmail') : 'slack')
-  const from = accounts?.find((row) => row.email === service)
+  const from = accounts?.find((row) => row.email.toLowerCase() === service.toLowerCase())
   const connected = slack?.installed && slack.ok ? slack : undefined
   const sender = viaBeeper ? beeperFrom?.id : email ? from?.email : connected?.userId
   const canSend = viaBeeper ? beeperFrom?.sending : email ? from?.sending : connected?.sending
@@ -253,12 +275,13 @@ export function SendMessage({
     setDrafting(false)
     setFile(undefined)
     if (viaBeeper) setQuery(draft.input.recipient)
-    if (email && !form) setForm(delivery.initialEmail(draft))
+    if (email && !source && !form) setForm(delivery.initialEmail(draft))
     delivery.dismiss()
     setMenu('target')
   }
   const submitEmail = ({ to, cc, bcc, subject }: EmailForm, saveDraft: boolean) => {
     if (!sender || !email || disabled || (!canSend && !saveDraft) || !to.length) return
+    if (replying && (!reply || reply.account !== sender)) return
     setMenu(undefined)
     void delivery.run(draft, {
       sender,
@@ -266,6 +289,7 @@ export function SendMessage({
         kind: 'gmail',
         account: sender,
         subject: subject.trim(),
+        ...(reply && { replyTo: { threadId: reply.threadId, messageId: reply.messageId } }),
         to: to.length === 1 ? to[0]! : to,
         ...(cc.length && { cc }),
         ...(bcc.length && { bcc }),
@@ -428,7 +452,7 @@ export function SendMessage({
               }}
             >
               {state?.pending && <Loader className="sky-send-loading" size={16} color="currentColor" />}
-              <span>Send to…</span>
+              <span>{email && replying ? 'Reply…' : 'Send to…'}</span>
               {down}
             </UnstyledButton>
           </Popover.Target>
@@ -521,8 +545,21 @@ export function SendMessage({
                 sender={sender}
                 canSend={!!canSend}
                 hint={draft.input.recipient}
-                form={form ?? delivery.initialEmail(draft)}
-                onChange={setForm}
+                thread={
+                  source && {
+                    source,
+                    replying,
+                    reply,
+                    problem: suggested.problem,
+                    retry: suggested.retry,
+                    toggle: () => {
+                      setSeparateEmail(replying)
+                      if (replying && !form) setForm(envelope)
+                    },
+                  }
+                }
+                form={envelope ?? form ?? delivery.initialEmail(draft)}
+                onChange={replying ? setReplyForm : setForm}
                 onSubmit={submitEmail}
               />
             ) : (

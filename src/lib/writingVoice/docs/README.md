@@ -62,7 +62,7 @@ The Slack CLI uses the same exception when no channel is supplied.
 Sky verifies the signed-in user and the DM recipient before posting.
 Explicit CLI channels and workstream reports still require the switch and any separate report authorization.
 
-For a visible email draft, Ghostwriter preselects the sole connected mailbox with Mail access.
+For a new email, Ghostwriter preselects the sole connected mailbox with Mail access.
 With several, the configured decision model chooses among them from the draft, nearby conversation and account labels.
 An uncertain or unavailable decision leaves the choice open. A manual choice takes precedence across revisions.
 Sending permission stays out of the decision because every mailbox can hold a private draft.
@@ -74,7 +74,13 @@ Terminal chat reviews the supplied text directly.
 Both transports recheck the sender and permission before dispatch.
 A new message goes straight to the selected provider without creating or sending an editable provider draft.
 
-For Gmail, the owner can edit To, Cc, Bcc and the subject before choosing Create draft or Review email.
+For Gmail replies, `gmailReplyTo` identifies the original mailbox, thread and message.
+Older drafts can recover these from the request and Gmail read that produced the draft.
+The visible card resolves the sender and subject from Gmail headers before the picker opens.
+Saving a draft and sending both verify the original message and attach the same thread ID and reply headers.
+Choose New email to change the primary recipient or subject and leave the thread.
+
+For new emails, the owner can edit To, Cc, Bcc and the subject before choosing Create draft or Review email.
 A leading Subject line supplies the initial subject and is omitted from the email body.
 The picker checks every address in its reviewed field before consuming an approval.
 For Slack, choosing a destination under Create draft authorizes a private copy in the selected account.

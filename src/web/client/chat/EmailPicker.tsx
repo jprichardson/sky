@@ -1,27 +1,86 @@
 import { Button, CloseButton, Loader, UnstyledButton } from '@mantine/core'
 import { useId, useRef, useState, type KeyboardEvent } from 'react'
-import { mailbox, recipientFields, type RecipientField } from '#lib/messaging/email.ts'
+import { gmailThreadUrl } from '#lib/google/gmailLinks.ts'
+import {
+  mailbox,
+  recipientFields,
+  type GmailReply,
+  type GmailReplySource,
+  type RecipientField,
+} from '#lib/messaging/email.ts'
 import { addAddresses, fieldLabels, parseAddresses, type EmailForm } from './emailRecipients.ts'
 import { useRecipientSearch } from './useRecipientSearch.ts'
 import './EmailPicker.css'
 
 const empty = { to: '', cc: '', bcc: '' }
 
-export function EmailPicker({
-  form,
-  onChange,
-  onSubmit,
-  sender,
-  canSend,
-  hint,
-}: {
+type Fields = {
   form: EmailForm
   onChange: (form: EmailForm) => void
   onSubmit: (form: EmailForm, saveDraft: boolean) => void
   sender: string
   canSend: boolean
   hint: string
-}) {
+}
+
+type Thread = {
+  source: GmailReplySource
+  replying: boolean
+  reply?: GmailReply
+  problem?: string
+  retry: () => void
+  toggle: () => void
+}
+
+export function EmailPicker({ thread, ...fields }: Fields & { thread?: Thread }) {
+  if (!thread)
+    return (
+      <div className="sky-email-picker">
+        <EmailFields {...fields} />
+      </div>
+    )
+  const { source, replying, reply, problem, retry, toggle } = thread
+  return (
+    <div className="sky-email-picker">
+      <div className="sky-email-thread">
+        {replying ? (
+          <a href={gmailThreadUrl(source.account, source.threadId)} target="_blank" rel="noopener noreferrer">
+            Reply in thread ↗
+          </a>
+        ) : (
+          <span>New email</span>
+        )}
+        <UnstyledButton className="sky-email-link" onClick={toggle}>
+          {replying ? 'New email' : 'Reply in thread'}
+        </UnstyledButton>
+      </div>
+      {replying && fields.sender.toLowerCase() !== source.account.toLowerCase() ? (
+        <p role="alert">Select {source.account} to reply in this thread, or choose New email.</p>
+      ) : replying && problem ? (
+        <p role="alert">
+          {problem}{' '}
+          <UnstyledButton className="sky-email-link" onClick={retry}>
+            Try again
+          </UnstyledButton>
+        </p>
+      ) : replying && !reply ? (
+        <p role="status">Checking the original email…</p>
+      ) : (
+        <EmailFields {...fields} key={replying ? 'reply' : 'new'} replying={replying} />
+      )}
+    </div>
+  )
+}
+
+function EmailFields({
+  form,
+  onChange,
+  onSubmit,
+  sender,
+  canSend,
+  hint,
+  replying = false,
+}: Fields & { replying?: boolean }) {
   const id = useId()
   const [open, setOpen] = useState({ cc: !!form.cc.length, bcc: !!form.bcc.length })
   const [active, setActive] = useState<RecipientField>('to')
@@ -60,6 +119,10 @@ export function EmailPicker({
     focus(key)
   }
   const remove = (key: RecipientField, address: string) => {
+    if (replying && key === 'to' && address === form.to[0]) {
+      setProblem('Choose New email to change the original recipient.')
+      return
+    }
     onChange({ ...form, [key]: form[key].filter((value) => value !== address) })
     setProblem('')
     focus(key)
@@ -116,7 +179,7 @@ export function EmailPicker({
     else if (term) setProblem('Choose a contact or enter a full email address.')
   }
   return (
-    <div className="sky-email-picker">
+    <>
       {recipientFields.map((key) => {
         if (key !== 'to' && !open[key]) return null
         const label = fieldLabels[key]
@@ -135,11 +198,13 @@ export function EmailPicker({
                         <wbr />
                         {email.slice(domain)}
                       </span>
-                      <CloseButton
-                        size="sm"
-                        aria-label={`Remove ${email} from ${label}`}
-                        onClick={() => remove(key, email)}
-                      />
+                      {(!replying || key !== 'to' || email !== form.to[0]) && (
+                        <CloseButton
+                          size="sm"
+                          aria-label={`Remove ${email} from ${label}`}
+                          onClick={() => remove(key, email)}
+                        />
+                      )}
                     </span>
                   )
                 })}
@@ -174,7 +239,7 @@ export function EmailPicker({
                   {selecting && loading && <Loader size={14} />}
                   {key === 'to' && (
                     <div className="sky-email-shortcuts">
-                      {!chosen.has(sender.toLowerCase()) && (
+                      {!replying && !chosen.has(sender.toLowerCase()) && (
                         <UnstyledButton className="sky-email-link" title={sender} onClick={() => add(key, [sender])}>
                           Self
                         </UnstyledButton>
@@ -238,6 +303,8 @@ export function EmailPicker({
             fields.current.subject = el ?? undefined
           }}
           value={form.subject}
+          readOnly={replying}
+          title={replying ? 'Choose New email to change the subject.' : undefined}
           maxLength={300}
           autoComplete="off"
           placeholder={canSend ? 'Add a subject' : 'Optional'}
@@ -262,10 +329,10 @@ export function EmailPicker({
         </Button>
         {canSend && (
           <Button size="sm" variant="delivery" onClick={() => submit(false)}>
-            Review email
+            {replying ? 'Review reply' : 'Review email'}
           </Button>
         )}
       </div>
-    </div>
+    </>
   )
 }

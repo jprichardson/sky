@@ -94,3 +94,27 @@ test('email suggestions ignore copies in source correspondence', () => {
     expected: { subject: 'Jane <> Alex', to: [jane], cc: [], bcc: [] },
   })
 })
+
+test('mentioning the mailbox that received a message does not address a reply to its owner', () => {
+  const turns = [
+    { role: 'user', content: 'Help me draft a reply to Jane Doe on Gmail.' },
+    { role: 'assistant', content: "I read Jane Doe's email in your work account (`owner@example.com`)." },
+  ] as const
+  const input = { ...draft.input, recipient: 'Jane Doe', context: 'Jane emailed the owner at owner@example.com.' }
+  const gmailReplyTo = { account: 'owner@example.com', threadId: 't1', messageId: 'm1' }
+  assert({
+    given: 'an account in the introduction or an address in the commentary on a known reply',
+    should: 'leave the envelope to Gmail while still allowing a deliberate self email',
+    actual: [
+      initialEmail({ ...draft, input }, turns, new Map(), []).to,
+      initialEmail(
+        { ...draft, input: { ...input, gmailReplyTo, context: 'To: owner@example.com' } },
+        turns,
+        new Map(),
+        [],
+      ).to,
+      initialEmail({ ...draft, input: { ...input, recipient: 'owner@example.com' } }, turns, new Map(), []).to,
+    ],
+    expected: [[], [], ['owner@example.com']],
+  })
+})

@@ -3,6 +3,17 @@
   color: var(--sky-text);
 }
 
+.sky-email-thread {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  padding: 2px 2px 6px;
+  border-bottom: 1px solid var(--sky-border-soft);
+  font-size: 15px;
+}
+
 .sky-email-field,
 .sky-email-subject {
   border-bottom: 1px solid var(--sky-border-soft);
@@ -46,6 +57,10 @@
 .sky-email-chip button {
   color: var(--sky-text-2);
   flex-shrink: 0;
+}
+
+.sky-email-chip:not(:has(button)) {
+  padding-inline-end: 11px;
 }
 
 .sky-email-entry {
