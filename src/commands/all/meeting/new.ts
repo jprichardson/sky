@@ -18,6 +18,7 @@ import { normalizeActionItems, parseActionItemsSection, type TranscriptActionIte
 import { autoRelMessage, mergeRel } from '#lib/notebook/enrich/autoRel.ts'
 import { autoTagMessage } from '#lib/notebook/enrich/autoTag.ts'
 import { distillPersonFactsFromText } from '#lib/notebook/enrich/distillPersonFacts.ts'
+import { mergeDocumentRel, resolveDocumentRel } from '#lib/notebook/enrich/documentRel.ts'
 import { notebookLocations } from '#lib/places/notebookLocations.ts'
 import { serviceDocumentIO, toNotebookRelative } from '#lib/service/documents.ts'
 import { openEditor } from '#lib/shell/openEditor.ts'
@@ -170,6 +171,7 @@ export default class MeetingNewTask extends Command {
         ...(fromVoiceMemo !== undefined && context.prompt.interactive
           ? [{ id: 'questions', label: 'A few questions' }]
           : []),
+        { id: 'tags', label: 'Adding tags and links' },
         { id: 'file', label: 'Filing' },
         ...(willRouteActions ? [{ id: 'actions', label: 'Action items' }] : []),
       ])
@@ -281,11 +283,24 @@ export default class MeetingNewTask extends Command {
       // reads corrections and the glossary, so it catches names the entity
       // graph cannot, while this pass adds graph-validated refs it missed.
       // Attendees key the history prior — a recurring meeting tends to be
-      // filed the way it was filed last time.
+      // filed the way it was filed last time. The earlier meetings and messages
+      // people brought up ("in our call last week") come from the transcript:
+      // the write-up keeps what was decided, not how it was referred to.
+      output.stage('tags', 'Adding tags and links')
       const enrichInput = { to: who, summary, body: body ?? '' }
-      const [autoTags, autoRel] = await Promise.all([
+      const start = when.toString()
+      const [autoTags, autoRel, earlier] = await Promise.all([
         args.noAutoTag ? undefined : autoTagMessage(enrichInput, { mediums: ['meeting'], kind: 'meeting' }),
         args.noAutoRel ? undefined : autoRelMessage(enrichInput, { mediums: ['meeting'], kind: 'meeting' }),
+        args.noAutoRel
+          ? undefined
+          : resolveDocumentRel({
+              turns: [{ role: 'user', content: data.cleanedText, when: start }],
+              today: when.plainDate.ymd,
+              meeting: { who, when: start, summary },
+              baseDir: config.DIR_BASE,
+              contextPaths: [],
+            }),
       ])
       tags = autoTags
       if (autoTags) output.log(`  Auto-tags: ${autoTags}`)
@@ -293,7 +308,8 @@ export default class MeetingNewTask extends Command {
       if (autoRel && merged && merged.length > (rel?.length ?? 0)) {
         output.log(`  Auto-rel: ${merged.slice(rel?.length ?? 0).join(', ')}`)
       }
-      rel = merged
+      if (earlier) output.log(`  Earlier records: ${earlier.join(', ')}`)
+      rel = mergeDocumentRel(merged, earlier, config.DIR_BASE, when.plainDate.ymd)
 
       output.log('')
     }

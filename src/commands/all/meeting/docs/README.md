@@ -1,6 +1,6 @@
 ---
 created: 2026-09-03
-updated: 2026-10-25
+updated: 2026-12-16
 ---
 
 # meeting:new — the action items
@@ -16,6 +16,10 @@ item goes, and how the terminal and the web page ask.
 
 Profile curation uses the corrected transcript; its evidence and write rules
 live in [Person profiles](../../../../_shared-ts/models/Person/docs/README.md).
+
+A meeting also links the earlier meetings, messages and other records people refer to in it ("in our call last week"),
+through the step a saved chat uses ([design note](../../../../_shared-ts/models/Chat/docs/2026-09-06-conversational-document-rel.md)).
+It reads the transcript, since the write-up keeps what was decided and drops how it was referred to.
 
 ## What is offered
 

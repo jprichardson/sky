@@ -5,7 +5,7 @@ import {
   type DocumentRelInput,
   type DocumentRelServices,
   documentReferenceWindows,
-  documentRelServices,
+  documentRelServicesFor,
   documentTimeRef,
   mergeDocumentRel,
   resolveDocumentRel,
@@ -449,6 +449,73 @@ test('document rel - a dated reference resolves to the same-day context document
   })
 })
 
+test('document rel - a meeting links the record it refers to, never a later one or the day summary', async () => {
+  const later = '2026-01-28/actions/meetings/09-00_Atlas-Follow-Up.md'
+  const summary = '2026-01-23/summary.md'
+  let offered: string[] = []
+  const refs = await resolveDocumentRel(
+    {
+      turns: [{ role: 'user', content: '[0:02:10] Jane Doe: As we said on our last call.', when: '2026-01-27 09:00' }],
+      today: '2026-01-27',
+      meeting: { who: 'Jane Doe, Alex Poe', when: '2026-01-27 09:00', summary: 'Atlas launch' },
+      baseDir: '/notebook',
+      contextPaths: [],
+    },
+    services({
+      extract: async () => [{ ...MENTION, quote: 'our last call' }],
+      search: async () => [REF, later, summary].map((ref) => `/notebook/${resolveTimeRef(ref)}`),
+      match: async (_mention, _text, candidates) => {
+        offered = candidates.map((candidate) => candidate.ref)
+        return [REF]
+      },
+    }),
+  )
+  assert({
+    given: 'an earlier call, a meeting held the next day and the summary of the earlier day',
+    should: 'weigh only the earlier call',
+    actual: { offered, refs },
+    expected: { offered: [REF], refs: [REL] },
+  })
+})
+
+test('document rel - an undated meeting reference looks at the latest meetings, in a meeting only', async () => {
+  const searched: Array<{ limit: number; dateGte?: string; dateLte?: string }> = []
+  const turns = [
+    { role: 'user' as const, content: 'Last time we talked you wanted a budget.', when: '2026-01-27 09:00' },
+  ]
+  const run = (meeting?: { who: string; when: string }) =>
+    resolveDocumentRel(
+      { turns, today: '2026-01-27', meeting, baseDir: '/notebook', contextPaths: [] },
+      services({
+        extract: async () => [{ ...MENTION, quote: 'Last time we talked' }],
+        // A common name: every search fills whatever limit it is given
+        search: async (where, limit) => {
+          searched.push({ limit, dateGte: where.dateGte, dateLte: where.dateLte })
+          return Array.from({ length: limit }, (_, i) =>
+            i
+              ? `/notebook/time/2025/W20/05-12/actions/meetings/${10 + (i % 10)}-${10 + i}_Old.md`
+              : `/notebook/${resolveTimeRef(REF)}`,
+          )
+        },
+      }),
+    )
+  const inMeeting = await run({ who: 'Jane Doe', when: '2026-01-27 09:00' })
+  const meetingSearch = searched[0]
+  searched.length = 0
+  const inChat = await run()
+  assert({
+    given: 'a person met far more often than the search shows',
+    should: 'link the latest from a meeting and stay out of it from a chat',
+    actual: { inMeeting, meetingSearch, inChat, chatSearch: searched[0] },
+    expected: {
+      inMeeting: [REL],
+      meetingSearch: { limit: 5, dateGte: '2025-12-28', dateLte: '2026-01-27' },
+      inChat: undefined,
+      chatSearch: { limit: 61, dateGte: undefined, dateLte: undefined },
+    },
+  })
+})
+
 test('document rel - saves running together send Sky a few searches at a time', async () => {
   const original = globalThis.fetch
   let open = 0
@@ -461,7 +528,7 @@ test('document rel - saves running together send Sky a few searches at a time', 
     return Response.json({ data: { documents: [{ path: 'time/a.md' }] } })
   }) as unknown as typeof fetch
   try {
-    const { search } = documentRelServices
+    const { search } = documentRelServicesFor()
     const found = await Promise.all(Array.from({ length: 60 }, () => search({ bodyContains: 'Atlas' }, 61)))
     assert({
       given: 'sixty searches asked for at once',
