@@ -12,6 +12,94 @@
   padding-inline: 4px;
   font-size: 14.5px;
 }
+.sky-mi-in-progress {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 14px 16px;
+  border: 1px solid var(--sky-border-soft);
+  border-radius: var(--mantine-radius-md);
+  background: var(--sky-side);
+}
+.sky-mi-in-progress[data-tone='running'] {
+  border-color: color-mix(in srgb, var(--sky-accent) 34%, var(--sky-border-soft));
+  background: var(--sky-accent-soft);
+}
+.sky-mi-in-progress[data-tone='error'] {
+  border-color: color-mix(in srgb, var(--mantine-color-error) 34%, var(--sky-border-soft));
+}
+.sky-mi-in-progress[data-has-task] {
+  margin-top: 10px;
+  background: var(--sky-bg);
+}
+.sky-mi-in-progress[data-has-task][data-tone='running'] {
+  background: color-mix(in srgb, var(--sky-accent-soft) 65%, var(--sky-bg));
+}
+.sky-mi-in-progress-mark {
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: 20px;
+  height: 20px;
+}
+.sky-mi-in-progress-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--sky-accent);
+}
+.sky-mi-in-progress[data-tone='error'] .sky-mi-in-progress-dot {
+  background: var(--mantine-color-error);
+}
+.sky-mi-in-progress-copy {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.sky-mi-in-progress-copy strong {
+  font-size: 0.92em;
+  font-weight: 500;
+  line-height: 1.4;
+  color: var(--sky-text);
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+.sky-mi-in-progress-copy span {
+  font-size: 0.82em;
+  line-height: 1.45;
+  color: var(--sky-dim);
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+.sky-mi-in-progress[data-tone='error'] .sky-mi-in-progress-copy span {
+  color: var(--mantine-color-error);
+}
+.sky-mi-in-progress-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+.sky-mi-in-progress-open {
+  color: var(--sky-accent);
+  font-weight: 500;
+  white-space: nowrap;
+}
+.sky-mi-dismiss {
+  opacity: 0.7;
+}
+.sky-mi-dismiss:hover,
+.sky-mi-dismiss:focus-visible {
+  opacity: 1;
+}
 .sky-mi-context,
 .sky-mi-date {
   color: var(--sky-dim);
@@ -413,6 +501,20 @@
   }
   .sky-mi-stages li > span:last-child {
     white-space: nowrap;
+  }
+}
+@media (max-width: 600px) {
+  .sky-mi-in-progress {
+    flex-wrap: wrap;
+    align-items: flex-start;
+    padding: 12px 14px;
+  }
+  .sky-mi-in-progress-mark {
+    margin-top: 2px;
+  }
+  .sky-mi-in-progress-actions {
+    width: 100%;
+    padding-left: 32px;
   }
 }
 @media (prefers-reduced-motion: reduce) {

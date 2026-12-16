@@ -1800,3 +1800,159 @@ test(
     )
   },
 )
+
+test(
+  {
+    name: 'Most Important section lets the person return to an in-flight request or draft across close, navigation, reload, and another tab',
+    timeout: 60000,
+  },
+  async (t) => {
+    const suggestGate = Promise.withResolvers<void>()
+    const draftGate = Promise.withResolvers<void>()
+    let suggestCalls = 0
+    const ai: MostImportantAI = {
+      suggest: async (_day, _options, progress) => {
+        suggestCalls += 1
+        progress?.({ stage: 'thinking', documents: 18 })
+        if (suggestCalls === 1) await suggestGate.promise
+        return { contextSummary: 'Atlas needs a decision.', suggestions: miChoices }
+      },
+      question: async () => null,
+      draft: async (_day, input, progress) => {
+        progress?.({ stage: 'writing' })
+        await draftGate.promise
+        return {
+          summary: input.statement,
+          dueBy: '',
+          body: '## Why this matters\n\nJane needs the pricing options before reviewing the proposal.\n',
+        }
+      },
+    }
+    const otherDay = MI_DAY.addDays(-1)
+    await runWysiwygE2e(
+      t,
+      {
+        initialMarkdown: MI_EMPTY,
+        tempPrefix: 'sky-mi-resume-',
+        file: MI_FILE,
+        day: true,
+        mostImportant: ai,
+        files: {
+          [path.posix.join('time', dayFile(PlainDate.today()))]: '---\nstarted: 08:00\ntz: UTC\n---\n',
+          [path.posix.join('time', dayFile(otherDay))]: '---\nstarted: 08:00\ntz: UTC\n---\n\n# Day\n',
+        },
+      },
+      async ({ page, origin, errors }) => {
+        page.on('response', (response) => {
+          if (response.status() >= 500) errors.push(`http: ${response.status()} ${new URL(response.url()).pathname}`)
+        })
+        await page.setViewportSize({ width: 1280, height: 900 })
+        await page.goto(`${origin}/${MI_DAY.ymd}`)
+        const invitation = page.getByRole('button', { name: "What's most important?", exact: true })
+        await invitation.waitFor()
+        const firstSession = waitForActivity(page, true)
+        await invitation.click()
+        const firstSessionId = await firstSession
+        const dialog = page.getByRole('dialog', { name: 'Most important' })
+        await dialog.getByText('18 notes and plans in context', { exact: true }).waitFor()
+
+        // Closing while suggest is running leaves a live entry in the Most Important section.
+        const firstReleased = waitForActivity(page, false, firstSessionId)
+        await dialog.getByRole('button', { name: 'Close', exact: true }).click()
+        await dialog.waitFor({ state: 'hidden' })
+        await firstReleased
+        const statusCard = page.locator('.sky-mi-in-progress')
+        await statusCard.getByText("Finding what's most important", { exact: true }).waitFor()
+        const openBtn = statusCard.getByRole('button', { name: 'Open', exact: true })
+        await openBtn.click()
+        await dialog.getByText('18 notes and plans in context', { exact: true }).waitFor()
+        await dialog.getByRole('button', { name: 'Close', exact: true }).click()
+        await dialog.waitFor({ state: 'hidden' })
+
+        // Navigating away and returning reconnects to the running server job without duplicating the AI call.
+        await page.goto(`${origin}/${otherDay.ymd}`)
+        await page.goto(`${origin}/${MI_DAY.ymd}`)
+        await statusCard.getByText("Finding what's most important", { exact: true }).waitFor()
+        assert({
+          given: 'returning to the day while suggestions are still running',
+          should: 'show the running request in the Most Important section without starting a second call',
+          actual: { suggestCalls, hasOpen: await openBtn.isVisible() },
+          expected: { suggestCalls: 1, hasOpen: true },
+        })
+
+        // Completing suggest in the background updates the section and is visible in another tab.
+        suggestGate.resolve()
+        await statusCard.getByText('3 suggestions ready', { exact: true }).waitFor()
+        const secondTab = await page.context().newPage()
+        try {
+          await secondTab.goto(`${origin}/${MI_DAY.ymd}`)
+          await secondTab.locator('.sky-mi-in-progress').getByText('3 suggestions ready', { exact: true }).waitFor()
+          assert({
+            given: 'a second tab opened on the same day after suggestions finished',
+            should: 'show the ready suggestions in its Most Important section too',
+            actual: await secondTab.getByRole('button', { name: 'View suggestions', exact: true }).isVisible(),
+            expected: true,
+          })
+
+          // Starting draft in tab 1 and reloading mid-request recovers both progress and the completed draft.
+          await statusCard.getByRole('button', { name: 'View suggestions', exact: true }).click()
+          await dialog.getByRole('button', { name: /Send Atlas proposal for feedback/ }).click()
+          await dialog.getByText('Writing your draft…', { exact: true }).waitFor()
+          await page.reload()
+          await statusCard.getByText('Send Atlas proposal for feedback', { exact: true }).waitFor()
+          await statusCard.getByText('Writing your draft…', { exact: true }).waitFor()
+          draftGate.resolve()
+          await statusCard.getByText('Draft ready to review', { exact: true }).waitFor()
+          // Open the draft in tab 1, then resume and save it from tab 2: tab 1 closes its stale modal and releases its hold.
+          await statusCard.getByRole('button', { name: 'Continue draft', exact: true }).click()
+          await dialog.getByRole('textbox', { name: 'Most important', exact: true }).waitFor()
+          const secondStatus = secondTab.locator('.sky-mi-in-progress')
+          await secondStatus.getByText('Draft ready to review', { exact: true }).waitFor()
+          await secondStatus.getByRole('button', { name: 'Continue draft', exact: true }).click()
+          const secondDialog = secondTab.getByRole('dialog', { name: 'Most important' })
+          await secondDialog.getByRole('textbox', { name: 'Most important', exact: true }).waitFor()
+          await secondDialog.getByRole('button', { name: 'Add to day', exact: true }).click()
+          await secondDialog.waitFor({ state: 'hidden' })
+          await dialog.waitFor({ state: 'hidden' })
+          await page.locator('.sky-day-priority').getByText('Send Atlas proposal for feedback').waitFor()
+          await statusCard.waitFor({ state: 'hidden' })
+          await secondStatus.waitFor({ state: 'hidden' })
+          assert({
+            given: 'tab 2 saved a draft while tab 1 still had the modal open',
+            should:
+              'clear the in-progress row and immediately restore Add another in both tabs without holding restart',
+            actual: {
+              tab1AddAnother: await page.getByRole('button', { name: 'Add another', exact: true }).isVisible(),
+              tab2AddAnother: await secondTab.getByRole('button', { name: 'Add another', exact: true }).isVisible(),
+              holdingAfterSave: holding().includes('creating a most important'),
+            },
+            expected: { tab1AddAnother: true, tab2AddAnother: true, holdingAfterSave: false },
+          })
+
+          // With a saved MI present, an in-progress creation appears inside the card and can be dismissed.
+          await page.getByRole('button', { name: 'Add another', exact: true }).click()
+          await dialog.locator('.sky-mi-suggestion').first().waitFor()
+          await dialog.getByRole('button', { name: 'Close', exact: true }).click()
+          await dialog.waitFor({ state: 'hidden' })
+          await page.locator('.sky-day-priority .sky-mi-in-progress').getByText('3 suggestions ready').waitFor()
+          await page.getByRole('button', { name: 'Dismiss suggestions', exact: true }).click()
+          await page.locator('.sky-mi-in-progress').waitFor({ state: 'hidden' })
+          assert({
+            given: 'suggestions dismissed after adding a task',
+            should: 'restore Add another cleanly without browser errors',
+            actual: {
+              addAnother: await page.getByRole('button', { name: 'Add another', exact: true }).isVisible(),
+              holding: holding().includes('creating a most important'),
+              errors,
+            },
+            expected: { addAnother: true, holding: false, errors: [] },
+          })
+        } finally {
+          suggestGate.resolve()
+          draftGate.resolve()
+          await secondTab.close()
+        }
+      },
+    )
+  },
+)

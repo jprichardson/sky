@@ -1,6 +1,6 @@
 ---
 created: 2026-09-20
-updated: 2026-12-01
+updated: 2026-12-15
 ---
 
 # Daily Most Important creation
@@ -41,11 +41,15 @@ Automatic restarts therefore wait for the creation flow to finish.
 
 ## Accepting and completing
 
-Only accepting a reviewed draft creates a notebook record. Browser drafts and
-answers survive navigation and reload in the tab's session storage; they are not
-part of the MI file. The title, optional deadline, and editable Markdown form the
-final document. A missing day is created as an unstarted plan when accepting it,
-without running day-start routines.
+Only accepting a reviewed draft creates a notebook record.
+The service holds each day's active creation session and in-flight requests independently of any single browser
+stream, persisting drafts under the planning state directory while the browser mirrors them in session storage so
+unfinished work survives service restarts too.
+Closing the dialog, navigating away, reloading, or viewing the day in another tab surfaces the live request, ready
+suggestions, or unfinished draft directly inside the Most Important section so the person can jump back in.
+They are not part of the MI file.
+The title, optional deadline, and editable Markdown form the final document.
+A missing day is created as an unstarted plan when accepting it, without running day-start routines.
 
 Saves take the same planning/day locks as other day writers. Names retain the
 established daily ordinal: `MI1_Summary.md`, `MI2_Summary.md`, and so on. Allocation

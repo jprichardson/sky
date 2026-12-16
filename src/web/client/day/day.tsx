@@ -2153,7 +2153,7 @@ export function DayView({
                 {record && (
                   <>
                     <DayMostImportant key={view!.day.ymd} day={view!} onSaved={setView}>
-                      {(entry) => (
+                      {({ action, body }) => (
                         <PlanCard
                           head="Most important"
                           className={record.mostImportant.length ? 'sky-day-priority' : undefined}
@@ -2161,9 +2161,9 @@ export function DayView({
                           today={isToday}
                           checkOff={checkOff}
                           at={at}
-                          action={Boolean(record.mostImportant.length) && !organize.active && entry}
+                          action={!organize.active && action}
                         >
-                          {!record.mostImportant.length && !organize.active && entry}
+                          {!organize.active && body}
                         </PlanCard>
                       )}
                     </DayMostImportant>

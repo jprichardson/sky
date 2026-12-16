@@ -19,6 +19,8 @@ interface Status {
 }
 
 const POLL_MS = 5000
+const MI_HOLD_LABEL = 'creating a most important'
+export const MI_SERVICE_ACTIVITY_EVENT = 'sky:mi-service-activity'
 const ACTIVITY_LABELS: Record<string, string> = {
   boot: 'startup',
   heartbeat: 'background checks',
@@ -31,13 +33,18 @@ export function useServiceStatus(): Status | null {
   const [status, setStatus] = useState<Status | null>(null)
   useEffect(() => {
     let alive = true
+    let hadMiHold = false
     const read = () => {
       fetch('/service/status')
         .then(async (response) => {
           if (!alive) return
           if (!response.ok) return setStatus(null)
           const body = (await response.json()) as { data?: Status }
-          setStatus(body.data ?? null)
+          const next = body.data ?? null
+          setStatus(next)
+          const hasMiHold = Boolean(next?.holding?.includes(MI_HOLD_LABEL))
+          if (hasMiHold || hadMiHold) window.dispatchEvent(new CustomEvent(MI_SERVICE_ACTIVITY_EVENT))
+          hadMiHold = hasMiHold
         })
         .catch(() => alive && setStatus(null))
     }
