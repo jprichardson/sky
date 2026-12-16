@@ -79,6 +79,10 @@ export const BeeperAccountSchema = z.object({
 })
 export type BeeperAccount = z.infer<typeof BeeperAccountSchema>
 
+export function accountIdentity({ user, accountID }: BeeperAccount) {
+  return user?.username || user?.email || user?.phoneNumber || user?.fullName || user?.id || accountID
+}
+
 export const BeeperChatSchema = z.object({
   id: z.string(),
   accountID: z.string(),

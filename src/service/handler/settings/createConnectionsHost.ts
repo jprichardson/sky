@@ -12,6 +12,7 @@ import CommandContext from '#commands/lib/core/CommandContext.ts'
 import CommandService from '#commands/lib/core/CommandService.ts'
 import * as notebookConfig from '#config'
 import { DIR_STATE_SLACK_DAYS, FILE_STATE_SLACK_CHANNELS, FILE_STATE_SLACK_RULES, SLACK_WORKSPACE } from '#config'
+import { accountIdentity } from '#lib/beeper/client.ts'
 import {
   type BeeperAccount,
   BeeperClient,
@@ -299,6 +300,8 @@ function beeperConnection(
         const network = networkOf(account)
         return {
           id: account.accountID,
+          userId: account.user?.id,
+          identity: accountIdentity(account),
           network,
           status: account.status ?? 'unknown',
           save: rule?.save ?? false,

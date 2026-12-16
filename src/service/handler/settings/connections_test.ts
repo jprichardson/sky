@@ -750,3 +750,93 @@ test('sending starts off and follows the exact connected account', async () => {
     await rm(root, { recursive: true, force: true })
   }
 })
+
+test('Beeper sending is an independent opt-in for each connected identity', async () => {
+  const root = await mkdtemp(path.join(tmpdir(), 'sky-beeper-settings-'))
+  try {
+    const { host } = hostWith()
+    const permissions = new SendPermissions(root)
+    const sender = { provider: 'beeper', accountID: 'signal-a', userId: 'owner' } as const
+    let who = 'owner'
+    let running = true
+    const base = { network: 'Signal', status: 'connected', groups: true, holdUnknown: false, chosen: true, chats: 3 }
+    host.beeper.status = async () => ({
+      running,
+      connected: true,
+      held: [],
+      accounts: [
+        { ...base, id: 'signal-a', userId: who, save: false },
+        { ...base, id: 'signal-b', userId: 'other', save: true },
+      ],
+    })
+    host.beeper.open = async (chat) => chat === '!atlas'
+    const app = createConnectionsRoutes({ ...host, permissions })
+    const statuses = async () =>
+      (
+        (await (await app.request('/beeper')).json()) as { accounts: { sending: boolean; save: boolean }[] }
+      ).accounts.map((a) => [a.sending, a.save])
+    const enable = (value: unknown) => post(app, '/sending', { sender: value, enabled: true })
+    const before = await statuses()
+    const foreign = await app.request('/sending', {
+      method: 'POST',
+      headers: { ...JSON_HEADERS, Origin: 'https://other.example.com' },
+      body: JSON.stringify({ sender, enabled: true }),
+    })
+    assert({
+      given: 'a new account, an existing capture, unknown accounts and cross-origin requests',
+      should: 'keep both send switches off until this user explicitly enables one',
+      actual: [
+        before,
+        foreign.status,
+        (await enable({ ...sender, accountID: 'other' })).status,
+        (await enable({ ...sender, userId: 'other' })).status,
+        await permissions.enabled(sender),
+        (await enable(sender)).status,
+        await statuses(),
+        await new SendPermissions(root).enabled(sender),
+      ],
+      expected: [
+        [
+          [false, false],
+          [false, true],
+        ],
+        403,
+        409,
+        409,
+        false,
+        200,
+        [
+          [true, false],
+          [false, true],
+        ],
+        true,
+      ],
+    })
+    who = 'replacement'
+    const switched = await statuses()
+    running = false
+    assert({
+      given: 'an account switch or unavailable desktop',
+      should: 'prevent reuse of permission, still allow revocation and preserve the open-chat action',
+      actual: [
+        switched,
+        (await enable({ ...sender, userId: who })).status,
+        (await post(app, '/sending', { sender, enabled: false })).status,
+        await permissions.enabled(sender),
+        (await post(app, '/beeper/chats/!atlas/open', {})).status,
+      ],
+      expected: [
+        [
+          [false, false],
+          [false, true],
+        ],
+        409,
+        200,
+        false,
+        200,
+      ],
+    })
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})

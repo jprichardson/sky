@@ -2,7 +2,10 @@ import { createHash } from 'node:crypto'
 import * as path from 'node:path'
 import { readJson, writeJson } from '#lib/jobs/files.ts'
 
-export type Sender = { provider: 'gmail'; email: string } | { provider: 'slack'; workspace: string; userId: string }
+export type Sender =
+  | { provider: 'gmail'; email: string }
+  | { provider: 'slack'; workspace: string; userId: string }
+  | { provider: 'beeper'; accountID: string; userId?: string }
 
 export class SendError extends Error {
   constructor(
@@ -52,12 +55,19 @@ export class SendPermissions extends AccountPermission<Sender> {
     super(path.join(stateDir, 'sending'), (sender) =>
       sender.provider === 'gmail'
         ? ['gmail', sender.email.toLowerCase()]
-        : ['slack', new URL(sender.workspace).origin, sender.userId],
+        : sender.provider === 'beeper'
+          ? // A bridge can reuse its account ID after a different user signs in.
+            ['beeper', sender.accountID, sender.userId ?? '']
+          : ['slack', new URL(sender.workspace).origin, sender.userId],
     )
   }
 
   async require(sender: Sender): Promise<void> {
     if (await this.enabled(sender)) return
+    if (sender.provider === 'beeper')
+      throw new SendError(
+        'Sending is off for this account. Nothing was sent. Turn on sending in Settings → Connections → Beeper.',
+      )
     const gmail = sender.provider === 'gmail'
     const who = gmail ? sender.email : new URL(sender.workspace).hostname
     const page = gmail ? 'Google' : 'Slack'

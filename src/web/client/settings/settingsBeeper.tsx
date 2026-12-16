@@ -8,6 +8,7 @@
 import { Button } from '@mantine/core'
 import { useCallback, useEffect, useState } from 'react'
 import { FilteredMessages, type FilteredMessage } from './FilteredMessages.tsx'
+import { SendingPermission } from './SendingPermission.tsx'
 import { Block, OnOff, plural, refusalOf, Row, sinceLabel } from './settingsBlocks.tsx'
 import { ConnectionPage } from './settingsConnectionPage.tsx'
 import { API, postJson } from './settingsConnections.tsx'
@@ -16,6 +17,9 @@ import { settingsHref } from './settingsRoutes.ts'
 
 type AccountRow = {
   id: string
+  identity?: string
+  userId?: string
+  sending?: boolean
   network: string
   status: string
   save: boolean
@@ -177,6 +181,14 @@ function useBeeperPage() {
     busy,
     preview,
     checked,
+    setSending: (id: string, sending: boolean) =>
+      setStatus(
+        (current) =>
+          current && {
+            ...current,
+            accounts: current.accounts.map((row) => (row.id === id ? { ...row, sending } : row)),
+          },
+      ),
     rule,
     check,
     showPreview,
@@ -190,11 +202,13 @@ function useBeeperPage() {
 /** One network, one card: its own switch, and its groups' switch inside it. */
 function NetworkBlock({
   row,
+  setSending,
   rule,
   mac,
   toConnections,
 }: {
   row: AccountRow
+  setSending: ReturnType<typeof useBeeperPage>['setSending']
   rule: ReturnType<typeof useBeeperPage>['rule']
   /** Whether this Mac's Contacts and Messages can be read: the names behind iMessage's numbers */
   mac: MacMessagesStatus | null
@@ -214,6 +228,7 @@ function NetworkBlock({
       head={
         <>
           {row.network}
+          {row.identity && ` · ${row.identity}`}
           {!row.chosen && (
             <span className="sky-set-chips">
               <span className="sky-set-chip">New</span>
@@ -234,6 +249,14 @@ function NetworkBlock({
       <Row label="Save new messages" sub={sub}>
         <OnOff value={row.save} label={`Save ${row.network}`} onChange={(save) => void rule(row.id, { save })} />
       </Row>
+      {row.sending !== undefined && (
+        <SendingPermission
+          sender={{ provider: 'beeper', accountID: row.id, userId: row.userId }}
+          accountLabel={[row.network, row.identity].filter(Boolean).join(' · ')}
+          enabled={row.sending}
+          onChanged={(enabled) => setSending(row.id, enabled)}
+        />
+      )}
       <Row
         label="Group chats"
         sub={
@@ -409,15 +432,28 @@ function PreviewBlock({ preview, hide }: { preview: Preview; hide: () => void })
 }
 
 export function BeeperMain({ navigate }: { navigate: (to: string) => void }) {
-  const { status, warn, busy, preview, checked, rule, check, showPreview, keep, open, disconnect, hidePreview } =
-    useBeeperPage()
+  const {
+    status,
+    warn,
+    busy,
+    preview,
+    checked,
+    rule,
+    setSending,
+    check,
+    showPreview,
+    keep,
+    open,
+    disconnect,
+    hidePreview,
+  } = useBeeperPage()
   const live = Boolean(status?.connected && !status?.expired)
   const mac = useMacMessages()
   const toConnections = () => navigate(settingsHref('connections'))
   return (
     <ConnectionPage
       name="Beeper"
-      gives="Beeper Desktop carries your chats from Signal, iMessage and the rest. Sky saves the ones you choose and can place a reply into any of them."
+      gives="Choose which chats Sky saves and which accounts can send messages you review in chat."
       navigate={navigate}
     >
       {warn && (
@@ -430,7 +466,7 @@ export function BeeperMain({ navigate }: { navigate: (to: string) => void }) {
           head="Status"
           note={
             live && status.running
-              ? 'Each network Beeper carries has a card below. A network that shows up later waits, off, until you switch it on. Slack stays with Sky’s own Slack connection.'
+              ? 'Sending starts off for each account. You can save drafts either way. Slack uses its own connection.'
               : undefined
           }
         >
@@ -483,7 +519,14 @@ export function BeeperMain({ navigate }: { navigate: (to: string) => void }) {
         live &&
         status.running &&
         status.accounts.map((row) => (
-          <NetworkBlock key={row.id} row={row} rule={rule} mac={mac.status} toConnections={toConnections} />
+          <NetworkBlock
+            key={row.id}
+            row={row}
+            rule={rule}
+            setSending={setSending}
+            mac={mac.status}
+            toConnections={toConnections}
+          />
         ))}
       {status && live && status.held.length > 0 && (
         <FilteredMessages

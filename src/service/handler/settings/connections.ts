@@ -129,6 +129,9 @@ export type GoogleSetupState = CloudSetupState
 export type BeeperAccountRow = {
   /** Beeper's account id, the key for the rule */
   id: string
+  identity?: string
+  userId?: string
+  sending?: boolean
   network: string
   status: string
   /** New messages are saved */
@@ -525,6 +528,11 @@ export function createConnectionsRoutes(host: ConnectionsHost): Hono {
   })
 
   const senderSchema = z.discriminatedUnion('provider', [
+    z.strictObject({
+      provider: z.literal('beeper'),
+      accountID: z.string().min(1).max(512),
+      userId: z.string().min(1).optional(),
+    }),
     z.strictObject({ provider: z.literal('slack'), userId: z.string().regex(/^[UW][A-Z0-9]+$/), workspace: z.url() }),
     z.strictObject({ provider: z.literal('gmail'), email: z.email() }),
   ])
@@ -553,6 +561,23 @@ export function createConnectionsRoutes(host: ConnectionsHost): Hono {
         const tokens = await loadAccountTokens(host.secrets, sender.email)
         if (!tokens || !hasGmailScope(tokens))
           return c.json({ message: 'Reconnect this Google account with Mail access.' }, 409)
+      }
+      if (enabled && sender.provider === 'beeper') {
+        const status = await host.beeper.status()
+        if (
+          !status.running ||
+          !status.connected ||
+          status.expired ||
+          status.error ||
+          !status.accounts.some(
+            (account) =>
+              account.id === sender.accountID &&
+              account.userId === sender.userId &&
+              !/^slack$/i.test(account.network) &&
+              /^(connected|backfilling|unknown)$/i.test(account.status),
+          )
+        )
+          return c.json({ message: 'Open Beeper Desktop and check this account, then reload Settings.' }, 409)
       }
       await host.permissions.set(sender, enabled)
       return c.json({ enabled })
@@ -688,7 +713,32 @@ export function createConnectionsRoutes(host: ConnectionsHost): Hono {
   // Beeper: the desktop app's sign-in, run from the page, or a token made in the app.
   app.get('/beeper', async (c) => {
     try {
-      return c.json(await host.beeper.status())
+      const status = await host.beeper.status()
+      const accounts = await Promise.all(
+        status.accounts.map(async (row) => ({
+          ...row,
+          sending: await host.permissions?.enabled({ provider: 'beeper', accountID: row.id, userId: row.userId }),
+        })),
+      )
+      c.header('Cache-Control', 'no-store')
+      if (c.req.query('accountsOnly') === 'true') {
+        const { running, connected, expired, error } = status
+        return c.json({
+          running,
+          connected,
+          expired,
+          error,
+          accounts: accounts.map(({ id, network, identity, userId, sending, status }) => ({
+            id,
+            network,
+            identity,
+            userId,
+            sending,
+            status,
+          })),
+        })
+      }
+      return c.json({ ...status, accounts })
     } catch (err) {
       return c.json(message(err), 500)
     }
@@ -773,7 +823,7 @@ export function createConnectionsRoutes(host: ConnectionsHost): Hono {
       return c.json(message(err), 500)
     }
   })
-  app.post('/beeper/held/:chat/open', async (c) => {
+  app.post('/beeper/:collection{held|chats}/:chat/open', async (c) => {
     try {
       const opened = await host.beeper.open(c.req.param('chat'))
       if (opened === null) return c.json({ message: 'Open Beeper Desktop first.' }, 409)

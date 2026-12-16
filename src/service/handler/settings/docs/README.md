@@ -86,7 +86,8 @@ Pages:
 - **Connections** — account integrations (`connections.ts`, its host in
   `createConnectionsHost.ts`, the pane in `web/client/settings/settingsConnections.tsx`).
   Google, Slack and Beeper retain their existing setup and account management.
-  Gmail and Slack connections have separate, default-off [sending permissions](../../../../lib/writingVoice/docs/README.md#reviewed-sending).
+  Gmail, Slack and Beeper accounts have separate, default-off
+  [sending permissions](../../../../lib/writingVoice/docs/README.md#reviewed-sending).
   API keys stay with their integrations; the TypeSafe service row links to
   its validated key setup. Accounts that lose
   Keychain access retain their contextual Restore access action.
