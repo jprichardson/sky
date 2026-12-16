@@ -1037,7 +1037,7 @@ export function useChat(id: string) {
     },
     [state.id],
   )
-  const setModel = useCallback((profile: string) => tune({ profile, effort: 'default' }), [tune])
+  const setModel = useCallback((profile: string) => tune({ profile }), [tune])
   const setEffort = useCallback((effort: EffortOverride) => tune({ effort }), [tune])
   const setSaves = useCallback((saves: boolean) => tune({ saves }), [tune])
 

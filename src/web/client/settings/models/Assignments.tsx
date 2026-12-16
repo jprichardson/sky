@@ -97,7 +97,7 @@ export function Assignments({ data, profiles }: { data: SettingsData; profiles: 
                     .join(' · ')
                 : `Choose a replacement for ${chat.profile}.`
             }
-            status={preset && <EffortSummary profile={preset} full />}
+            status={preset && <EffortSummary profile={preset} override={chat.chatEffort ?? undefined} full />}
             action="Change preset"
             href={roleHref('chat')}
           />

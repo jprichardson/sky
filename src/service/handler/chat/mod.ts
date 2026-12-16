@@ -253,6 +253,8 @@ export interface ModelChoice {
 /** How a thread is tuned: the model it thinks with, and what that model leaves for the notebook. */
 export interface ThreadSettings {
   model: { current: string; default: string; choices: ModelChoice[] }
+  /** Null means new chats inherit the preset. Older services omit this and edit shared effort. */
+  defaultEffort: Effort | null
   effort?: EffortOverride
   modelSettingsLocked: boolean
   /** What the thread's model leaves for the notebook, in its tokens; zero when it reads none. Not a choice. */
@@ -268,6 +270,7 @@ export interface ThreadSettings {
 /** The host's catalog and defaults behind the settings routes. */
 export interface ChatSettingsHost {
   defaultModel: string
+  defaultEffort?: Effort
   /** The reading budget a model gets, in its tokens: what its window leaves for the notebook. */
   readingBudget(contextWindow: number | undefined): number
   choices(): ModelChoice[]
@@ -1033,7 +1036,8 @@ export function createChatRoutes(
     if (!host) return null
     const thread = threads.get(id)
     const prefs = pending.get(id)
-    const current = thread?.profile ?? prefs?.profile ?? host.defaultModel
+    const { defaultModel, defaultEffort } = host
+    const current = thread?.profile ?? prefs?.profile ?? defaultModel
     const config = thread?.modelConfig ?? prefs?.modelConfig
     const choices = host.choices()
     const fixedChoice: ModelChoice | undefined = config
@@ -1050,10 +1054,11 @@ export function createChatRoutes(
     return {
       model: {
         current,
-        default: host.defaultModel,
+        default: defaultModel,
         choices: fixedChoice ? [fixedChoice, ...choices.filter((choice) => choice.name !== current)] : choices,
       },
-      effort: thread?.effort ?? prefs?.effort ?? 'default',
+      defaultEffort: defaultEffort ?? null,
+      effort: thread?.effort ?? prefs?.effort ?? (current === defaultModel ? defaultEffort : undefined) ?? 'default',
       modelSettingsLocked: thread?.modelSettingsLocked ?? prefs?.modelSettingsLocked ?? false,
       contextTokens:
         thread?.session.contextTokens ?? host.readingBudget(config?.contextWindow ?? windowOf(host, current)),
@@ -2005,11 +2010,12 @@ export function createChatRoutes(
       return c.json(settingsOf(id))
     }
     const ridingWith = typeof profile === 'string' ? profile : (thread?.profile ?? held?.profile ?? host.defaultModel)
+    const startingEffort = ridingWith === host.defaultModel ? (host.defaultEffort ?? 'default') : 'default'
     const nextEffort = isEffortOverride(effort)
       ? effort
       : typeof profile === 'string'
-        ? 'default'
-        : (thread?.effort ?? held?.effort ?? 'default')
+        ? startingEffort
+        : (thread?.effort ?? held?.effort ?? startingEffort)
     let chosen: ReturnType<ChatSettingsHost['resolve']> | undefined
     if (typeof profile === 'string' || effort !== undefined) {
       try {

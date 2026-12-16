@@ -1,3 +1,4 @@
+import type { Effort } from '#universal/ai/effort.ts'
 import type { PodcastHost, PodcastVoice } from '#universal/ai/podcastVoices.ts'
 import type { TaskAssignments } from '#universal/ai/tasks.ts'
 
@@ -127,6 +128,8 @@ export interface SkyConfig {
     profiles?: Record<string, AiProfileConfig>
     /** Each role chooses a named preset from ai.profiles or the built-in catalog. */
     roles?: Partial<Record<'chat' | 'frontier' | 'reasoning' | 'fast' | 'balanced' | 'vision', string>>
+    /** Starting override for new chats. Absent means follow the shared preset. */
+    chatEffort?: Effort
     taskAssignments?: TaskAssignments
     /** Decision model configurations (provider + model) for structured decision calls. */
     decisionProfiles?: Record<string, AiProfileConfig>

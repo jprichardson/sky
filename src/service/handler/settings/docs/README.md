@@ -66,7 +66,9 @@ Pages:
   What the checks do belongs to [proofreading](../../../../lib/proofread/docs/README.md).
 - **AI → Models** — `/settings/ai/models` shows the language-model assignments and the active background decision model.
   A language role points to a preset in `ai.roles`.
-  Saving its assignment and an optional change to the preset’s shared effort publishes both in one configuration write.
+  Assignments and effort changes are saved in one configuration write.
+  [New chats](../../chat/docs/README.md#text-chat-and-thread-controls) has its own starting effort.
+  Other roles edit the preset’s shared effort.
   The preset library manages `ai.profiles`, including built-in overrides, restoration and advanced provider options.
   By task lets daily, meeting, and weekly summaries follow a model role or use a particular language preset.
   Each task links to its instructions. Reassign roles and directly pinned tasks before deleting their preset.

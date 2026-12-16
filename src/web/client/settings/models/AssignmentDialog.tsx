@@ -1,6 +1,13 @@
 import { Button, Modal } from '@mantine/core'
 import { useState } from 'react'
-import { effortLevels, hasCustomEffort, modelDefaultEffort, presetEffort, type Effort } from '#universal/ai/effort.ts'
+import {
+  effectiveEffort,
+  effortLevels,
+  hasCustomEffort,
+  modelDefaultEffort,
+  presetEffort,
+  type Effort,
+} from '#universal/ai/effort.ts'
 import { PROVIDER_LABEL } from '#universal/ai/modelName.ts'
 import { EffortControl } from '../../lib/effortControl.tsx'
 import type { ModelRow, ProfileRow } from '../settings.tsx'
@@ -28,9 +35,14 @@ export function AssignmentDialog({
   const preset = profiles.get(name)
   const others = [...(preset?.roles.filter((r) => r !== role.label).map(roleLabel) ?? []), ...(preset?.tasks ?? [])]
   const title = role.role === 'chat' ? 'New chat preset' : `${role.label} preset`
+  // While an older service waits to restart, it still edits the shared preset.
+  const { chatEffort } = role
+  const chatOnly = chatEffort !== undefined
+  const sharedEffort = preset ? presetEffort(preset) : null
+  const initialEffort = chatOnly ? (name === role.profile ? chatEffort : null) : sharedEffort
   const save = async () => {
     if (!preset || busy) return
-    const changedEffort = effort !== undefined && effort !== presetEffort(preset)
+    const changedEffort = effort !== undefined && effort !== initialEffort
     if (name === role.profile && !changedEffort) {
       onClose()
       return
@@ -91,7 +103,7 @@ export function AssignmentDialog({
             </p>
             <div>
               <div className="sky-model-field-label">Default effort</div>
-              {hasCustomEffort(preset) ? (
+              {hasCustomEffort(preset) && !chatOnly ? (
                 <span className="sky-effort-fixed">Set in advanced options</span>
               ) : (
                 <EffortControl
@@ -99,14 +111,19 @@ export function AssignmentDialog({
                   label={`Default effort for ${role.label}`}
                   levels={effortLevels(preset)}
                   disabled={busy}
-                  value={effort === undefined ? presetEffort(preset) : effort}
-                  defaultValue={modelDefaultEffort(preset)}
+                  value={effort === undefined ? initialEffort : effort}
+                  defaultValue={chatOnly ? effectiveEffort(preset) : modelDefaultEffort(preset)}
+                  resetLabel={chatOnly ? 'Use preset default' : undefined}
                   onChange={setEffort}
                 />
               )}
             </div>
-            {others.length > 0 && (
-              <p className="sky-model-impact">Changing this preset’s effort also updates {others.join(' and ')}.</p>
+            {chatOnly ? (
+              <p className="sky-model-caption">Effort here applies only to new chats.</p>
+            ) : (
+              others.length > 0 && (
+                <p className="sky-model-impact">Changing this preset’s effort also updates {others.join(' and ')}.</p>
+              )
             )}
           </>
         ) : (

@@ -4,6 +4,7 @@ import * as path from 'node:path'
 import process from 'node:process'
 import { parse } from 'jsonc-parser'
 import { DEFAULT_LAYOUT_PATTERN, LAYOUT_PATTERNS, layoutByPattern } from '../nbfs/layout/registry.ts'
+import { isEffort } from '../universal/ai/effort.ts'
 import {
   DEFAULT_PODCAST_VOICES,
   resolvePodcastVoices,
@@ -319,6 +320,7 @@ export function loadSkyConfig(configPath = SKY_CONFIG_PATH): SkyConfig {
     if (parsed.ai?.models) config.ai.models = { ...config.ai.models, ...parsed.ai.models }
     if (parsed.ai?.profiles) config.ai.profiles = parsed.ai.profiles
     if (parsed.ai?.roles) config.ai.roles = parsed.ai.roles
+    if (isEffort(parsed.ai?.chatEffort)) config.ai.chatEffort = parsed.ai.chatEffort
     if (parsed.ai?.taskAssignments) config.ai.taskAssignments = parsed.ai.taskAssignments
     if (parsed.ai?.decisionProfiles) config.ai.decisionProfiles = parsed.ai.decisionProfiles
     if (parsed.ai?.decisionRoles) config.ai.decisionRoles = parsed.ai.decisionRoles

@@ -14,6 +14,7 @@
 import { Button, SegmentedControl, Select, useMantineColorScheme } from '@mantine/core'
 import { Fragment, useCallback, useEffect, useEffectEvent, useRef, useState } from 'react'
 import type { TranscriptionSettings } from '#commands/all/audio/transcript/lib/models.ts'
+import type { Effort } from '#universal/ai/effort.ts'
 import type { PodcastSettings } from '#universal/ai/podcastVoices.ts'
 import type { TaskAssignments } from '#universal/ai/tasks.ts'
 import { ExtensionsPane, extensionSettingsTitle } from '../extensions/extensions.tsx'
@@ -52,6 +53,7 @@ export interface ModelRow {
   label: string
   value: string
   profile: string
+  chatEffort?: Effort | null
 }
 
 export interface ProfileRow {

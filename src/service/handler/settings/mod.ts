@@ -48,7 +48,14 @@ import type {
   SkyConfig,
 } from '#shared/config/types.ts'
 import type { PromptCatalog } from '#shared/prompts/catalog.ts'
-import { isEffort, optionsWithEffort, presetEffort } from '#universal/ai/effort.ts'
+import {
+  effortLevels,
+  isEffort,
+  optionsWithEffort,
+  presetEffort,
+  validateEffort,
+  type Effort,
+} from '#universal/ai/effort.ts'
 import { prettyModel, PROVIDER_LABEL } from '#universal/ai/modelName.ts'
 import {
   isPodcastVoice,
@@ -158,7 +165,14 @@ const SECTIONS: ReadonlyArray<{ id: string; title: string; keys: string[]; group
       'podcast.voices.A',
       'podcast.voices.B',
     ],
-    groups: ['ai.profiles', 'ai.roles', 'ai.taskAssignments', 'ai.decisionProfiles', 'ai.decisionRoles'],
+    groups: [
+      'ai.profiles',
+      'ai.roles',
+      'ai.chatEffort',
+      'ai.taskAssignments',
+      'ai.decisionProfiles',
+      'ai.decisionRoles',
+    ],
   },
   { id: 'web', title: 'Web', keys: ['web.theme', 'web.textSize', 'voice.voice'] },
   { id: 'slack', title: 'Slack', keys: ['slack.workspace'] },
@@ -277,6 +291,8 @@ export interface ModelRow {
   value: string
   /** The configuration the role points at, by name */
   profile: string
+  /** Only new chats can start with an override of the shared preset. */
+  chatEffort?: Effort | null
 }
 
 /** One model configuration as the AI pane lists it. */
@@ -403,8 +419,13 @@ export interface SettingsHost {
   about: () => Promise<SettingsData['about']>
   checkBuild?: () => Promise<BuildCheck>
   updates?: { install: Installation; headless: boolean }
-  /** A role assignment can also update the selected preset's effort in the same config write. */
-  write: (key: SettableKey, value: string, rolePreset?: ProfileInput) => Promise<void>
+  /** Publish an assignment and its shared preset edit or chat-only preference atomically. */
+  write: (
+    key: SettableKey,
+    value: string,
+    rolePreset?: ProfileInput,
+    chat?: { effort?: Effort; inherit: boolean },
+  ) => Promise<void>
   /** Writes google.accountCategories.<email> into the file */
   writeAccountCategory: (email: string, category: GoogleAccountCategory) => Promise<void>
   /** Opens a folder, or the config file, on this machine */
@@ -752,12 +773,54 @@ export function createSettingsRoutes(options: SettingsRoutesOptions): Hono {
 
   // One preference into the file. The client applies the change itself.
   app.post('/set', async (c) => {
-    const body = (await c.req.json().catch(() => null)) as { key?: unknown; value?: unknown; effort?: unknown } | null
+    const body = (await c.req.json().catch(() => null)) as {
+      key?: unknown
+      value?: unknown
+      effort?: unknown
+      expected?: { profile?: unknown; effort?: unknown }
+      inherit?: unknown
+    } | null
     const key = typeof body?.key === 'string' ? body.key : ''
     if (!(key in SETTABLE_KEYS)) return c.json({ message: `not a settable key: ${key || '(missing)'}` }, 400)
     if (typeof body?.value !== 'string') return c.json({ message: 'expected { key, value }' }, 400)
     const refusal = await refuse(options, key as SettableKey, body.value)
     if (refusal) return c.json({ message: refusal }, 400)
+    if (key === 'ai.roles.chat') {
+      // A stale Undo in another tab must not overwrite a newer choice.
+      const { config } = options.load()
+      const current = modelRows(options, config).find((row) => row.role === 'chat')
+      const previous = {
+        profile: current?.profile,
+        effort: current?.chatEffort ?? null,
+        inherit: config.ai.roles?.chat === undefined,
+      }
+      if (body.expected && (body.expected.profile !== previous.profile || body.expected.effort !== previous.effort)) {
+        return c.json(
+          { message: 'The default for new chats changed elsewhere. Review it in Models.', current: previous },
+          409,
+        )
+      }
+      const shipped = options.models().find((row) => row.role === 'chat')?.profile
+      if (body.inherit === true && body.value !== shipped) {
+        return c.json({ message: 'Sky’s starting model has changed. Choose a preset in Models.' }, 409)
+      }
+      const preset = settingsProfiles(options, config)[body.value]
+      if (!preset) return c.json({ message: 'Choose an available preset.' }, 409)
+      try {
+        validateEffort(preset, body.effort ?? 'default')
+      } catch (error) {
+        return c.json({ message: (error as Error).message }, 400)
+      }
+      try {
+        await options.write(key, body.value, undefined, {
+          effort: isEffort(body.effort) ? body.effort : undefined,
+          inherit: body.inherit === true || (previous.inherit && body.value === shipped),
+        })
+        return c.json({ ok: true, previous })
+      } catch (err) {
+        return c.json({ message: err instanceof Error ? err.message : String(err) }, 500)
+      }
+    }
     let rolePreset: ProfileInput | undefined
     if (body.effort !== undefined) {
       if (!key.startsWith('ai.roles.') || (body.effort !== null && !isEffort(body.effort))) {
@@ -1023,9 +1086,13 @@ function modelRows(host: SettingsHost, config: SkyConfig): ModelRow[] {
     const saved = config.ai.roles?.[row.role as keyof NonNullable<SkyConfig['ai']['roles']>] ?? row.profile
     const name = currentProfileName(saved, all)
     const profile = all[name]
+    const effort = config.ai.chatEffort
     return {
       ...row,
       profile: name,
+      ...(row.role === 'chat'
+        ? { chatEffort: profile && effort && effortLevels(profile).includes(effort) ? effort : null }
+        : {}),
       value: profile
         ? `${profileLabel(profile)} · ${PROVIDER_LABEL[profile.provider] ?? profile.provider}`
         : 'Preset unavailable',

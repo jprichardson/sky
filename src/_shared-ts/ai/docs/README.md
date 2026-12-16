@@ -1,6 +1,6 @@
 ---
 created: 2026-09-01
-updated: 2026-12-12
+updated: 2026-12-15
 ---
 
 # Model registry — roles, profiles, providers
@@ -22,6 +22,8 @@ updated: 2026-12-12
 The UI calls profiles **presets**. A preset owns its model, default effort,
 and provider options. Roles point to presets; they do not own another copy
 of those settings. Editing a shared preset affects every role using it.
+New chats can start with a per-call effort override on top of the Chat preset
+([chat defaults](../../../service/handler/chat/docs/README.md#text-chat-and-thread-controls)).
 The registry reads assignments and presets fresh for each resolution,
 so the service needs no restart. Existing profile names remain valid.
 

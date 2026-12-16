@@ -134,12 +134,19 @@ export function createSettingsHost(): SettingsRoutesOptions {
     },
     ...createBuildReader(DIR_CODE),
     updates: { install: currentInstallation(), headless: notebookConfig.HEADLESS },
-    write: async (key, value, rolePreset) => {
+    write: async (key, value, rolePreset, chat) => {
       setConfigValues([
         {
           path: [...SETTABLE_KEYS[key]],
-          value: BOOLEAN_KEYS.has(key) ? value === 'true' : NUMBER_KEYS.has(key) ? Number(value) : value,
+          value: chat?.inherit
+            ? undefined
+            : BOOLEAN_KEYS.has(key)
+              ? value === 'true'
+              : NUMBER_KEYS.has(key)
+                ? Number(value)
+                : value,
         },
+        ...(chat ? [{ path: ['ai', 'chatEffort'], value: chat.effort }] : []),
         ...(rolePreset ? [{ path: ['ai', 'profiles', value], value: rolePreset }] : []),
       ])
       if (key === 'reminders.expireDays' || key === 'reminders.autoRollover') {

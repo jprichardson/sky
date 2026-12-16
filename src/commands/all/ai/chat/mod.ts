@@ -32,7 +32,7 @@ import { openEditor } from '#lib/shell/openEditor.ts'
 import { createWritingLessons } from '#lib/writingVoice/runtime.ts'
 import { createWritingVoiceTools } from '#lib/writingVoice/tools.ts'
 import { AI_ERROR_LOG_DISPLAY } from '#shared/ai/errorLog.ts'
-import { getProfile, resolveProfile, roleProfile } from '#shared/ai/models.ts'
+import { getProfile, newChatEffort, resolveProfile, roleProfile } from '#shared/ai/models.ts'
 import { ratioFor } from '#shared/ai/tokenRatio.ts'
 import { usageLine } from '#shared/ai/usage.ts'
 import {
@@ -308,7 +308,8 @@ export default class AiChatTask extends Command {
 
     // Resolve the chosen reasoning profile (--ai-reasoning) for turns; a separate preset for pasted-text labels.
     const reasoningProfile = getProfile(reasoningProfileName)
-    const reasoning = resolveProfile(reasoningProfile, { effort: args.effort })
+    const effort = args.effort ?? (resume ? undefined : newChatEffort(reasoningProfileName))
+    const reasoning = resolveProfile(reasoningProfile, { effort })
     const fast = resolveProfile(getProfile(fastProfileName))
 
     // A closed notebook: the flag or a zero ceiling. Documents are neither
@@ -566,8 +567,7 @@ export default class AiChatTask extends Command {
       profile: {
         model: reasoningProfile.model,
         preset: reasoningProfileName,
-        effort:
-          args.effort && args.effort !== 'default' ? args.effort : (effectiveEffort(reasoningProfile) ?? undefined),
+        effort: effort && effort !== 'default' ? effort : (effectiveEffort(reasoningProfile) ?? undefined),
       },
       producers: contextProducers(tasks),
       ambient: ctx,

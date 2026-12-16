@@ -410,14 +410,13 @@ a person can see and touch:
   window leaves once the prompt, the tools and the reply have room, and nobody
   chooses it ([2026-11-22](2026-11-22-a-chat-reads-what-its-model-holds.md)).
   The service reports the last model request plus its reply as `heldTokens` with each reply and on `GET /chat/:id`.
-  The composer shows only the model and effort.
-  A new chat opens on the Chat
-  role's preset (shipped: GPT 6.1 Sol on the Ultrafast tier); the Thinking role
-  still writes the chat summary when the chat is saved. Built-in presets differing
-  only in effort share one model choice, while custom named presets stay
-  distinct. A chat's effort is `default` (inherit its preset) or an explicit
-  supported level; changing models resets the override. Recovery, saved
-  reopen, branches, and reply threads preserve the chat's override. Every
+  A new web or terminal chat opens on the Chat role's preset (GPT 6.1 Sol on the Ultrafast tier as shipped).
+  The Thinking role still writes the chat summary when the chat is saved.
+  Built-in presets differing only in effort share one model choice, while custom named presets stay distinct.
+  A chat's effort is `default` (inherit its preset) or an explicit supported level.
+  The optional `ai.chatEffort` starts new chats with an override so other uses of the same preset keep their effort.
+  Switching models clears the override. Returning to the starting model restores the starting effort.
+  Recovery, saved reopen, branches, and reply threads preserve the chat's override. Every
   turn's log entry carries one `settings` object — the model, preset,
   effective effort, and reading budget it ran under — stamped before the
   reply, so a failed turn, and the snapshot written while the answer runs,

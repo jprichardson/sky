@@ -57,6 +57,7 @@ import {
   getAllProfiles,
   getProfile,
   getRoles,
+  newChatEffort,
   PROFILES,
   resolveProfile,
   roleProfile,
@@ -367,6 +368,9 @@ export function createChatSettingsHost(): ChatSettingsHost {
   return {
     get defaultModel() {
       return roleProfile('chat')
+    },
+    get defaultEffort() {
+      return newChatEffort()
     },
     readingBudget: webReadingBudget,
     choices: modelChoices,

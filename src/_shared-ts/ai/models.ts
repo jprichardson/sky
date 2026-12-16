@@ -18,6 +18,8 @@ import { readSkyConfigFile } from '#shared/config/loader.ts'
 import type { SkyConfig } from '#shared/config/types.ts'
 import { installTimingTelemetry } from '#shared/timing/sdk.ts'
 import {
+  effortLevels,
+  isEffort,
   optionsWithEffort,
   requiresGeminiReasoning,
   requiresOpenAIReasoning,
@@ -383,6 +385,16 @@ export function getRoles(config = readSkyConfigFile()?.parsed.ai): Record<Role, 
 
 export function roleProfile(role: Role, config = readSkyConfigFile()?.parsed.ai): string {
   return getRoles(config)[role]
+}
+
+/** A chat preference must never change a shared preset or prevent a chat opening after a preset edit. */
+export function newChatEffort(name?: string, config = readSkyConfigFile()?.parsed.ai) {
+  const effort = config?.chatEffort
+  if (!isEffort(effort)) return undefined
+  const chat = roleProfile('chat', config)
+  if (name !== undefined && name !== chat) return undefined
+  const profile = getAllProfiles(config)[chat]
+  return profile && effortLevels(profile).includes(effort) ? effort : undefined
 }
 
 /** Resolve saved pins for both Settings and commands without rewriting the user's config. */

@@ -2,7 +2,7 @@ import type { PodcastSampleRequest } from '#lib/podcast/speak.ts'
 import { writeWav } from '#lib/podcast/wav.ts'
 import { createSecret } from '#lib/secrets/marshal.ts'
 import { TestSecretsProvider } from '#lib/secrets/TestSecretsProvider.ts'
-import { PROFILES, taskProfile } from '#shared/ai/models.ts'
+import { newChatEffort, PROFILES, roleProfile, taskProfile } from '#shared/ai/models.ts'
 import type { SkyConfig } from '#shared/config/types.ts'
 import { makeTempDir } from '#shared/fs/mod.ts'
 import { assert, test } from '#test'
@@ -110,6 +110,73 @@ const post = (app: App, url: string, body: unknown) =>
   Promise.resolve(
     app.request(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }),
   )
+
+test('a new chat default and Undo leave shared presets alone and refuse stale changes', async () => {
+  const config = structuredClone(CONFIG)
+  const { host } = hostWith(config)
+  const starter = roleProfile('chat', config.ai)
+  const shared = 'default-opus-5.5'
+  host.models = () => [
+    { role: 'chat', label: 'Chat', profile: starter, value: 'Starter' },
+    { role: 'reasoning', label: 'Reasoning', profile: shared, value: 'Shared' },
+  ]
+  host.builtinProfiles = () =>
+    [starter, shared].map((name) => {
+      const { provider, model, options } = PROFILES[name as keyof typeof PROFILES]
+      return { name, provider, model, options: { ...options } }
+    })
+  const writes: string[] = []
+  host.write = async (key, value, preset, chat) => {
+    writes.push(key)
+    if (preset) config.ai.profiles![value] = preset
+    config.ai.roles = { chat: chat?.inherit ? undefined : value }
+    config.ai.chatEffort = chat?.effort
+  }
+  const app = await appWith(host)
+  const save = (value: string, effort: unknown, expected?: unknown, inherit?: boolean) =>
+    post(app, '/settings/_api/set', { key: 'ai.roles.chat', value, effort, expected, inherit })
+  const saved = await save(shared, 'medium', { profile: starter, effort: null })
+  const { previous } = await saved.json()
+  const data = (await (await app.request('/settings/_api/settings')).json()) as SettingsData
+  const stale = await save(starter, null, { profile: shared, effort: 'high' })
+  const invalid = await save(shared, 'unknown')
+  assert({
+    given: 'a model shared with Reasoning, a custom chat effort and two invalid writes',
+    should: 'publish a single chat preference, leave the shared preset intact and check the expected effort',
+    actual: [
+      saved.status,
+      previous,
+      stale.status,
+      invalid.status,
+      writes.slice(),
+      config.ai.profiles,
+      data.models.map((row) => [row.profile, row.chatEffort]),
+      newChatEffort(shared, config.ai),
+      newChatEffort(starter, config.ai),
+    ],
+    expected: [
+      200,
+      { profile: starter, effort: null, inherit: true },
+      409,
+      400,
+      ['ai.roles.chat'],
+      {},
+      [
+        [shared, 'medium'],
+        [shared, undefined],
+      ],
+      'medium',
+      undefined,
+    ],
+  })
+  const undo = await save(previous.profile, previous.effort, { profile: shared, effort: 'medium' }, previous.inherit)
+  assert({
+    given: 'Undo on a previously unconfigured installation',
+    should: 'resume following the shipped preset without an effort override',
+    actual: [undo.status, config.ai.roles?.chat, config.ai.chatEffort, roleProfile('chat', config.ai)],
+    expected: [200, undefined, undefined, starter],
+  })
+})
 
 test('summary assignments follow roles, pin a preset, block pinned deletion with 409, and reset cleanly', async () => {
   const config = structuredClone(CONFIG)

@@ -1,9 +1,17 @@
-import { effectiveEffort, EFFORTS } from '#universal/ai/effort.ts'
+import { effectiveEffort, effortLabel, EFFORTS, type Effort } from '#universal/ai/effort.ts'
 import type { ProfileRow } from '../settings.tsx'
 import { effortText } from './presets.ts'
 
-export function EffortSummary({ profile, full = false }: { profile: ProfileRow; full?: boolean }) {
-  const level = effectiveEffort(profile)
+export function EffortSummary({
+  profile,
+  full = false,
+  override,
+}: {
+  profile: ProfileRow
+  full?: boolean
+  override?: Effort
+}) {
+  const level = override ?? effectiveEffort(profile)
   return (
     <span className="sky-model-effort">
       {level && (
@@ -13,7 +21,7 @@ export function EffortSummary({ profile, full = false }: { profile: ProfileRow; 
           ))}
         </span>
       )}
-      {effortText(profile, full)}
+      {override ? effortLabel(override) + (full ? ' effort' : '') : effortText(profile, full)}
     </span>
   )
 }
