@@ -12,10 +12,10 @@ import { createTaskTools } from './taskTools.ts'
 const call = { toolCallId: 'synthetic-call', messages: [], context: {} }
 const controller = () => new ChatPlanController({ runs: () => [], at: () => 1, changed: async () => {} })
 
-test('an email question cannot create a checklist or launch a browser even when the main model tries both', async () => {
+test('a plan decision cannot veto browser operations selected later in the same turn', async () => {
   let decisions = 0
-  let browsers = 0
-  const bodies: Array<{ state: { conversation: unknown[] } }> = []
+  const browsers: string[] = []
+  const bodies: Array<{ state: { conversation: unknown[] }; questions: Record<string, unknown> }> = []
   const model = decisionModel('default', {
     secrets: new TestSecretsProvider({ 'typesafe/main': createSecret('test') }),
     fetch: (async (_input, init) => {
@@ -31,21 +31,20 @@ test('an email question cannot create a checklist or launch a browser even when 
             confidence: 0.99,
             probabilities: { answer: 0.99, action: 0.005, workflow: 0.004, draft: 0.001 },
           },
-          browser: { type: 'noul', noul: 0.01 },
         },
       })
     }) as typeof fetch,
   })
   const conversation = [
-    { role: 'user' as const, content: 'What do you think about the Atlas email thread? Do you have all of it?' },
+    { role: 'user' as const, content: 'What changed in the Atlas folder? Check the recent activity.' },
   ]
   const plan = controller()
   const tools = createTaskTools({
     plan,
     admit: taskAdmission(model, conversation, null, { sink: () => {} }),
-    runBrowser: async () => {
-      browsers++
-      return CommandResult.success()
+    runBrowser: async (objective) => {
+      browsers.push(objective)
+      return CommandResult.success({ outcome: 'completed', report: 'Read the requested view.' })
     },
   })
   assert({
@@ -55,18 +54,76 @@ test('an email question cannot create a checklist or launch a browser even when 
     expected: 0,
   })
   const checklist = await tools.update_plan.execute!(samplePlan(), call)
-  const browser = await tools.browser_task.execute!({ objective: 'Open Gmail and search for Atlas.' }, call)
+  const objectives = ['Read the Atlas folder details.', 'Read the activity missing from the folder listing.']
+  const results: unknown[] = []
+  for (const objective of objectives) results.push(await tools.browser_task.execute!({ objective }, call))
   assert({
-    given: 'the model tries to turn email retrieval into a browser workflow',
-    should: 'reject both before side effects using one decision about the user’s actual request',
-    actual: [checklist, browser].map((result) => (result as { success: boolean }).success),
-    expected: [false, false],
+    given: 'a question with two distinct read-only operations and no need for a plan',
+    should: 'refuse the checklist while running both browser operations without asking for a browser verdict',
+    actual: [
+      [checklist, ...results].map((result) => (result as { success: boolean }).success),
+      plan.plan,
+      browsers,
+      decisions,
+      bodies[0]?.state.conversation,
+      Object.keys(bodies[0]!.questions),
+    ],
+    expected: [[false, true, true], null, objectives, 1, conversation, ['intent']],
+  })
+})
+
+test('chat keeps reports and files from incomplete browser tasks and requires explicit completion', async () => {
+  const files = ['/tmp/example/Atlas.pdf']
+  for (const [result, expected] of [
+    [CommandResult.fail('No access.', { outcome: 'blocked', report: 'No access.', files }), 'blocked'],
+    [CommandResult.fail('One left.', { outcome: 'partial', report: 'One left.', files }), 'partial'],
+    [CommandResult.success({ outcome: 'completed', stopped: true, files }), 'partial'],
+    [CommandResult.success({ outcome: 'completed', cutShort: 'steps', files }), 'partial'],
+    [CommandResult.success({ outcome: 'completed', signInFailure: 'Sign-in declined.', files }), 'blocked'],
+    [CommandResult.success({ report: 'Finished.', files }), 'failed'],
+    [CommandResult.error('Disconnected.', undefined, { outcome: 'failed', report: 'Disconnected.', files }), 'failed'],
+  ] as const) {
+    const tools = createTaskTools({
+      plan: controller(),
+      admit: async () => ({ kind: 'action' }),
+      runBrowser: async () => result,
+    })
+    const output = (await tools.browser_task.execute!({ objective: 'Get the Atlas documents.' }, call)) as {
+      success: boolean
+      outcome: string
+      files: string[]
+      error: string
+      report?: string
+    }
+    assert({
+      given: JSON.stringify(result.data),
+      should: 'retain the evidence and tell chat the task did not finish',
+      actual: [output.success, output.outcome, output.files, !!output.error, output.report],
+      expected: [false, expected, files, true, (result.data as { report?: string }).report],
+    })
+  }
+})
+
+test('only completed browser tasks can verify a plan step', () => {
+  const plan = new ChatPlanController({
+    runs: () =>
+      ['completed', 'partial', 'blocked', 'failed', 'out_of_steps'].map((outcome) => ({
+        tool: 'browser_task',
+        callId: outcome,
+        at: 1,
+        started: 1,
+        status: 'success',
+        lines: [],
+        output: { outcome },
+      })),
+    at: () => 1,
+    changed: async () => {},
   })
   assert({
-    given: 'both rejected attempts',
-    should: 'leave no plan or browser and preserve the actual request for judging',
-    actual: [plan.plan, browsers, decisions, bodies[0]?.state.conversation],
-    expected: [null, 0, 1, conversation],
+    given: 'browser runs whose outer command succeeded',
+    should: 'exclude all incomplete outcomes from plan evidence',
+    actual: plan.view().evidence.map((item) => item.callId),
+    expected: ['completed'],
   })
 })
 
@@ -75,14 +132,14 @@ test('small browser work runs without a plan and reports a handoff without inven
   let calls = 0
   const tools = createTaskTools({
     plan,
-    admit: async () => ({ kind: 'action', browser: true }),
+    admit: async () => ({ kind: 'action' }),
     runBrowser: async () => {
       calls++
       if (calls === 2)
         await browserTaskHost
           .getStore()!
           .needsYou('Finish the example site’s sign-in in Brave, then ask Sky to continue.')
-      return CommandResult.success({ report: 'Opened the requested page.' })
+      return CommandResult.success({ outcome: 'completed', report: 'Opened the requested page.' })
     },
   })
   const opened = (await tools.browser_task.execute!({ objective: 'Open the example page in Brave.' }, call)) as {
@@ -106,7 +163,7 @@ test('a browser handoff brings the task window forward only when the plan waits 
   await tracked.update(samplePlan())
   const tools = createTaskTools({
     plan: tracked,
-    admit: async () => ({ kind: 'workflow', browser: true }),
+    admit: async () => ({ kind: 'workflow' }),
     runBrowser: async () => {
       const answered = browserTaskHost.getStore()!.needsYou('Finish the example site’s sign-in in Brave.', async () => {
         order.push(`shown while ${tracked.plan?.status}`)
@@ -115,19 +172,19 @@ test('a browser handoff brings the task window forward only when the plan waits 
       order.push('waiting')
       tracked.answer(tracked.plan.attention!.id)
       order.push(`continued: ${await answered}`)
-      return CommandResult.success({ report: 'Opened the example account page.' })
+      return CommandResult.success({ outcome: 'completed', report: 'Opened the example account page.' })
     },
   })
   await tools.browser_task.execute!({ objective: 'Open the example account page.' }, call)
   let shownUntracked = 0
   const small = createTaskTools({
     plan: controller(),
-    admit: async () => ({ kind: 'action', browser: true }),
+    admit: async () => ({ kind: 'action' }),
     runBrowser: async () => {
       await browserTaskHost.getStore()!.needsYou('Finish the example site’s sign-in in Brave.', async () => {
         shownUntracked++
       })
-      return CommandResult.success({ report: 'Stopped for sign-in.' })
+      return CommandResult.success({ outcome: 'completed', report: 'Stopped for sign-in.' })
     },
   })
   await small.browser_task.execute!({ objective: 'Open the example account page.' }, call)
@@ -161,10 +218,10 @@ test('a requested file adjustment can update existing results while the browser 
   let browsers = 0
   const tools = createTaskTools({
     plan,
-    admit: async () => ({ kind: 'action', browser: false }),
+    admit: async () => ({ kind: 'action' }),
     runBrowser: async () => {
       browsers++
-      return CommandResult.success()
+      return CommandResult.success({ outcome: 'completed' })
     },
   })
   const updated = (await tools.update_plan.execute!(
@@ -192,8 +249,12 @@ test('questions leave an existing plan paused while admitted continuation and dr
   await plan.update(samplePlan())
   await plan.pause()
   const paused = structuredClone(plan.plan)
-  let intent: TaskIntent = { kind: 'answer', browser: false }
-  const tools = createTaskTools({ plan, admit: async () => intent, runBrowser: async () => CommandResult.success() })
+  let intent: TaskIntent = { kind: 'answer' }
+  const tools = createTaskTools({
+    plan,
+    admit: async () => intent,
+    runBrowser: async () => CommandResult.success({ outcome: 'completed' }),
+  })
   await tools.read_plan.execute!({}, call)
   const refused = (await tools.update_plan.execute!({ ...samplePlan(), revision: plan.plan!.revision }, call)) as {
     success: boolean
@@ -204,7 +265,7 @@ test('questions leave an existing plan paused while admitted continuation and dr
     actual: [refused.success, plan.plan],
     expected: [false, paused],
   })
-  intent = { kind: 'workflow', browser: true }
+  intent = { kind: 'workflow' }
   const resumed = (await tools.update_plan.execute!({ ...samplePlan(), revision: plan.plan!.revision }, call)) as {
     success: boolean
   }
@@ -217,11 +278,15 @@ test('questions leave an existing plan paused while admitted continuation and dr
   const draft = controller()
   const drafting = createTaskTools({
     plan: draft,
-    admit: async () => ({ kind: 'draft', browser: false }),
+    admit: async () => ({ kind: 'draft' }),
     runBrowser: async () => {
       throw new Error('Must not run')
     },
   })
+  const blocked = (await drafting.browser_task.execute!({ objective: 'Open the Atlas dashboard.' }, call)) as {
+    success: boolean
+    outcome: string
+  }
   const work = (await drafting.update_plan.execute!(samplePlan(), call)) as { success: boolean }
   const made = (await drafting.update_plan.execute!(
     { ...samplePlan(), status: 'draft', steps: samplePlan().steps.map((step) => ({ ...step, status: 'pending' })) },
@@ -230,8 +295,8 @@ test('questions leave an existing plan paused while admitted continuation and dr
   assert({
     given: 'a request for a plan without execution',
     should: 'accept a draft and refuse working state',
-    actual: [work.success, made.success, draft.plan?.status],
-    expected: [false, true, 'draft'],
+    actual: [blocked.success, blocked.outcome, work.success, made.success, draft.plan?.status],
+    expected: [false, 'blocked', false, true, 'draft'],
   })
 })
 
@@ -258,7 +323,6 @@ test('retrying one source continues an existing plan while questions and unrelat
               confidence: 0.99,
               probabilities: { [scenario.kind]: 0.99 },
             },
-            browser: { type: 'noul', noul: scenario.kind === 'answer' ? 0.01 : 0.99 },
             continuePlan: { type: 'noul', noul: scenario.continuation },
           },
         })) as unknown as typeof fetch,
@@ -269,7 +333,7 @@ test('retrying one source continues an existing plan while questions and unrelat
       admit,
       runBrowser: async () => {
         tracked = !!browserTaskHost.getStore()?.browserRun
-        return CommandResult.success()
+        return CommandResult.success({ outcome: 'completed' })
       },
     })
     await tools.browser_task.execute!({ objective: scenario.request }, call)
@@ -301,14 +365,14 @@ test('an unavailable intent adviser does not become a prerequisite for browser a
   const tools = createTaskTools({
     plan,
     admit,
-    runBrowser: async () => CommandResult.success({ report: 'Example task finished.' }),
+    runBrowser: async () => CommandResult.success({ outcome: 'completed', report: 'Example task finished.' }),
   })
   const result = (await tools.update_plan.execute!(samplePlan(), call)) as { success: boolean }
   assert({
     given: 'an optional service without a usable key',
     should: 'retain the main model’s scoped tools and instructions',
     actual: [await admit(), result.success],
-    expected: [{ kind: 'unknown', browser: null }, true],
+    expected: [{ kind: 'unknown' }, true],
   })
 })
 
@@ -332,10 +396,10 @@ test('a live plan shares one browser worker across tools and turns and closes it
         }
       }, {})
       await browser.close()
-      return CommandResult.success({ report: 'Example website checked.' })
+      return CommandResult.success({ outcome: 'completed', report: 'Example website checked.' })
     }
     for (let turn = 0; turn < 2; turn++) {
-      const tools = createTaskTools({ plan, admit: async () => ({ kind: 'workflow', browser: true }), runBrowser })
+      const tools = createTaskTools({ plan, admit: async () => ({ kind: 'workflow' }), runBrowser })
       await tools.browser_task.execute!({ objective: 'Check the example website.' }, call)
     }
     const before = [starts, closes]

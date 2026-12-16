@@ -16,11 +16,6 @@ const intent = choice(
     draft: 'The person explicitly requests a plan or checklist without asking to execute it yet.',
   },
 )
-const browser = noul('Does this request actually call for browser interaction beyond Sky’s connected tools?', {
-  true: 'The person explicitly asks to operate/test the browser, or delegates website interactions the connected tools cannot do, such as downloading tax documents from provider portals. A small website task can qualify without a plan.',
-  false:
-    'The request can be answered with chat, notebook research, web search, connected email/calendar/Google document tools, or file reads. Searching email, reading a full thread, continuing a truncated read, and analyzing email do not require browser sign-in. A missing email or a failed API call is not a reason to switch to browser automation.',
-})
 const continuePlan = noul(
   'Does the latest USER request explicitly continue, retry, or adjust execution of the existing plan?',
   {
@@ -30,10 +25,10 @@ const continuePlan = noul(
   },
 )
 
-export type TaskIntent = { kind: 'answer' | 'action' | 'workflow' | 'draft' | 'unknown'; browser: boolean | null }
+export type TaskIntent = { kind: 'answer' | 'action' | 'workflow' | 'draft' | 'unknown' }
 export type TaskAdmission = () => Promise<TaskIntent>
 
-/** Lazy and cached for one turn: normal answers pay no extra model call. */
+/** Cache only plan intent. The calling model sees each operation and the latest connected-tool results. */
 export function taskAdmission(
   model: DecisionModel,
   conversation: readonly ConversationMessage[],
@@ -63,36 +58,29 @@ export function taskAdmission(
                   })),
                 }
               : null,
-            connectedCapabilities:
-              'Search all connected Gmail mailboxes, read threads and complete long messages through continuation offsets; read local files and Google files; research the notebook and web. These reads need no browser sign-in or checklist.',
           },
-          questions: { intent, browser, ...(plan ? { continuePlan } : {}) },
+          questions: { intent, ...(plan ? { continuePlan } : {}) },
         },
         { signal: AbortSignal.timeout(2500), ...options },
       )
       const decision = result.answers.intent
       const confident = (decision.probabilities[decision.choice] ?? 0) >= 0.8
-      const probability = result.answers.browser.noul
       const kind = confident ? decision.choice : 'unknown'
       const continues = plan && (result.answers.continuePlan?.noul ?? 0) >= 0.8
       return {
         kind: continues && kind !== 'answer' && kind !== 'draft' ? 'workflow' : kind,
-        browser: probability <= 0.2 ? false : probability >= 0.8 ? true : null,
       }
     } catch {
       // An optional adviser outage must not disable delegated work. The main
       // model still has the outcome-based instructions and no browser/plan coupling.
-      return { kind: 'unknown', browser: null }
+      return { kind: 'unknown' }
     }
   }
 }
 
 export function planRefusal(intent: TaskIntent, status: string): string | undefined {
   if (intent.kind === 'answer' || intent.kind === 'action')
-    return 'This request does not need a live plan. Use the relevant connected tools and answer in chat. Several searches or reads do not turn a question into delegated work.'
+    return 'This request does not need a live plan. Use the relevant tools directly. Several searches or reads do not turn a question into delegated work.'
   if (intent.kind === 'draft' && status !== 'draft')
     return 'The user requested a plan, not execution. Create a draft with pending steps.'
 }
-
-export const BROWSER_REFUSAL =
-  'This request does not require browser automation. Use the connected tools: google_email_search to find conversations, google_email_read with message and offset to finish reading, or the relevant file/document tools. Do not create a plan to bypass this result. Explain any remaining missing access in chat.'

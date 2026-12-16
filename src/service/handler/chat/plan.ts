@@ -65,7 +65,7 @@ function succeeded(run: ToolRun): boolean {
     output?.success !== false &&
     !output?.stopped &&
     !output?.cutShort &&
-    !['blocked', 'failed', 'stopped'].includes(String(output?.outcome))
+    !['blocked', 'failed', 'stopped', 'partial', 'out_of_steps'].includes(String(output?.outcome))
   )
 }
 

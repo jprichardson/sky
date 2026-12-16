@@ -26,14 +26,14 @@ against their results. Completion requires a final check and no unfinished steps
 or queued instructions. These checks establish provenance, not semantic proof:
 the reasoning model still has to inspect documents and destination receipts.
 Plans track delegated outcomes, not the searches and reads needed to answer a
-question. `taskAdmission.ts` checks the latest user request lazily before a plan
-or browser tool runs, independently of notebook context preflight. A confident
-answer-only or small-action verdict refuses plan creation; connected-tool reads
-refuse browser escalation. Jev supplies routing evidence, never authorization.
-An unavailable or uncertain adviser leaves the main model's scoped instructions
-in force. `taskTools.ts` lets small browser tasks run without manufacturing a
-checklist and returns any needed handoff in chat. A question about paused work
-does not resume it; an admitted continuation or the explicit Resume control does.
+question. `taskAdmission.ts` caches only plan intent for the turn. A confident
+answer-only or small-action verdict refuses plan creation. Draft-only requests exclude execution.
+The chat model selects a browser for an explicit request or a specific operation the connected tools lack.
+Only that model sees the results of earlier calls in this turn, including unsupported operations and prior changes.
+Authentication failures, denied permissions and declined actions must never trigger browser fallback.
+`taskTools.ts` lets small browser tasks run without a checklist and returns any needed handoff in chat.
+Only a [completed browser task](../../../../lib/browser/docs/README.md#how-a-task-runs) can verify a plan step.
+A question about paused work leaves it paused. An admitted continuation or the explicit Resume control resumes it.
 Admission evaluates continuation separately from the size of the next action:
 retrying one source still belongs to the existing plan and its browser run.
 The classifier receives step/source titles for this relationship; a question or
