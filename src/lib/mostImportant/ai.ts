@@ -51,17 +51,31 @@ async function render(name: string, input: RenderInput): Promise<string> {
   return renderPromptFile(await readPromptFile(promptFile(name)), `${name}.prompt.md`, input).output
 }
 
+const MI_MODEL_TIMEOUT_MS = 180_000
+
 async function generate<T>(schema: z.ZodType<T>, prompt: string, progress?: MIProgressReporter): Promise<T> {
-  const result = streamText({ ...aiModel('reasoning'), output: Output.object({ schema }), prompt, onError: () => {} })
+  const timeout = AbortSignal.timeout(MI_MODEL_TIMEOUT_MS)
+  const result = streamText({
+    ...aiModel('reasoning'),
+    output: Output.object({ schema }),
+    prompt,
+    abortSignal: timeout,
+    onError: () => {},
+  })
   let receiving = false
-  for await (const part of result.fullStream) {
-    if (part.type === 'error') throw part.error
-    if (!receiving && part.type === 'text-delta') {
-      receiving = true
-      progress?.({ stage: 'writing' })
+  try {
+    for await (const part of result.fullStream) {
+      if (part.type === 'error') throw part.error
+      if (!receiving && part.type === 'text-delta') {
+        receiving = true
+        progress?.({ stage: 'writing' })
+      }
     }
+    return await result.output
+  } catch (error) {
+    if (timeout.aborted) throw new Error('Sky took too long to respond. Your draft is kept here; try again.')
+    throw error
   }
-  return await result.output
 }
 
 export async function miSuggestionsPrompt(

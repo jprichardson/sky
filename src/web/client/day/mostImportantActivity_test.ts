@@ -105,6 +105,7 @@ test('visibilitychange renews only on visible, and bfcache pageshow starts a fre
   const stop = holdMostImportantActivity('2030-06-17', browser.host)
 
   browser.setVisible(false)
+  browser.tick()
   browser.setVisible(true)
   browser.hidePage()
   browser.setVisible(false)
@@ -113,9 +114,10 @@ test('visibilitychange renews only on visible, and bfcache pageshow starts a fre
   stop()
 
   assert({
-    given: 'hiding and returning to the tab, then bfcache pagehide and pageshow, then closing the dialog',
+    given:
+      'hiding and ticking in a background tab, returning, then bfcache pagehide and pageshow, then closing the dialog',
     should:
-      'skip renewal when hidden, renew when visible, mint a fresh session ID after pagehide, and release it on close',
+      'skip renewal and interval ticks when hidden, renew when visible, mint a fresh session ID after pagehide, and release it on close',
     actual: browser.sent.map(({ body, keepalive }) => ({ ...body, keepalive })),
     expected: [
       { id: 'session-1', active: true, keepalive: false },

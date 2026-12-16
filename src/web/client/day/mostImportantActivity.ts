@@ -32,7 +32,7 @@ export interface MostImportantActivityHost {
   onVisibilityChange(listener: () => void): () => void
 }
 
-const browser = (): MostImportantActivityHost => ({
+const browser = (onServerReleased?: (id: string) => void): MostImportantActivityHost => ({
   newId: () => crypto.randomUUID(),
   visible: () => document.visibilityState === 'visible',
   send: (ymd, body, options) => {
@@ -42,7 +42,13 @@ const browser = (): MostImportantActivityHost => ({
       body: JSON.stringify(body),
       keepalive: options.keepalive,
       signal: options.signal,
-    }).catch(() => {})
+    })
+      .then(async (response) => {
+        if (!response.ok || !body.active) return
+        const data = (await response.json().catch(() => null)) as { active?: boolean } | null
+        if (data?.active === false) onServerReleased?.(body.id)
+      })
+      .catch(() => {})
   },
   every: (listener, ms) => {
     const timer = setInterval(listener, ms)
@@ -63,21 +69,26 @@ const browser = (): MostImportantActivityHost => ({
 })
 
 /** Hold the Most Important creation activity lease until the returned function is called. */
-export function holdMostImportantActivity(ymd: string, host: MostImportantActivityHost = browser()): () => void {
+export function holdMostImportantActivity(ymd: string, host?: MostImportantActivityHost): () => void {
   let stopped = false
   let activeId: string | null = null
   let renewAbort: AbortController | null = null
+  const activeHost =
+    host ??
+    browser((id) => {
+      if (activeId === id) activeId = null
+    })
 
   const renew = () => {
-    if (stopped || !activeId) return
+    if (stopped || !activeId || !activeHost.visible()) return
     renewAbort?.abort()
     renewAbort = new AbortController()
-    host.send(ymd, { id: activeId, active: true }, { keepalive: false, signal: renewAbort.signal })
+    activeHost.send(ymd, { id: activeId, active: true }, { keepalive: false, signal: renewAbort.signal })
   }
 
   const start = () => {
     if (stopped || activeId) return
-    activeId = host.newId()
+    activeId = activeHost.newId()
     renew()
   }
 
@@ -87,24 +98,24 @@ export function holdMostImportantActivity(ymd: string, host: MostImportantActivi
     if (!activeId) return
     const id = activeId
     activeId = null
-    host.send(ymd, { id, active: false }, { keepalive: true })
+    activeHost.send(ymd, { id, active: false }, { keepalive: true })
   }
 
   const onPageShow = () => {
-    if (stopped || !host.visible()) return
+    if (stopped || !activeHost.visible()) return
     if (activeId) renew()
     else start()
   }
 
   const onVisibilityChange = () => {
-    if (host.visible()) renew()
+    if (activeHost.visible()) renew()
   }
 
   start()
-  const stopInterval = host.every(renew, RENEW_INTERVAL_MS)
-  const unPageHide = host.onPageHide(release)
-  const unPageShow = host.onPageShow(onPageShow)
-  const unVisibility = host.onVisibilityChange(onVisibilityChange)
+  const stopInterval = activeHost.every(renew, RENEW_INTERVAL_MS)
+  const unPageHide = activeHost.onPageHide(release)
+  const unPageShow = activeHost.onPageShow(onPageShow)
+  const unVisibility = activeHost.onVisibilityChange(onVisibilityChange)
 
   return () => {
     stopped = true
