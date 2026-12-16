@@ -23,6 +23,27 @@ export const MISSING_CEREBRAS_KEY =
   'No Cerebras API key. Add one under Settings › Connections › Cerebras, or run ' +
   `\`sky secrets:set ${CEREBRAS_SECRET.category} ${CEREBRAS_SECRET.name}\`, or set CEREBRAS_API_KEY.`
 
+/** Give the AI SDK's bounded retries time to recover from a Cerebras minute-token throttle. */
+function withCerebrasRateLimitRetry(base: typeof fetch): typeof fetch {
+  return (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const response = await base(input, init)
+    if (response.status !== 429 || response.headers.has('retry-after') || response.headers.has('retry-after-ms')) {
+      return response
+    }
+    const body = await response
+      .clone()
+      .text()
+      .catch(() => '')
+    if (!/\btokens per minute limit exceeded\b/i.test(body)) return response
+
+    const resetMs = Math.ceil(Number(response.headers.get('x-ratelimit-reset-tokens-minute')) * 1_000)
+    // A minute refills the bucket. The SDK only honors delays below 60 seconds.
+    const headers = new Headers(response.headers)
+    headers.set('retry-after-ms', String(resetMs > 0 && resetMs < 60_000 ? resetMs : 59_000))
+    return new Response(response.body, { status: response.status, statusText: response.statusText, headers })
+  }) as typeof fetch
+}
+
 export function createCerebrasProvider(options: { secrets: SecretsProvider; fetch?: typeof fetch }) {
   const settings = {
     baseURL: CEREBRAS_BASE_URL,
@@ -32,7 +53,7 @@ export function createCerebrasProvider(options: { secrets: SecretsProvider; fetc
       options.secrets,
       CEREBRAS_SECRET,
       MISSING_CEREBRAS_KEY,
-      createModelFetch({ fetch: options.fetch }),
+      withCerebrasRateLimitRetry(createModelFetch({ fetch: options.fetch })),
     ),
   }
   const openaiChat = createOpenAI({ name: 'cerebras', ...settings })

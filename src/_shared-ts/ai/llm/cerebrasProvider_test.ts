@@ -1,3 +1,4 @@
+import { APICallError, generateText } from 'ai'
 import { createSecret } from '#lib/secrets/marshal.ts'
 import { TestSecretsProvider } from '#lib/secrets/TestSecretsProvider.ts'
 import { assert, test } from '#test'
@@ -153,5 +154,48 @@ test('the Inkling profile forwards both highest effort settings to Cerebras', as
     should: 'send both effort values even though the SDK type lists fewer levels',
     actual: recorder.calls.map(({ body }) => body['reasoning_effort']),
     expected: ['xhigh', 'max'],
+  })
+})
+
+test('Cerebras minute token errors give the SDK a quota-aware retry delay', async () => {
+  const minuteError = { message: 'Tokens per minute limit exceeded - too many tokens processed.' }
+  const replies = [
+    Response.json(minuteError, { status: 429 }),
+    Response.json(minuteError, { status: 429, headers: { 'retry-after': '10' } }),
+    Response.json({ message: 'Tokens per day limit exceeded.' }, { status: 429 }),
+    Response.json(minuteError, { status: 429, headers: { 'x-ratelimit-reset-tokens-minute': '0.01' } }),
+    Response.json({
+      choices: [{ index: 0, message: { role: 'assistant', content: 'Atlas' }, finish_reason: 'stop' }],
+    }),
+  ]
+  const secrets = new TestSecretsProvider({ 'cerebras/main': createSecret('csk-test-key') })
+  const model = createCerebrasProvider({
+    secrets,
+    fetch: (async (_input: RequestInfo | URL) => replies.shift()!) as typeof fetch,
+  }).chat('inkling-2-small')
+
+  const retryHeaders: Record<string, string>[] = [{ 'retry-after-ms': '59000' }, { 'retry-after': '10' }, {}]
+  for (const expected of retryHeaders) {
+    const error = await Promise.resolve(
+      model.doGenerate({ prompt: [{ role: 'user', content: [{ type: 'text', text: 'Reply with Atlas.' }] }] }),
+    ).catch((error: unknown) => error)
+    assert({
+      given: 'a Cerebras quota rejection',
+      should: 'supply a fallback for minute tokens and preserve other retry timing',
+      actual: APICallError.isInstance(error)
+        ? Object.fromEntries(
+            Object.entries(error.responseHeaders ?? {}).filter(([key]) => key.startsWith('retry-after')),
+          )
+        : undefined,
+      expected,
+    })
+  }
+
+  const answer = await generateText({ model, prompt: 'Reply with Atlas.', maxRetries: 1 })
+  assert({
+    given: 'Cerebras rejecting a request until its minute token quota refills',
+    should: 'let the AI SDK retry the rejected request and use its successful response',
+    actual: answer.text,
+    expected: 'Atlas',
   })
 })

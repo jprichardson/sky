@@ -134,6 +134,9 @@ brought back after a restart sends the prompts it sent before (`ChatStore/autosa
   Both adapters call `api.cerebras.ai` and wrap their models in
   `llm/singleSystemMessage.ts`: the host takes one system message, first,
   and the cache helpers split instructions into several.
+  Concurrent research calls can exhaust the minute token budget even when each request fits the context window.
+  When Cerebras returns that throttle without a retry delay, its fetch supplies the reset time or gives the quota
+  nearly a minute to refill so the SDK can retry the rejected request.
 - `subq` (`llm/subqProvider.ts`) reads its key from the OS keychain entry
   `subq/main` (Settings → Connections → SubQ, or `sky secrets:set subq main`)
   and falls back to `SUBQ_API_KEY` from `src/.env`. One key serves both
