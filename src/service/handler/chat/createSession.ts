@@ -13,6 +13,7 @@ import { generateText, tool } from 'ai'
 import { z } from 'zod'
 import { gatherContext } from '#commands/all/ai/_lib/gatherContext.ts'
 import { harvestFileRefs, SessionBlessings } from '#commands/all/ai/chat/lib/approvals.ts'
+import { ApprovalBlocked } from '#commands/lib/AIChatTool.ts'
 import { calendarDraftRefusal } from '#commands/lib/chat/calendarScheduling.ts'
 import { FileGrants } from '#commands/lib/chat/fileGrants.ts'
 import { LIVE_CHAT_INSTRUCTIONS } from '#commands/lib/chat/liveChats.ts'
@@ -662,6 +663,7 @@ export function createChatHost(config: typeof ConfigModule, env: Record<string, 
         try {
           prepared = await prepareApproval(toolName, raw as Record<string, unknown>, abortSignal)
         } catch (error) {
+          if (error instanceof ApprovalBlocked) return { approved: false, reason: error.message }
           if (toolName !== 'send_message') throw error
           return { approved: false, reason: sendProblem(error) }
         }

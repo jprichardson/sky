@@ -6,7 +6,7 @@
 
 import { z } from 'zod'
 import { AIChatTool } from '#commands/lib/AIChatTool.ts'
-import { Arg, Command, CommandResult, Flag } from '#commands/mod.ts'
+import { Arg, Command, CommandPlatform, CommandResult, Flag } from '#commands/mod.ts'
 import type { CommandArgs, CommandDescription, InferParams } from '#commands/mod.ts'
 import { AccountResolutionError, getThread } from '#lib/google/mod.ts'
 import truncate from '#shared/strings/truncate.ts'
@@ -99,8 +99,9 @@ export default class GoogleEmailReadTask extends Command {
       }
       const shortened = content.messages.filter((row) => row.truncated).length
       if (shortened > 0) output.log(`  ${shortened} message body/bodies shortened to fit the read limit.`)
+      const showIds = context.platform === CommandPlatform.Console && context.compositionDepth === 0
       for (const row of content.messages) {
-        output.log(`  ${row.date ?? '(no date)'}  ${row.from}`)
+        output.log(`  ${row.date ?? '(no date)'}  ${row.from}${showIds ? `  ·  message ${row.id}` : ''}`)
         output.log(`    ${truncate(row.text, 200)}`)
       }
       output.log(`  ${content.attachments.length} attachment(s) available through google:email:attachments:download.`)

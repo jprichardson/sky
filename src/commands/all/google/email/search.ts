@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import { AIChatTool } from '#commands/lib/AIChatTool.ts'
-import { Arg, Command, CommandResult, Flag } from '#commands/mod.ts'
+import { Arg, Command, CommandPlatform, CommandResult, Flag } from '#commands/mod.ts'
 import type { CommandArgs, CommandDescription, InferParams } from '#commands/mod.ts'
 import { AccountResolutionError, getThread, listThreads } from '#lib/google/mod.ts'
 import { Instant } from '#universal/dates/nbdt/mod.ts'
@@ -96,6 +96,10 @@ export default class GoogleEmailSearch extends Command {
     if (!accounts.some((account) => !account.error))
       return CommandResult.fail(accounts.map((account) => `${account.account}: ${account.error}`).join('\n'))
     const complete = accounts.every((account) => !account.error && !account.hasMore)
+    if (context.platform === CommandPlatform.Console && context.compositionDepth === 0) {
+      for (const row of threads)
+        context.output.log(`  ${row.account}  ·  thread ${row.threadId}  ·  ${row.from}  ·  ${row.subject}`)
+    }
     context.output.log(
       `Found ${threads.length} matching thread(s) across ${accounts.length} mailbox(es).${complete ? '' : ' Search coverage is incomplete; check accounts.'}`,
     )

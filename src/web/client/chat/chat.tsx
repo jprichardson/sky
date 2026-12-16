@@ -2043,8 +2043,10 @@ export function ApprovalCard({
   }
   const text = approval.lines.join('\n')
   const sendingMessage = approval.toolName === 'send_message'
+  const movingToTrash = approval.toolName === 'google_email_trash'
+  const plainText = sendingMessage || movingToTrash
   const rich =
-    raw || sendingMessage ? null : renderMarkdown(approval.toolName.startsWith('slack') ? slackToMarkdown(text) : text)
+    raw || plainText ? null : renderMarkdown(approval.toolName.startsWith('slack') ? slackToMarkdown(text) : text)
   return (
     <div className="sky-ask" data-answered={answered === undefined ? undefined : answered}>
       <div className="sky-ask-head">
@@ -2052,7 +2054,7 @@ export function ApprovalCard({
           {toolDisplayName(approval.toolName)}
         </span>
         <span>{answered === undefined ? 'needs your go' : answered ? 'allowed' : 'declined'}</span>
-        {!sendingMessage && (
+        {!plainText && (
           <span className="sky-ask-view">
             <button type="button" className="sky-ctl" data-open={!raw} onClick={() => setRaw(false)}>
               Rich
@@ -2070,8 +2072,13 @@ export function ApprovalCard({
       )}
       {onAnswer && answered === undefined && (
         <div className="sky-ask-acts">
-          <Button variant="primary" size="sm" disabled={answering} onClick={() => void answer(true)}>
-            {sendingMessage ? 'Send now' : 'Allow'}
+          <Button
+            variant={movingToTrash ? 'danger' : 'primary'}
+            size="sm"
+            disabled={answering}
+            onClick={() => void answer(true)}
+          >
+            {sendingMessage ? 'Send now' : movingToTrash ? 'Move to Trash' : 'Allow'}
           </Button>
           <Button size="sm" disabled={answering} onClick={() => void answer(false)}>
             Not now

@@ -9,8 +9,8 @@ import type { StoredTokens } from './tokens.ts'
 // ports without churn, but this module stays free of notebook concepts
 // (follows, day files) the same way calendar.ts stays free of notebook time.
 //
-// Writes here stop at labels and drafts. Reviewed sending has its own
-// account permission and request path in send.ts.
+// Writes here stop at labels and drafts. Sending and moving mail to Trash
+// have separate account permissions in send.ts and trash.ts.
 
 export const GMAIL_API_URL = 'https://gmail.googleapis.com/gmail/v1/users/me'
 
@@ -340,6 +340,8 @@ export async function modifyThread(
   threadId: string,
   options: { addLabelIds?: string[]; removeLabelIds?: string[] },
 ): Promise<void> {
+  if (options.addLabelIds?.some((id) => id.toUpperCase() === 'TRASH'))
+    throw new Error('Use google:email:trash to move mail to Trash. Label changes cannot do this.')
   await client.postJson<unknown>(`${GMAIL_API_URL}/threads/${encodeURIComponent(threadId)}/modify`, {
     addLabelIds: options.addLabelIds ?? [],
     removeLabelIds: options.removeLabelIds ?? [],

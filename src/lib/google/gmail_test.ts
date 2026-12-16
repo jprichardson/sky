@@ -339,6 +339,21 @@ test('modifyThread', async () => {
   })
 })
 
+test('label maintenance cannot move mail to Trash', async () => {
+  const calls: RecordedCall[] = []
+  const client = await clientWith([{}], calls)
+  const refused = await modifyThread(client, 'ff', { addLabelIds: ['TRASH'] }).then(
+    () => false,
+    (error) => error.message.includes('google:email:trash'),
+  )
+  assert({
+    given: 'the system Trash label passed to an ordinary label update',
+    should: 'direct the caller to the permission-checked move without writing labels',
+    actual: [refused, calls],
+    expected: [true, []],
+  })
+})
+
 test('getAttachment', async () => {
   const calls: RecordedCall[] = []
   const client = await clientWith([{ data: Buffer.from([0xfb, 0xff, 0xfe]).toString('base64url') }], calls)

@@ -20,6 +20,7 @@ export async function withGmail(
   const followDir = await mkdtemp('/tmp/sky-gmail-command-test-')
   const context = CommandContext.test({
     ...config,
+    DIR_STATE: followDir,
     DIR_STATE_FOLLOW_EMAIL_ACTIVE: `${followDir}/active`,
     DIR_STATE_FOLLOW_EMAIL_ARCHIVE: `${followDir}/archive`,
     DIR_TIME: `${followDir}/time`,

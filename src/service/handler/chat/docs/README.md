@@ -560,7 +560,8 @@ a person can see and touch:
 - **A tool call that needs a go.** The page offers every tool the terminal
   offers. Command tools use the decorator's `needsApproval`.
   The host registers `send_message` for explicit approval on every call.
-  The send review uses plain text so message content cannot format the card.
+  Both sending and [Gmail Trash](../../../../commands/all/google/email/docs/README.md) use plain text for the review
+  so message content and untrusted headers cannot format the card.
   When the model calls a gated command tool — save a Slack draft, build a
   Google Doc, create a decision — the turn holds, a card appears in the
   thread with the call as the tool describes it (its own `formatApproval`,

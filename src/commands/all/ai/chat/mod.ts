@@ -4,6 +4,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import * as p from '@clack/prompts'
 import { generateText } from 'ai'
 import colors from 'picocolors'
+import { ApprovalBlocked } from '#commands/lib/AIChatTool.ts'
 import { aiEffortFlag } from '#commands/lib/aiParams.ts'
 import { FileGrants } from '#commands/lib/chat/fileGrants.ts'
 import { READ_FILE_TOOL } from '#commands/lib/chat/fileTools.ts'
@@ -722,7 +723,12 @@ export default class AiChatTask extends Command {
         // Use task-specific formatter if available, generic fallback otherwise
         const formatter = getApprovalFormatter(toolName)
         if (formatter) {
-          await formatter(input as Record<string, unknown>, output, context)
+          try {
+            await formatter(input as Record<string, unknown>, output, context)
+          } catch (error) {
+            if (error instanceof ApprovalBlocked) return { approved: false, reason: error.message }
+            throw error
+          }
         } else {
           output.log('')
           output.log(colors.bold(`Approve ${toolDisplayName(toolName)}?`))

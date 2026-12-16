@@ -6,7 +6,7 @@ updated: 2026-12-15
 # google:email
 
 Gmail over the OAuth grant from `google:auth` (scope `gmail.modify`).
-These commands read, label, and save drafts.
+These commands read, label, save drafts and, with permission, move mail to Trash.
 They do not send mail.
 The general Google client rejects Gmail send endpoints. Native Gmail drafts and workstream reports stay draft-only.
 For a new email, [reviewed sending](../../../../../lib/writingVoice/docs/README.md#reviewed-sending)
@@ -59,6 +59,9 @@ uses a separate single request in `lib/google/send.ts`. A lost response must nev
 - `google:email:draft:new` / `google:email:draft:reply` — drafts that
   wait in Gmail for the user to send by hand. Approval-gated tools.
   Creation returns `draftId` for `google:email:draft:update`.
+- `google:email:trash` — “delete this email” moves the chosen message to Gmail Trash.
+  Supply the thread ID, exact `--account` and either `--message` or an explicit `--whole-thread`.
+  Gmail can discard drafts irreversibly, so Sky refuses any selection that includes one.
 - The inbox fetch/follow family — see the command help.
 
 Read/view timestamps use nbdt `Instant` at the Gmail boundary and retain
@@ -80,6 +83,13 @@ reasons live with the shared plumbing, in
 The inbox fetch and follow family still resolve one account strictly:
 an account picker in a top-level console call, an ambiguity error from
 service and composed calls.
+
+Moving mail to Trash is off by default for each mailbox, independently of sending and the OAuth grant.
+Settings → Connections → Google controls the same permission for CLI, chat and voice.
+Chat and voice also require approval of the selected message or conversation.
+Unlike a read, a move must stay in the named mailbox.
+Sky verifies the account and selection again after approval and checks permission immediately before the request.
+Removing the account clears the permission. Saved notebook copies and follows stay in place.
 
 Capture/follow operations still synchronize user labels across replies
 by default. System labels are never synchronized by the listing helper.

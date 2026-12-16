@@ -48,6 +48,9 @@ export function getAIChatToolOptions(target: any): AIChatToolOptions | undefined
   return target[AI_CHAT_TOOL_KEY]
 }
 
+/** A formatter can refuse an unavailable action with an explanation before asking the user. */
+export class ApprovalBlocked extends Error {}
+
 /** Type for the optional static formatApproval method on task classes */
 export type FormatApprovalFn = (
   input: Record<string, unknown>,
