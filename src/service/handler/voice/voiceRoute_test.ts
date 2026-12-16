@@ -496,6 +496,45 @@ test({ name: 'voice route - a gated tool parks until confirm_action, and only on
   })
 })
 
+test('voice confirms a Gmail list once with only the requested message numbers', async () => {
+  const { host } = hostWith()
+  const name = 'google_email_trash_batch'
+  const thread = await host.createThread('test')
+  let runs = 0
+  let selected: number[] | undefined
+  thread.tools.set(name, {
+    definition: { type: 'function', name, parameters: { type: 'object' } },
+    needsApproval: true,
+    prepareApproval: async () => ({
+      summary: '1. Atlas sale\n2. Atlas invoice\n3. Atlas offer',
+      approve: async (indices) => {
+        selected = indices
+      },
+    }),
+    run: async () => {
+      runs++
+      return 'Moved the selected emails.'
+    },
+  })
+  const app = await appWith(host)
+  const call = async (tool: string, input: unknown) => {
+    const response = await post(app, '/voice/inbox/tools', { name: tool, arguments: JSON.stringify(input) })
+    return ((await response.json()) as { output: string }).output
+  }
+  const park = async () => JSON.parse(await call(name, {})).approvalId as string
+  const missing = await call('confirm_action', { approvalId: await park() })
+  const approvalId = await park()
+  const approved = { approvalId, messageNumbers: [1, 3] }
+  await call('confirm_action', approved)
+  await call('confirm_action', approved)
+  assert({
+    given: 'a missing selection, then a spoken yes except for message two',
+    should: 'require explicit choices and approve only the first and third rows once',
+    actual: [missing.includes('Nothing moved'), selected, runs],
+    expected: [true, [0, 2], 1],
+  })
+})
+
 test({ name: 'voice route - cancel_action discards a parked call' }, async () => {
   const { host } = hostWith()
   const runs: unknown[] = []

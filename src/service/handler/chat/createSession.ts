@@ -16,6 +16,7 @@ import { harvestFileRefs, SessionBlessings } from '#commands/all/ai/chat/lib/app
 import { ApprovalBlocked } from '#commands/lib/AIChatTool.ts'
 import { calendarDraftRefusal } from '#commands/lib/chat/calendarScheduling.ts'
 import { FileGrants } from '#commands/lib/chat/fileGrants.ts'
+import { createGmailTrashBatchTool } from '#commands/lib/chat/gmailTrashBatch.ts'
 import { LIVE_CHAT_INSTRUCTIONS } from '#commands/lib/chat/liveChats.ts'
 import { createChatFileTools } from '#commands/lib/chat/localFileTools.ts'
 import { createMemoryTools } from '#commands/lib/chat/memoryTools.ts'
@@ -459,9 +460,21 @@ export function createChatHost(config: typeof ConfigModule, env: Record<string, 
       systemTimezone: context.systemNow.timezone,
     }
 
-    let messageTool: ReturnType<typeof createSendMessageTool>
-    // Both transports review persisted arguments and retain the same file grants.
-    const prepareApproval = async (toolName: string, raw: Record<string, unknown>, signal?: AbortSignal) => {
+    type ReviewTools = {
+      messageTool: ReturnType<typeof createSendMessageTool>
+      trashBatch: ReturnType<typeof createGmailTrashBatchTool>
+    }
+    let textReview: ReviewTools
+    const prepareApproval = async (
+      { messageTool, trashBatch }: ReviewTools,
+      toolName: string,
+      raw: Record<string, unknown>,
+      signal?: AbortSignal,
+    ) => {
+      if (toolName === 'google_email_trash_batch') {
+        const { lines, rows, approve } = await trashBatch.prepare(raw, signal)
+        return { card: { toolName, lines, trash: rows }, approve, revise: undefined }
+      }
       if (toolName === 'send_message') {
         const { lines, approve } = await messageTool.prepare(raw, signal)
         return { card: { toolName, lines }, approve, revise: undefined }
@@ -555,7 +568,8 @@ export function createChatHost(config: typeof ConfigModule, env: Record<string, 
         const { onExternalFiles, onAttachments, onImages } = hooks
         const unsaved = () => unsavedDrafts(hooks.writingDrafts?.list() ?? [])
         const links = hooks.writingDrafts!
-        messageTool = createSendMessageTool({
+        const trashBatch = createGmailTrashBatchTool(context)
+        const messageTool = createSendMessageTool({
           ...sending,
           store: writingDrafts,
           link: links.link,
@@ -566,10 +580,14 @@ export function createChatHost(config: typeof ConfigModule, env: Record<string, 
             return saved ? { ...saved, turn: ref.turn } : undefined
           },
         })
+        // A second voice delegation can build its tools while the first is still preparing a review.
+        // Each approval belongs to the same one-use grant store as the executor that requested it.
+        const review = { messageTool, trashBatch }
+        textReview = review
         const decision = await decisions.context(id, filedAt)
         return {
           prepareApproval: async (name, input, signal) => {
-            const prepared = await prepareApproval(name, input, signal)
+            const prepared = await prepareApproval(review, name, input, signal)
             return { summary: prepared.card.lines.join('\n'), approve: prepared.approve }
           },
           ...webChatPromptParts({
@@ -593,6 +611,7 @@ export function createChatHost(config: typeof ConfigModule, env: Record<string, 
                 })
               : {}),
             send_message: messageTool.tool,
+            google_email_trash_batch: trashBatch.tool,
             ...createWritingVoiceTools(writingDrafts, {
               source: `chat:${id}`,
               drafts: writingDraftTools(hooks, writingDrafts, unsaved),
@@ -652,6 +671,7 @@ export function createChatHost(config: typeof ConfigModule, env: Record<string, 
               isBlessed: (_toolName, key) => blessed.has(key),
             }),
             send_message: 'user-approval',
+            google_email_trash_batch: 'user-approval',
           },
         }
       },
@@ -661,14 +681,14 @@ export function createChatHost(config: typeof ConfigModule, env: Record<string, 
       approvalHandler: async ({ toolName, input: raw, abortSignal }) => {
         let prepared
         try {
-          prepared = await prepareApproval(toolName, raw as Record<string, unknown>, abortSignal)
+          prepared = await prepareApproval(textReview, toolName, raw as Record<string, unknown>, abortSignal)
         } catch (error) {
           if (error instanceof ApprovalBlocked) return { approved: false, reason: error.message }
           if (toolName !== 'send_message') throw error
           return { approved: false, reason: sendProblem(error) }
         }
         const decision = await ask(prepared.card, prepared.revise)
-        if (decision.approved) await prepared.approve()
+        if (decision.approved) await prepared.approve(decision.selected)
         return decision
       },
       autosavePath: snapshotPath(id, startTime),

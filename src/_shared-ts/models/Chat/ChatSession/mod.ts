@@ -178,7 +178,7 @@ export interface ToolHooks {
 /** An external conversation transport presents the same approval in its own UI. */
 export interface PreparedToolApproval {
   summary: string
-  approve: () => Promise<void>
+  approve: (selected?: number[]) => Promise<void>
 }
 
 /** Builds the turn's tool set. Called every turn; hosts cache discovery themselves. */

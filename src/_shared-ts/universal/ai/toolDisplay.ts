@@ -5,6 +5,7 @@ const TOOL_PRESENTATION: Readonly<Record<string, { displayName: string }>> = {
   ai_image: { displayName: 'AI Image' },
   google_agent: { displayName: 'Google Agent' },
   google_email_trash: { displayName: 'Gmail Trash' },
+  google_email_trash_batch: { displayName: 'Gmail Trash' },
   legal_review: { displayName: 'Legal Review' },
 }
 

@@ -12,6 +12,7 @@ import {
   useRef,
   useState,
 } from 'react'
+import type { TrashReviewRow } from '#commands/lib/chat/gmailTrashBatch.ts'
 import type { CalendarPreparedDraft } from '#lib/calendarScheduler/types.ts'
 import type { WritingDraftView } from '#lib/writingVoice/draftTypes.ts'
 import type { ConversationMessage } from '#shared/models/Chat/type.d.ts'
@@ -64,6 +65,7 @@ import { ContextPanel } from './context.tsx'
 import { ChatControls, TemporaryControl, type ThreadSettings } from './controls.tsx'
 import { CopyResponseButton } from './CopyResponseButton.tsx'
 import { initialEmail } from './emailRecipients.ts'
+import { GmailTrashReview } from './GmailTrashReview.tsx'
 import { ImageMarkupEditor } from './ImageMarkupEditor.tsx'
 import { LegalReviewSummary } from './legalReview.tsx'
 import { ReplyDetails } from './replyDetails.tsx'
@@ -137,6 +139,8 @@ export interface Approval {
   /** The call as the tool describes it, line by line */
   lines: string[]
   calendar?: CalendarPreparedDraft[]
+  trash?: TrashReviewRow[]
+  selected?: number[]
   revision?: number
 }
 
@@ -310,7 +314,7 @@ type Action =
   /** A delete from the first question: nothing of the thread is left but its tuning */
   | { type: 'emptied'; id: string }
   | { type: 'approval'; id: string; approval: Approval }
-  | { type: 'answered'; id: string; approvalId: string; approved: boolean; at: number }
+  | { type: 'answered'; id: string; approvalId: string; approved: boolean; at: number; selected?: number[] }
   | { type: 'sent'; id: string; content: string; files?: PendingChatFile[] }
   | { type: 'user-message'; id: string; content: string }
   | { type: 'rejected'; id: string }
@@ -499,7 +503,7 @@ function reduce(state: ThreadState, action: Action): ThreadState {
       const approvals = state.approvals.filter((a) => a.id !== action.approvalId)
       const answered =
         card && !state.answered.some((a) => a.id === card.id)
-          ? [...state.answered, { ...card, approved: action.approved, at: action.at }]
+          ? [...state.answered, { ...card, approved: action.approved, at: action.at, selected: action.selected }]
           : state.answered
       return { ...state, approvals, answered, gather: approvals.length > 0 ? WAITING : 'thinking' }
     }
@@ -964,20 +968,20 @@ export function useChat(id: string) {
   // The person's answer to a held call. The stream carries the same news
   // back; either arrival clears the card.
   const answer = useCallback(
-    async (approvalId: string, approved: boolean, revision?: number) => {
+    async (approvalId: string, approved: boolean, revision?: number, selected?: number[]) => {
       if (!state.id) return
       const id = state.id
       const response = await fetch(`/chat/${id}/approvals/${approvalId}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ approved, revision }),
+        body: JSON.stringify({ approved, revision, selected }),
       }).catch(() => null)
       if (!response?.ok) {
         const failure = await response?.json().catch(() => null)
         throw new Error(failure?.message ?? 'Could not reach Sky. Try again.')
       }
-      const body = (await response.json()) as { approved: boolean; at: number }
-      dispatch({ type: 'answered', id, approvalId, approved: body.approved, at: body.at })
+      const body = (await response.json()) as { approved: boolean; at: number; selected?: number[] }
+      dispatch({ type: 'answered', id, approvalId, approved: body.approved, at: body.at, selected: body.selected })
     },
     [state.id],
   )
@@ -1224,6 +1228,7 @@ export function useChat(id: string) {
                 type: 'answered',
                 approvalId: d.id as string,
                 approved: d.approved as boolean,
+                selected: d.selected as number[] | undefined,
                 at: d.at as number,
               })
               break
@@ -2010,7 +2015,7 @@ export function ApprovalCard({
   approval: Approval
   /** How it was answered, when it was */
   answered?: boolean
-  onAnswer?: (approved: boolean, revision?: number) => Promise<void>
+  onAnswer?: (approved: boolean, revision?: number, selected?: number[]) => Promise<void>
   chatId?: string
   onChange?: (approval: Approval) => void
   settled?: boolean
@@ -2018,6 +2023,16 @@ export function ApprovalCard({
   const [raw, setRaw] = useState(false)
   const [error, setError] = useState('')
   const [answering, setAnswering] = useState(false)
+  if (approval.trash)
+    return (
+      <GmailTrashReview
+        id={approval.id}
+        rows={approval.trash}
+        answered={answered}
+        selected={approval.selected}
+        onAnswer={onAnswer && ((approved, selected) => onAnswer(approved, undefined, selected))}
+      />
+    )
   if (approval.calendar?.length)
     return (
       <ChatCalendarDraft
@@ -2442,7 +2457,7 @@ export function ThreadColumn({
             approval={approval}
             chatId={state.id}
             onChange={chat.updateApproval}
-            onAnswer={(approved, revision) => answer(approval.id, approved, revision)}
+            onAnswer={(...args) => answer(approval.id, ...args)}
           />
         </Fragment>
       ))}
@@ -3076,7 +3091,7 @@ export function ChatMain({
                   approval={approval}
                   chatId={state.id}
                   onChange={chat.updateApproval}
-                  onAnswer={(approved, revision) => chat.answer(approval.id, approved, revision)}
+                  onAnswer={(...args) => chat.answer(approval.id, ...args)}
                 />
               </Fragment>
             ))}

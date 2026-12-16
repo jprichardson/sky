@@ -32,6 +32,7 @@ export default class GoogleEmailTrash extends Command {
     name: 'google:email:trash',
     description:
       'Move mail to Gmail Trash. “Delete this email” means move just that message to Trash. ' +
+      'For multiple individual emails use google_email_trash_batch once so the user can review them together. ' +
       'Use account, thread and message from google:email:read. Only set wholeThread instead of message for an ' +
       'explicit request to delete the entire conversation. Never use for archiving, discarding drafts or permanent deletion. ' +
       'Requires the mailbox’s Trash switch in Settings → Connections → Google and approval in chat or voice.',

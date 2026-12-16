@@ -16,6 +16,7 @@ import { Hono } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
 import { streamSSE } from 'hono/streaming'
 import { calendarDraftRefusal } from '#commands/lib/chat/calendarScheduling.ts'
+import { type TrashReviewRow, validTrashSelection } from '#commands/lib/chat/gmailTrashBatch.ts'
 import type { LiveChatAccess } from '#commands/lib/chat/liveChats.ts'
 import type { CalendarSchedulerClient } from '#lib/calendarScheduler/client.ts'
 import type { CalendarPreparedDraft } from '#lib/calendarScheduler/types.ts'
@@ -103,6 +104,7 @@ export interface ApprovalCard {
   /** The call as the tool describes it — its own formatter's lines, or the input's fields */
   lines: string[]
   calendar?: CalendarPreparedDraft[]
+  trash?: TrashReviewRow[]
   revision?: number
 }
 
@@ -113,6 +115,7 @@ export interface PendingApproval extends ApprovalCard {
 /** A call the person answered — kept with the thread so the page can show what was allowed, and where. */
 export interface AnsweredApproval extends PendingApproval {
   approved: boolean
+  selected?: number[]
   /** The thread's turn count when answered — the card sits before the reply at that index */
   at: number
 }
@@ -121,7 +124,8 @@ export interface AnsweredApproval extends PendingApproval {
  * Puts a tool call to the person and resolves with their answer — the
  * routes' half of the session's approval handler. The turn waits on it.
  */
-export type AskApproval = (card: ApprovalCard, reviseCalendar?: ReviseCalendarApproval) => Promise<ApprovalDecision>
+type CardDecision = ApprovalDecision & { selected?: number[] }
+export type AskApproval = (card: ApprovalCard, reviseCalendar?: ReviseCalendarApproval) => Promise<CardDecision>
 
 /**
  * A tool's own words as it works, as the host hears them from the
@@ -388,7 +392,7 @@ type WireEvent =
   | { type: 'plan'; plan: ChatPlan | null; queued: QueuedChatInstruction[] }
   | { type: 'tool-updated'; run: ToolRun }
   | { type: 'approval-request'; approval: PendingApproval }
-  | { type: 'approval-answered'; id: string; approved: boolean; at: number }
+  | { type: 'approval-answered'; id: string; approved: boolean; at: number; selected?: number[] }
   | { type: 'tool-call'; toolName: string; input: unknown; subject?: string }
   | { type: 'tool-started'; run: ToolRun }
   | { type: 'tool-line'; tool: string; at: number; text: string; level: 'log' | 'error' }
@@ -414,7 +418,7 @@ export interface Thread {
   pending: Map<
     string,
     PendingApproval & {
-      resolve: (decision: ApprovalDecision) => void
+      resolve: (decision: CardDecision) => void
       reviseCalendar?: ReviseCalendarApproval
       replacementInput?: Record<string, unknown>
       revising?: boolean
@@ -1658,11 +1662,12 @@ export function createChatRoutes(
       voice: voicePositions.has(id),
       plan: thread.plan.plan,
       queued: thread.plan.queue,
-      pending: [...thread.pending.values()].map(({ id: approvalId, toolName, lines, calendar, revision }) => ({
+      pending: [...thread.pending.values()].map(({ id: approvalId, toolName, lines, calendar, trash, revision }) => ({
         id: approvalId,
         toolName,
         lines,
         calendar,
+        trash,
         revision,
       })),
       answered: thread.answered,
@@ -1744,8 +1749,22 @@ export function createChatRoutes(
     const body = (await c.req.json().catch(() => null)) as {
       approved?: unknown
       revision?: unknown
+      selected?: unknown
     } | null
     if (typeof body?.approved !== 'boolean') return c.json({ message: 'expected { approved: true | false }' }, 400)
+    if (thread.pending.get(approval.id) !== approval) return c.json({ message: 'This review has ended.' }, 409)
+    let selected: number[] | undefined
+    if (approval.trash && body.approved) {
+      const origin = c.req.header('Origin')
+      if ((origin && origin !== new URL(c.req.url).origin) || c.req.header('Sec-Fetch-Site') === 'cross-site')
+        return c.json({ message: 'Review these messages in Sky to move them to Trash.' }, 403)
+      if (
+        !c.req.header('Content-Type')?.startsWith('application/json') ||
+        !validTrashSelection(approval.trash, body.selected)
+      )
+        return c.json({ message: 'Select one or more available emails from this review. Nothing moved.' }, 400)
+      selected = body.selected
+    }
     if (approval.revising || (body.approved && approval.calendar && body.revision !== approval.revision))
       return c.json({ message: 'This draft changed. Review the latest meeting details before sending.' }, 409)
     const refused =
@@ -1762,28 +1781,38 @@ export function createChatRoutes(
     // The message that asked is the last turn; the reply lands after it.
     const at = thread.session.turns.length
     const { resolve, reviseCalendar: _revise, replacementInput, revising: _revising, ...card } = approval
-    const answered = { ...card, approved, at }
+    const answered = { ...card, approved, at, selected }
     thread.answered.push(answered)
-    if (card.calendar) {
+    if (card.calendar || card.trash) {
       try {
         // Preserve the edited card before the provider can begin an external save.
         await snapshotThread(thread)
       } catch {
         thread.answered = thread.answered.filter((entry) => entry !== answered)
         thread.pending.set(approval.id, approval)
-        return c.json({ message: 'Could not retain this meeting review. Try again before sending.' }, 500)
+        return c.json(
+          {
+            message: card.trash
+              ? 'Could not save the selection. Nothing moved. Try again.'
+              : 'Could not retain this meeting review. Try again before sending.',
+          },
+          500,
+        )
       }
     }
     if (thread.pending.size === 0) thread.state = 'thinking'
     thread.updatedAt = ++tick
-    thread.sink?.({ type: 'approval-answered', id: approval.id, approved, at })
+    thread.sink?.({ type: 'approval-answered', id: approval.id, approved, at, selected })
     resolve(
       approved
         ? {
             approved: true,
-            reason: card.calendar
-              ? `User approved these exact saved meeting details. They supersede earlier scheduling text and drafts; preserve them during recovery: ${JSON.stringify(card.calendar.map(({ id, fields }) => ({ draftId: id, fields })))}`
-              : 'User approved',
+            selected,
+            reason: selected
+              ? 'User approved only the checked emails. Leave unchecked messages alone.'
+              : card.calendar
+                ? `User approved these exact saved meeting details. They supersede earlier scheduling text and drafts; preserve them during recovery: ${JSON.stringify(card.calendar.map(({ id, fields }) => ({ draftId: id, fields })))}`
+                : 'User approved',
             ...(replacementInput ? { input: replacementInput } : {}),
           }
         : {
@@ -1794,7 +1823,7 @@ export function createChatRoutes(
           },
     )
     if (refused) return c.json({ message: refused, approved: false }, 409)
-    return c.json({ id: approval.id, approved, at, waiting: thread.pending.size })
+    return c.json({ id: approval.id, approved, at, selected, waiting: thread.pending.size })
   })
 
   // What the model sees: the last rebuild's records, kept and cut, and the

@@ -87,6 +87,9 @@ service and composed calls.
 Moving mail to Trash is off by default for each mailbox, independently of sending and the OAuth grant.
 Settings → Connections → Google controls the same permission for CLI, chat and voice.
 Chat and voice also require approval of the selected message or conversation.
+For multiple messages, `google_email_trash_batch` reviews one fixed list of account, thread and message IDs.
+Chat checkboxes and spoken message numbers select from that list. The host grants exactly those rows once.
+Only individual message moves are allowed in a batch, so later replies cannot join the selection.
 Unlike a read, a move must stay in the named mailbox.
 Sky verifies the account and selection again after approval and checks permission immediately before the request.
 Removing the account clears the permission. Saved notebook copies and follows stay in place.

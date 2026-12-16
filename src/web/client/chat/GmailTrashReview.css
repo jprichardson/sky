@@ -1,0 +1,97 @@
+.sky-trash-review,
+.sky-trash-history {
+  width: 100%;
+  max-width: 72ch;
+  min-width: 0;
+  box-sizing: border-box;
+  overflow-wrap: anywhere;
+  container-type: inline-size;
+}
+
+.sky-trash-history summary {
+  color: var(--sky-text-2);
+  cursor: pointer;
+}
+
+.sky-trash-review .sky-ask-head,
+.sky-trash-review .sky-ask-acts {
+  flex-wrap: wrap;
+}
+
+.sky-trash-list {
+  max-height: min(43dvh, 30rem);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border-block: 1px solid var(--sky-border-soft);
+}
+
+.sky-trash-row,
+.sky-trash-controls {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 12px;
+}
+
+.sky-trash-controls {
+  flex-wrap: wrap;
+}
+
+.sky-trash-row {
+  padding: 12px 0;
+}
+
+.sky-trash-row .mantine-Checkbox-root {
+  flex: 1;
+  min-width: 0;
+}
+
+.sky-trash-row + .sky-trash-row {
+  border-top: 1px solid var(--sky-border-soft);
+}
+
+.sky-trash-row .mantine-Checkbox-label {
+  display: grid;
+  gap: 2px;
+  font-size: 16px;
+  line-height: 1.35;
+}
+
+.sky-trash-row .mantine-Checkbox-labelWrapper {
+  min-width: 0;
+  flex: 1;
+}
+
+.sky-trash-review .mantine-Checkbox-label:not([data-disabled]) {
+  cursor: pointer;
+}
+
+.sky-trash-meta,
+.sky-trash-row a,
+.sky-trash-note {
+  font-size: 14px;
+  line-height: 1.45;
+  color: var(--sky-text-2);
+}
+
+.sky-trash-row a {
+  color: var(--sky-accent);
+  white-space: nowrap;
+}
+
+@container (min-width: 34rem) {
+  .sky-trash-row .mantine-Checkbox-label {
+    grid-template-columns: 1fr auto;
+    column-gap: 12px;
+  }
+
+  .sky-trash-row .mantine-Checkbox-label > :not(.sky-trash-meta) {
+    grid-column: 1;
+  }
+
+  .sky-trash-row .sky-trash-meta {
+    grid-column: 2;
+    grid-row: 1 / 3;
+    align-self: center;
+  }
+}

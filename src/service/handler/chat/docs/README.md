@@ -562,11 +562,13 @@ a person can see and touch:
   The host registers `send_message` for explicit approval on every call.
   Both sending and [Gmail Trash](../../../../commands/all/google/email/docs/README.md) use plain text for the review
   so message content and untrusted headers cannot format the card.
+  For a Gmail batch the page submits the checked row indices. The server validates them against the pending card
+  and retains the approved selection in the thread. A restored card is a record of consent, never a new grant.
   When the model calls a gated command tool — save a Slack draft, build a
   Google Doc, create a decision — the turn holds, a card appears in the
   thread with the call as the tool describes it (its own `formatApproval`,
   else the input's fields), and two buttons: Allow, Not now. The answer
-  goes to `POST /chat/:id/approvals/:approvalId` `{ approved, always? }`; the turn
+  goes to `POST /chat/:id/approvals/:approvalId` with `{ approved, revision?, selected? }`. The turn
   resumes with it — an approved call runs, a declined one is reported to
   the model as declined and recorded in the story as such. The card stays
   in the thread once answered, settled (allowed or declined), before the

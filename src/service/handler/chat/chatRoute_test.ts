@@ -27,6 +27,7 @@ import { PlainDate, PlainDateTime, ZonedDateTime } from '#universal/dates/nbdt/m
 import { createTestHttpApp } from '../httpTestHelpers.ts'
 import { approvalCard } from './approvalCard.ts'
 import type { BranchPoint } from './branchPoint.ts'
+import { restoreAnsweredApprovals } from './calendarApproval.ts'
 import { createChatHost } from './createSession.ts'
 import { FILE_CHAT_REPLY, fileChatHost } from './filesTestHelpers.ts'
 import { interruptedOf } from './interrupted.ts'
@@ -1915,6 +1916,72 @@ test('chat Stop releases pending approval without executing the tool', async () 
   } finally {
     await rm(host.tmp, { recursive: true, force: true })
   }
+})
+
+test('Gmail Trash approval accepts only checked rows and restores the exact decision', async () => {
+  const host = await testHost({ invokeModel: askingModel() })
+  const create = host.createSession
+  const trash = ['a1', 'a2', 'a3'].map((message, i) => ({
+    account: 'jane@example.com',
+    thread: 'ff',
+    message,
+    subject: `Atlas ${message}`,
+    ...(i === 2 ? { problem: 'Already in Trash.' } : {}),
+  }))
+  let selected: number[] | undefined
+  host.createSession = (id, onEvent, prefs, ask, restore) =>
+    create(
+      id,
+      onEvent,
+      prefs,
+      async () => {
+        const decision = await ask({ toolName: 'google_email_trash_batch', lines: ['Review emails'], trash })
+        selected = decision.selected
+        return decision
+      },
+      restore,
+    )
+  const app = appWith(host)
+  const url = '/chat/gmail-review'
+  const stream = (await send(app, url + '/messages', { message: 'Delete spammy emails.' })).text()
+  const waiting = await until(
+    () => getJson(app, url),
+    (t) => t.pending?.length === 1,
+  )
+  const path = `${url}/approvals/${waiting.pending[0].id}`
+  const invalid = await Promise.all(
+    [undefined, [], [0, 2], [1, 1], ['1'], [3], [-1], [0.5]].map(
+      async (indices) => (await post(app, path, { approved: true, selected: indices })).status,
+    ),
+  )
+  const foreign = await app.request(path, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Origin: 'https://other.example.com' },
+    body: JSON.stringify({ approved: true, selected: [1] }),
+  })
+  const submit = () => post(app, path, { approved: true, selected: [1] })
+  const response = await submit()
+  const duplicate = await submit()
+  const event = parseSSE(await stream).find((frame) => frame.event === 'approval-answered')
+  const after = await getJson(app, url)
+  const restored = restoreAnsweredApprovals(after.answered)?.[0]
+  assert({
+    given: 'missing, empty, duplicate, disabled, invalid and cross-origin selections followed by one checked email',
+    should: 'keep the review open for valid input and retain only the actual approved selection on every channel',
+    actual: [
+      waiting.pending[0].trash,
+      invalid,
+      foreign.status,
+      response.status,
+      duplicate.status,
+      selected,
+      event?.data?.selected,
+      restored?.selected,
+      restored?.trash,
+      after.pending,
+    ],
+    expected: [trash, Array(8).fill(400), 403, 200, 404, [1], [1], [1], trash, []],
+  })
 })
 
 test({ name: 'chat route - a tool call that needs a go waits on the page and resumes with the answer' }, async () => {

@@ -156,7 +156,7 @@ export function ReplyThreadPanel({
                 approval={approval}
                 chatId={state.id}
                 onChange={chat.updateApproval}
-                onAnswer={(approved, revision) => chat.answer(approval.id, approved, revision)}
+                onAnswer={(...args) => chat.answer(approval.id, ...args)}
               />
             </Fragment>
           ))}

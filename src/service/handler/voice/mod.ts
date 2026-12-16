@@ -65,7 +65,15 @@ export const APPROVAL_TOOLS: FunctionTool[] = [
       'the user has heard what the action will do and clearly said yes. Never call it on your own judgment.',
     parameters: {
       type: 'object',
-      properties: { approvalId: { type: 'string', description: 'The approvalId of the pending action' } },
+      properties: {
+        approvalId: { type: 'string', description: 'The approvalId of the pending action' },
+        messageNumbers: {
+          type: 'array',
+          items: { type: 'integer', minimum: 1 },
+          description:
+            'Required only for a Gmail Trash batch. List the exact numbered emails the user approved, excluding any they want to keep.',
+        },
+      },
       required: ['approvalId'],
     },
   },
@@ -100,7 +108,7 @@ interface PendingApproval {
   input: Record<string, unknown>
   summary: string
   expiresAt: number
-  approve?: () => Promise<void>
+  approve?: PreparedToolApproval['approve']
   delegationId?: string
 }
 
@@ -835,7 +843,12 @@ export function createVoiceRoutes(options: VoiceRoutesOptions): Hono {
           return reply(`Cancelled — nothing was done. (${parked.summary})`)
         }
         try {
-          await parked.approve?.()
+          if (parked.tool.definition.name === 'google_email_trash_batch') {
+            const numbers = input.messageNumbers
+            if (!parked.approve || !Array.isArray(numbers) || !numbers.length || !numbers.every(Number.isSafeInteger))
+              return reply('No valid message numbers were confirmed. Nothing moved. Review the emails again.')
+            await parked.approve(numbers.map((number) => number - 1))
+          } else await parked.approve?.()
         } catch (error) {
           return reply(`Could not approve this action: ${(error as Error).message}`)
         }
@@ -873,7 +886,7 @@ export function createVoiceRoutes(options: VoiceRoutesOptions): Hono {
         const approvals = approvalsOf(id)
         const approvalId = crypto.randomUUID().slice(0, 8)
         let summary: string
-        let approve: (() => Promise<void>) | undefined
+        let approve: PreparedToolApproval['approve'] | undefined
         try {
           if (tool.prepareApproval) {
             const prepared = await tool.prepareApproval(input, lifetime.signal)
@@ -902,7 +915,10 @@ export function createVoiceRoutes(options: VoiceRoutesOptions): Hono {
             summary,
             instruction:
               'Nothing has run yet. Tell the user exactly what this will do and ask for a clear yes. ' +
-              `Only after they say yes, call ${CONFIRM_ACTION} with this approvalId; if they decline, call ${CANCEL_ACTION}.`,
+              `Only after they say yes, call ${CONFIRM_ACTION} with this approvalId; if they decline, call ${CANCEL_ACTION}.` +
+              (name === 'google_email_trash_batch'
+                ? ' Include messageNumbers with only the approved message numbers from this review.'
+                : ''),
           }),
         )
       }

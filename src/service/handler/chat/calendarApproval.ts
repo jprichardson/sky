@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { trashReviewRow } from '#commands/lib/chat/gmailTrashBatch.ts'
 import { calendarDraftIds } from '#lib/calendarScheduler/batch.ts'
 import type { CalendarSchedulerClient } from '#lib/calendarScheduler/client.ts'
 import type { CalendarPreparedDraft } from '#lib/calendarScheduler/types.ts'
@@ -39,6 +40,8 @@ export function restoreAnsweredApprovals(value: unknown): AnsweredApproval[] | u
         approved: z.boolean(),
         at: z.number().int().nonnegative(),
         revision: z.number().int().nonnegative().optional(),
+        trash: z.array(trashReviewRow).optional(),
+        selected: z.array(z.number().int().nonnegative()).optional(),
         calendar: z
           .array(
             z.object({

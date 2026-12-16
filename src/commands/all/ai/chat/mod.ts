@@ -8,6 +8,7 @@ import { ApprovalBlocked } from '#commands/lib/AIChatTool.ts'
 import { aiEffortFlag } from '#commands/lib/aiParams.ts'
 import { FileGrants } from '#commands/lib/chat/fileGrants.ts'
 import { READ_FILE_TOOL } from '#commands/lib/chat/fileTools.ts'
+import { createGmailTrashBatchTool, trashRowLabel } from '#commands/lib/chat/gmailTrashBatch.ts'
 import { createChatFileTools } from '#commands/lib/chat/localFileTools.ts'
 import { createMemoryTools } from '#commands/lib/chat/memoryTools.ts'
 import {
@@ -548,6 +549,7 @@ export default class AiChatTask extends Command {
     const { web_search, ...publicWebTools } = createWebTools()
     const webTools = { ...publicWebTools, ...(env.PERPLEXITY_API_KEY ? { web_search } : {}) }
     let messageTool: ReturnType<typeof createSendMessageTool>
+    let trashBatch: ReturnType<typeof createGmailTrashBatchTool>
     const session = new ChatSession({
       today,
       startTime,
@@ -596,6 +598,7 @@ export default class AiChatTask extends Command {
           onAttachments,
           notebook: { dir: DIR_BASE, onRead: hooks.onReadDocuments, attachmentReads: hooks.attachmentReads },
         })
+        trashBatch = createGmailTrashBatchTool(context)
         messageTool = createSendMessageTool({
           permissions: new SendPermissions(context.config.DIR_STATE),
           secrets: context.secrets,
@@ -666,6 +669,7 @@ export default class AiChatTask extends Command {
             }),
             ...notebookTools,
             send_message: messageTool.tool,
+            google_email_trash_batch: trashBatch.tool,
             ...createWritingVoiceTools(createWritingLessons(context.config), {
               source: `chat:terminal:${startTime.toString()}`,
               onQuestion: async (edit) => {
@@ -695,12 +699,33 @@ export default class AiChatTask extends Command {
               },
             }),
             send_message: 'user-approval',
+            google_email_trash_batch: 'user-approval',
           },
         }
       },
       // Everything interactive about approvals lives here — the engine
       // drives the protocol around it.
       approvalHandler: async ({ toolName, input, abortSignal }) => {
+        if (toolName === 'google_email_trash_batch') {
+          try {
+            const review = await trashBatch.prepare(input, abortSignal)
+            for (const row of review.rows) if (row.problem) output.log(row.problem)
+            output.log('Gmail permanently deletes messages after 30 days in Trash.')
+            const selected = await p.multiselect({
+              message: 'Move checked messages to Gmail Trash? Space toggles a message. Enter confirms.',
+              options: review.available.map((value) => ({ value, label: trashRowLabel(review.rows[value]!) })),
+              initialValues: review.available,
+              required: false,
+            })
+            if (p.isCancel(selected) || !selected.length)
+              return { approved: false, reason: 'User declined. Leave these messages alone.' }
+            await review.approve(selected)
+            return { approved: true, reason: 'User approved only the checked emails.' }
+          } catch (error) {
+            if (error instanceof ApprovalBlocked) return { approved: false, reason: error.message }
+            throw error
+          }
+        }
         if (toolName === 'send_message') {
           try {
             const review = await messageTool.prepare(input, abortSignal)
