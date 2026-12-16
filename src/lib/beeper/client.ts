@@ -102,7 +102,9 @@ export const BeeperChatSchema = z.object({
   isMuted: maybe(z.boolean()),
   isLowPriority: maybe(z.boolean()),
   isReadOnly: maybe(z.boolean()),
-  draft: maybe(z.object({ text: text() })),
+  merge: maybe(z.object({})),
+  draft: maybe(z.object({ text: text(), attachments: maybe(z.record(z.string(), z.unknown())) })),
+  capabilities: maybe(z.object({ reply: maybe(z.number()) })),
 })
 export type BeeperChat = z.infer<typeof BeeperChatSchema>
 
@@ -136,6 +138,7 @@ export const BeeperMessageSchema = z.object({
   isHidden: maybe(z.boolean()),
   attachments: maybe(z.array(BeeperAttachmentSchema)),
   linkedMessageID: maybe(z.string()),
+  sendStatus: maybe(z.object({ status: text() })),
 })
 export type BeeperMessage = z.infer<typeof BeeperMessageSchema>
 
@@ -170,6 +173,7 @@ export type BeeperQuery = Record<string, string | number | boolean | string[] | 
 export type BeeperClientOptions = { baseUrl?: string; fetchFn?: typeof fetch; timeoutMs?: number; clock?: () => number }
 
 export type ChatSearch = {
+  query?: string
   inbox?: 'primary' | 'low-priority' | 'archive'
   includeMuted?: boolean
   unreadOnly?: boolean
@@ -232,10 +236,41 @@ export class BeeperClient {
     })
   }
 
+  message(chatID: string, messageID: string) {
+    return this.request(
+      BeeperMessageSchema,
+      'GET',
+      `/v1/chats/${encodeURIComponent(chatID)}/messages/${encodeURIComponent(messageID)}`,
+    )
+  }
+
+  async upload(file: File) {
+    const form = new FormData()
+    form.set('file', file, file.name)
+    const { uploadID } = await this.request(z.object({ uploadID: z.string().min(1) }), 'POST', '/v1/assets/upload', {
+      form,
+      timeoutMs: DOWNLOAD_TIMEOUT_MS,
+    })
+    return { uploadID, fileName: file.name }
+  }
+
+  sendMessage(
+    chatID: string,
+    body: { text: string; replyToMessageID?: string; attachment?: { uploadID: string; fileName: string } },
+    signal?: AbortSignal,
+  ) {
+    return this.request(
+      z.object({ chatID: z.string().min(1), pendingMessageID: z.string().min(1) }),
+      'POST',
+      `/v1/chats/${encodeURIComponent(chatID)}/messages`,
+      { json: body, signal },
+    )
+  }
+
   /** Beeper accepts a new draft only into an empty composer; an empty text clears it. */
-  setDraft(chatID: string, text: string): Promise<BeeperChat> {
+  setDraft(chatID: string, text: string, attachment?: { uploadID: string; fileName: string }): Promise<BeeperChat> {
     return this.request(BeeperChatSchema, 'PATCH', `/v1/chats/${encodeURIComponent(chatID)}`, {
-      json: { draft: { text } },
+      json: { draft: { text, ...(attachment && { attachments: { [attachment.uploadID]: attachment } }) } },
     })
   }
 
@@ -258,7 +293,7 @@ export class BeeperClient {
     schema: z.ZodType<T>,
     method: string,
     route: string,
-    options: { query?: BeeperQuery; json?: unknown; timeoutMs?: number } = {},
+    options: { query?: BeeperQuery; json?: unknown; timeoutMs?: number; form?: FormData; signal?: AbortSignal } = {},
   ): Promise<T> {
     const url = new URL(route, this.baseUrl)
     for (const [key, value] of Object.entries(options.query ?? {})) {
@@ -276,8 +311,9 @@ export class BeeperClient {
           Accept: 'application/json',
           ...(options.json === undefined ? {} : { 'Content-Type': 'application/json' }),
         },
-        ...(options.json === undefined ? {} : { body: JSON.stringify(options.json) }),
-        signal: deadline.signal,
+        body: options.form ?? (options.json === undefined ? undefined : JSON.stringify(options.json)),
+        redirect: 'error',
+        signal: options.signal ? AbortSignal.any([deadline.signal, options.signal]) : deadline.signal,
       })
       text = await response.text()
     } catch {
