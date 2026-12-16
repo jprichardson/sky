@@ -1,10 +1,11 @@
 import type { AnthropicProviderOptions } from '@ai-sdk/anthropic'
+import type { CerebrasLanguageModelChatOptions } from '@ai-sdk/cerebras'
 import type { GoogleLanguageModelOptions } from '@ai-sdk/google'
 import { createOpenAI, type OpenAILanguageModelChatOptions, type OpenAIResponsesProviderOptions } from '@ai-sdk/openai'
 import { type JSONValue, type LanguageModel, wrapLanguageModel } from 'ai'
 import { createOllama } from 'ollama-ai-provider-v2'
 import { anthropic } from '#shared/ai/llm/anthropicProvider.ts'
-import { cerebras } from '#shared/ai/llm/cerebrasProvider.ts'
+import { cerebras, INKLING_2_SMALL_MODEL } from '#shared/ai/llm/cerebrasProvider.ts'
 import { gemini } from '#shared/ai/llm/geminiProvider.ts'
 import { createModelFetch } from '#shared/ai/llm/modelFetch.ts'
 import { openai } from '#shared/ai/llm/openaiProvider.ts'
@@ -76,7 +77,7 @@ interface ProviderOptionsByProvider {
   gemini: GoogleLanguageModelOptions
   ollama: Record<string, JSONValue>
   'lm-studio': Record<string, JSONValue>
-  cerebras: OpenAILanguageModelChatOptions
+  cerebras: CerebrasLanguageModelChatOptions | OpenAILanguageModelChatOptions
   subq: OpenAILanguageModelChatOptions
 }
 
@@ -293,7 +294,11 @@ export function resolveProfile(profile: ModelProfile, overrides?: ModelOverrides
   }
 
   if (Object.keys(providerOptions).length > 0) {
-    resolved.providerOptions = { [PROVIDER_OPTIONS_KEY[profile.provider]]: providerOptions }
+    const optionsKey =
+      profile.provider === 'cerebras' && profile.model === INKLING_2_SMALL_MODEL
+        ? 'cerebras'
+        : PROVIDER_OPTIONS_KEY[profile.provider]
+    resolved.providerOptions = { [optionsKey]: providerOptions }
   }
 
   return resolved

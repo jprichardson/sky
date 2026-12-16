@@ -18,11 +18,17 @@ test('Cerebras can run with an environment key on an unattended server', async (
   })
 })
 
-function recordingFetch(): { calls: { url: string; auth: string | null }[]; fetch: typeof fetch } {
-  const calls: { url: string; auth: string | null }[] = []
+function recordingFetch() {
+  const calls: { url: string; auth: string | null; body: Record<string, unknown> }[] = []
   const fetchFn = (async (input: RequestInfo | URL, init?: RequestInit) => {
-    calls.push({ url: String(input), auth: new Headers(init?.headers).get('authorization') })
-    return new Response('{}', { status: 200, headers: { 'content-type': 'application/json' } })
+    calls.push({
+      url: String(input),
+      auth: new Headers(init?.headers).get('authorization'),
+      body: JSON.parse(String(init?.body)),
+    })
+    return Response.json({
+      choices: [{ index: 0, message: { role: 'assistant', content: 'Atlas' }, finish_reason: 'stop' }],
+    })
   }) as typeof fetch
   return { calls, fetch: fetchFn }
 }
@@ -41,11 +47,7 @@ test('createCerebrasProvider builds chat models against the Cerebras host', asyn
     expected: 'cerebras.chat',
   })
 
-  try {
-    await model.doGenerate({ prompt: [{ role: 'user', content: [{ type: 'text', text: 'hi' }] }] })
-  } catch {
-    // The recorder answers `{}`; the SDK's response parsing fails after the request was made.
-  }
+  await model.doGenerate({ prompt: [{ role: 'user', content: [{ type: 'text', text: 'hi' }] }] })
   assert({
     given: 'a generate call',
     should: 'hit the chat-completions endpoint on the Cerebras host',
@@ -67,5 +69,89 @@ test('the default Cerebras profile resolves to Qwen with reasoning on', () => {
     should: 'namespace its options where the OpenAI chat model reads them',
     actual: resolved.providerOptions,
     expected: { openai: { reasoningEffort: 'high' } },
+  })
+})
+
+test('the Inkling profile preserves reasoning when continuing after a tool call', async () => {
+  const profile = 'default-cerebras-inkling-2-small'
+  const resolved = aiModelByProfile(profile, { effort: 'medium' })
+  assert({
+    given: 'the Inkling preset',
+    should: 'use the hosted context window and default to high effort',
+    actual: [resolved.contextWindow, aiModelByProfile(profile).providerOptions],
+    expected: [262_144, { cerebras: { reasoningEffort: 'high' } }],
+  })
+
+  const recorder = recordingFetch()
+  const secrets = new TestSecretsProvider({ 'cerebras/main': createSecret('csk-test-key') })
+  const model = createCerebrasProvider({ secrets, fetch: recorder.fetch }).chat(
+    (resolved.model as { modelId: string }).modelId,
+  )
+  await model.doGenerate({
+    providerOptions: resolved.providerOptions,
+    maxOutputTokens: 1_024,
+    prompt: [
+      { role: 'user', content: [{ type: 'text', text: 'Look up the project name.' }] },
+      {
+        role: 'assistant',
+        content: [
+          { type: 'reasoning', text: 'I should look up the name.' },
+          { type: 'tool-call', toolCallId: 'call-atlas', toolName: 'lookup', input: {} },
+        ],
+      },
+      {
+        role: 'tool',
+        content: [
+          {
+            type: 'tool-result',
+            toolCallId: 'call-atlas',
+            toolName: 'lookup',
+            output: { type: 'text', value: 'Atlas' },
+          },
+        ],
+      },
+    ],
+  })
+
+  const [{ auth, body }] = recorder.calls
+  const messages = body['messages'] as Array<Record<string, unknown>>
+  assert({
+    given: 'an Inkling continuation with a tool result and a per-call effort override',
+    should: 'send the Cerebras key, completion budget, effort, and assistant reasoning',
+    actual: {
+      auth,
+      model: body['model'],
+      effort: body['reasoning_effort'],
+      maxOutputTokens: body['max_completion_tokens'],
+      reasoning: messages[1]?.['reasoning'],
+    },
+    expected: {
+      auth: 'Bearer csk-test-key',
+      model: 'inkling-2-small',
+      effort: 'medium',
+      maxOutputTokens: 1_024,
+      reasoning: 'I should look up the name.',
+    },
+  })
+})
+
+test('the Inkling profile forwards both highest effort settings to Cerebras', async () => {
+  const recorder = recordingFetch()
+  const secrets = new TestSecretsProvider({ 'cerebras/main': createSecret('csk-test-key') })
+  const model = createCerebrasProvider({ secrets, fetch: recorder.fetch }).chat('inkling-2-small')
+
+  for (const effort of ['xhigh', 'max'] as const) {
+    const { providerOptions } = aiModelByProfile('default-cerebras-inkling-2-small', { effort })
+    await model.doGenerate({
+      providerOptions,
+      prompt: [{ role: 'user', content: [{ type: 'text', text: 'Reply with Atlas.' }] }],
+    })
+  }
+
+  assert({
+    given: 'Inkling requests at xhigh and max effort',
+    should: 'send both effort values even though the SDK type lists fewer levels',
+    actual: recorder.calls.map(({ body }) => body['reasoning_effort']),
+    expected: ['xhigh', 'max'],
   })
 })

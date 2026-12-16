@@ -46,8 +46,8 @@ selects the preset used to label pasted text in the terminal input.
 
 `resolveProfile` demuxes a profile's options: generic call settings hoist
 to the top level, provider-specific ones (effort, thinking) namespace under
-the key the provider's model reads (`PROVIDER_OPTIONS_KEY` — an
-OpenAI-compatible host such as Cerebras files under `openai`). Sampling
+the key the provider's model reads (`PROVIDER_OPTIONS_KEY`). Cerebras models using the OpenAI chat adapter file
+under `openai`, and Inkling 2 Small uses the dedicated adapter's `cerebras` key. Sampling
 overrides are dropped on thinking profiles because those models reject them
 with a 400.
 For Fable 5.2 and Mythos 5.2 it also asks the API to drop reasoning that no longer matches the request,
@@ -129,9 +129,9 @@ brought back after a restart sends the prompts it sent before (`ChatStore/autosa
   `sky secrets:set cerebras main`. Without a keychain entry, Sky checks `CEREBRAS_API_KEY`.
   Saving or removing any of these keys in
   Settings calls `forgetKey`, so the running service signs its next request
-  with the change; no restart needed. It is
-  the OpenAI provider pointed at `api.cerebras.ai` through `.chat()`, since
-  Cerebras serves chat completions only. Its model is wrapped in
+  with the change; no restart needed. Inkling 2 Small uses `@ai-sdk/cerebras` to preserve and replay reasoning between
+  tool calls in Cerebras's expected message format. Other Cerebras models use the OpenAI chat adapter.
+  Both adapters call `api.cerebras.ai` and wrap their models in
   `llm/singleSystemMessage.ts`: the host takes one system message, first,
   and the cache helpers split instructions into several.
 - `subq` (`llm/subqProvider.ts`) reads its key from the OS keychain entry

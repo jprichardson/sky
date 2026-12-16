@@ -47,6 +47,10 @@ export function hasCustomEffort(profile: EffortProfile): boolean {
   return rawEffortValue(profile) !== undefined && presetEffort(profile) === null
 }
 
+function isCerebrasInkling(profile: EffortProfile): boolean {
+  return profile.provider === 'cerebras' && profile.model === 'inkling-2-small'
+}
+
 /** Known API defaults, without adding an explicit option to the preset or request. */
 export function modelDefaultEffort(profile: EffortProfile): Effort | null {
   // https://developers.openai.com/api/docs/models/gpt-6.1-sol
@@ -56,6 +60,7 @@ export function modelDefaultEffort(profile: EffortProfile): Effort | null {
     return /^claude-(?:opus|haiku)-5-5(?:$|-\d{8}$)/.test(profile.model) ? 'medium' : 'high'
   if (profile.provider === 'gemini' && /^gemini-4-(?:neon|carbon|hydrogen|argon)(?:$|-)/.test(profile.model))
     return 'high'
+  if (isCerebrasInkling(profile)) return 'high'
   // https://docs.subq.ai/endpoints/chat-completions-api/#reasoning-effort
   if (requiresSubQReasoning(profile)) return 'high'
   return null
@@ -101,6 +106,8 @@ export function effortLevels(profile: EffortProfile): readonly Effort[] {
     if (/^gemini-4-(?:neon|hydrogen)(?:$|-)/.test(profile.model)) return ['low', 'medium', 'high', 'xhigh']
     if (/^gemini-4-(?:carbon|argon)(?:$|-)/.test(profile.model)) return ['low', 'medium', 'high']
   }
+  // Cerebras accepts both xhigh and max for Inkling and maps them to the same level.
+  if (isCerebrasInkling(profile)) return EFFORTS
   if (requiresSubQReasoning(profile)) return ['low', 'high', 'max']
   if (requiresOpenAIReasoning(profile)) return EFFORTS
   const current = presetEffort(profile)

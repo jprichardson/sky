@@ -1,3 +1,4 @@
+import { INKLING_2_SMALL_MODEL } from './llm/cerebrasProvider.ts'
 import { SUBQ_SAVANT_MODEL } from './llm/subqProvider.ts'
 import { defineProfile, type ModelProfile } from './models.ts'
 
@@ -139,6 +140,13 @@ export const PROFILES = {
     provider: 'cerebras',
     model: 'qwen-3.8-27b',
     contextWindow: 131_072,
+    options: { reasoningEffort: 'high' },
+  }),
+  // Cerebras Developer serves 256K tokens per request. Free Trial presets can override this to 64K.
+  'default-cerebras-inkling-2-small': defineProfile({
+    provider: 'cerebras',
+    model: INKLING_2_SMALL_MODEL,
+    contextWindow: 262_144,
     options: { reasoningEffort: 'high' },
   }),
   // SubQ Savant 1.4: 4M-token context window (shared input + output) served via Chat

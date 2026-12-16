@@ -34,6 +34,7 @@
   "dependencies": {
     "@1password/sdk": "0.5.0",
     "@ai-sdk/anthropic": "4.0.99",
+    "@ai-sdk/cerebras": "3.0.106",
     "@ai-sdk/google": "^4.0.124",
     "@ai-sdk/openai": "4.0.133",
     "@clack/core": "0.5.0",
