@@ -39,7 +39,8 @@ export class WritingVoice {
 
   async draft(input: VoiceDraftInput, signal?: AbortSignal): Promise<VoiceDraft> {
     signal?.throwIfAborted()
-    const value = DraftInputSchema.parse(input)
+    // A reply link addresses the Slack composer. The writer never needs to put it in the message.
+    const { slackReplyTo: _replyTo, ...value } = DraftInputSchema.parse(input)
     await this.store.initialize()
     const [rules, learned, priorities] = await Promise.all([
       this.store.rules(),

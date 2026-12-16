@@ -10,6 +10,7 @@ import { assert, test } from '#test'
 import { pendingDraftEdit } from './draftRetry.ts'
 import { correctedOnce, EDITED_DRAFT, ORIGINAL_DRAFT, WARM_DRAFT, writingDraftTestHost } from './draftsTestHelpers.ts'
 import { createChatRoutes, type ToolRun } from './mod.ts'
+import { slackReplyHint } from './slackReply.ts'
 
 type App = ReturnType<typeof createChatRoutes>
 const post = (app: App, url: string, body: unknown) =>
@@ -250,6 +251,60 @@ test('older writer results become editable on demand without duplicating their d
         (await read(app, '/main')).turns,
       ],
       expected: [1, undefined, [ORIGINAL_DRAFT, EDITED_DRAFT], conversation],
+    })
+  } finally {
+    await host.writingDrafts.idle()
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('a Slack reply keeps its source across adoption and revisions without putting the link into the writing prompt', async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'sky-chat-reply-source-'))
+  const link = 'https://atlas.slack.com/archives/D0JANE0001/p1739447467000123'
+  const inputs: VoiceDraftInput[] = []
+  const host = writingDraftTestHost(root, { medium: 'Slack DM', slackReplyTo: link, inputs })
+  try {
+    const app = createChatRoutes(host)
+    await send(app, 'main', 'Answer Jane on Slack.')
+    const before = await current(app)
+    await send(app, 'main', 'Make it warmer.')
+    const revised = await current(app)
+    const saved = await host.writingDrafts.require(revised.id)
+    assert({
+      given: 'an unsaved reply followed by a revision without any Slack metadata',
+      should: 'keep the source on the saved draft and away from both writing calls',
+      actual: [
+        before.input.slackReplyTo,
+        revised.revision,
+        saved.input.slackReplyTo,
+        inputs.map((input) => input.slackReplyTo),
+      ],
+      expected: [link, 2, link, [undefined, undefined]],
+    })
+
+    const text = 'Can we use these Atlas announcement quotes?'
+    const other = 'https://atlas.slack.com/archives/D0JANE0001/p1739447490000000'
+    const run: ToolRun = {
+      tool: 'slack_read_dm',
+      at: 1,
+      status: 'success',
+      started: 0,
+      lines: [],
+      output: { messages: [{ text, link }] },
+    }
+    const legacy = { ...before, input: { ...before.input, slackReplyTo: undefined, context: text, instruction: '' } }
+    const hint = (content: string, runs: ToolRun[] = []) => slackReplyHint(legacy, [{ role: 'user', content }], runs)
+    assert({
+      given: 'an older card with a link, a quote, later reads, several possible parents or a fresh request',
+      should: 'use only an identified parent, offer a choice for uncertainty and leave a fresh DM alone',
+      actual: [
+        hint(`Reply to [this question](${link}).`),
+        hint('Draft a response.', [run]),
+        hint('Reply to Jane.', [{ ...run, at: 3 }]),
+        hint(`Respond to ${link} and ${other}.`),
+        hint('Write a new DM to Jane.', [run]),
+      ],
+      expected: [link, link, 'choose', 'choose', undefined],
     })
   } finally {
     await host.writingDrafts.idle()

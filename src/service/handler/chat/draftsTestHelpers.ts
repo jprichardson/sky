@@ -37,6 +37,7 @@ export function writingDraftTestHost(
     inputs?: VoiceDraftInput[]
     medium?: string
     recipient?: string
+    slackReplyTo?: string
     /** The drafts list each turn was given, empty while the conversation has no draft. */
     briefs?: string[]
     /** What each model request held: the system prompt's parts and the conversation. */
@@ -103,7 +104,11 @@ export function writingDraftTestHost(
         instruction: direction,
         ...(currentId
           ? { draftId: currentId, draftRevision: currentRevision }
-          : { newDraft: true, meaning: ORIGINAL_DRAFT }),
+          : {
+              newDraft: true,
+              meaning: ORIGINAL_DRAFT,
+              ...(calls.slackReplyTo && { slackReplyTo: calls.slackReplyTo }),
+            }),
       }
       const call = async (input: Record<string, unknown>, toolCallId: string) => {
         report({

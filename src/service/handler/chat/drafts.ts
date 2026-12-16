@@ -19,6 +19,7 @@ import { suggestEmailAccount } from './emailAccount.ts'
 import type { Thread, ToolRun } from './mod.ts'
 import type { ReplyThreadHost } from './replyThreads.ts'
 import { registerMessageSend } from './sendMessage.ts'
+import { slackReplyHint } from './slackReply.ts'
 
 const Mutation = z.union([
   DraftMutationSchema,
@@ -81,6 +82,10 @@ function unsavedDrafts(
         meaning: (meaning ?? text).slice(0, MAX_WRITING_CHARS),
         medium: typeof input.medium === 'string' && input.medium.trim() ? input.medium.slice(0, 80) : 'Message',
         recipient: typeof input.recipient === 'string' ? input.recipient.slice(0, 300) : '',
+        slackReplyTo:
+          typeof input.slackReplyTo === 'string' && input.slackReplyTo.trim()
+            ? input.slackReplyTo.trim().slice(0, 2000)
+            : undefined,
         context: typeof input.context === 'string' ? input.context.slice(0, 40_000) : '',
       },
       text,
@@ -218,6 +223,7 @@ export function registerWritingDraftRoutes(
       const thread = await read(id)
       const drafts = (await list(thread, id)).map((draft) => ({
         ...draft,
+        input: { ...draft.input, slackReplyTo: slackReplyHint(draft, thread.session.turns, thread.runs) },
         failedEdit: pendingDraftEdit(thread.runs, draft)?.offer,
       }))
       return c.json({ drafts, focused: thread.session.focusedWritingDraft })

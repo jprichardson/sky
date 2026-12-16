@@ -46,6 +46,15 @@ export const DraftInputSchema = z.object({
   meaning: Text.max(MAX_WRITING_CHARS),
   medium: Text.max(80).default('Message'),
   recipient: z.string().max(300).default(''),
+  slackReplyTo: z
+    .string()
+    .trim()
+    .min(1)
+    .max(2000)
+    .optional()
+    .describe(
+      'For a reply to a specific Slack DM, copy the original message permalink. Use "choose" if the message is unclear. Omit for a fresh DM.',
+    ),
   context: z.string().max(40_000).default(''),
   instruction: z.string().max(4000).default(''),
 })
