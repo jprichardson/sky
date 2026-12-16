@@ -15,6 +15,7 @@ import {
 import type { TrashReviewRow } from '#commands/lib/chat/gmailTrashBatch.ts'
 import type { CalendarPreparedDraft } from '#lib/calendarScheduler/types.ts'
 import type { WritingDraftView } from '#lib/writingVoice/draftTypes.ts'
+import type { ThreadSettings } from '#service/handler/chat/mod.ts'
 import type { ConversationMessage } from '#shared/models/Chat/type.d.ts'
 import { splitChatFiles } from '#universal/ai/chatFiles.ts'
 import { splitChatImages } from '#universal/ai/chatImages.ts'
@@ -62,8 +63,9 @@ import { ChatWritingDraft, WritingDraftReply } from './chatWritingDraft.tsx'
 import { splitWritingDrafts, useWritingDrafts, writingDraftReplies, writingDraftRequest } from './chatWritingDrafts.ts'
 import { ComposerEditor, type ComposerEditorHandle } from './composerEditor.tsx'
 import { ContextPanel } from './context.tsx'
-import { ChatControls, TemporaryControl, type ThreadSettings } from './controls.tsx'
+import { ChatControls, TemporaryControl } from './controls.tsx'
 import { CopyResponseButton } from './CopyResponseButton.tsx'
+import { recordChoice, type ChatDefault } from './defaultChoice.ts'
 import { initialEmail } from './emailRecipients.ts'
 import { GmailTrashReview } from './GmailTrashReview.tsx'
 import { ImageMarkupEditor } from './ImageMarkupEditor.tsx'
@@ -250,6 +252,8 @@ export interface ThreadState {
   documents: number | null
   /** The model the thread thinks with and its reading budget; null until read from the service */
   settings: ThreadSettings | null
+  /** Only a chat started here can surface its choice after the controls lock. */
+  defaultOffer?: 'inline' | 'suggest'
   /** Moves whenever the context may have changed — a rebuild, a finished turn, a new budget; the panel re-reads on it */
   contextVersion: number
   /** Tool calls waiting for the person's go, oldest first */
@@ -355,6 +359,8 @@ type Action =
   | { type: 'ended'; id: string }
   | { type: 'lost'; id: string }
   | { type: 'settings'; id: string; settings: ThreadSettings }
+  | { type: 'accepted'; id: string; offer?: 'inline' | 'suggest' }
+  | { type: 'default'; id: string; value: ChatDefault }
 
 function clock(): string {
   const now = new Date()
@@ -714,6 +720,23 @@ function reduce(state: ThreadState, action: Action): ThreadState {
       return { ...state, phase: 'saving' }
     case 'ended':
       return { ...state, phase: 'idle' }
+    case 'accepted':
+      return {
+        ...state,
+        settings: state.settings && { ...state.settings, modelSettingsLocked: true },
+        defaultOffer: action.offer ?? state.defaultOffer,
+        contextVersion: state.contextVersion + 1,
+      }
+    case 'default':
+      return {
+        ...state,
+        defaultOffer: 'inline',
+        settings: state.settings && {
+          ...state.settings,
+          model: { ...state.settings.model, default: action.value.profile },
+          defaultEffort: action.value.effort,
+        },
+      }
     case 'settings':
       // A new budget reassembles the context on the service; its counts come back with the settings.
       return {
@@ -1194,7 +1217,9 @@ export function useChat(id: string) {
         dispatch(files.length ? { id, type: 'rejected' } : { id, type: 'failed', message: error })
         return { ok: false, error }
       }
-      dispatch({ type: 'settings', id, settings: { ...state.settings, modelSettingsLocked: true } })
+      const first = !state.settings.modelSettingsLocked && !state.inherited && !state.parent
+      const offer = first ? (recordChoice(state.settings) ? 'suggest' : 'inline') : undefined
+      dispatch({ type: 'accepted', id, offer })
       onAccepted?.()
 
       let finished = false
@@ -1357,7 +1382,7 @@ export function useChat(id: string) {
       followSummaries(id, dispatch)
       return { ok: true }
     },
-    [state.id, state.phase, state.turns.length, state.settings, state.plan],
+    [state.id, state.phase, state.turns.length, state.settings, state.plan, state.inherited, state.parent],
   )
 
   // A new chat from here: the service makes a thread that keeps this one's
@@ -1522,6 +1547,7 @@ export function useChat(id: string) {
     send,
     end,
     setModel,
+    defaultChanged: (value: ChatDefault) => dispatch({ type: 'default', id, value }),
     setEffort,
     setSaves,
     reload,

@@ -416,6 +416,11 @@ a person can see and touch:
   A chat's effort is `default` (inherit its preset) or an explicit supported level.
   The optional `ai.chatEffort` starts new chats with an override so other uses of the same preset keep their effort.
   Switching models clears the override. Returning to the starting model restores the starting effort.
+  **Make default for new chats** and Settings write `ai.roles.chat` and `ai.chatEffort` together.
+  Undo checks the current choice first so it cannot overwrite a later change in another tab.
+  The browser remembers only choices for the last five ordinary chats, counted on the first accepted message.
+  Three uses of the same alternative model or effort on the default model briefly surface the action beside the
+  collapsed picker. Temporary chats, follow-ups and branches do not count.
   Recovery, saved reopen, branches, and reply threads preserve the chat's override. Every
   turn's log entry carries one `settings` object — the model, preset,
   effective effort, and reading budget it ran under — stamped before the

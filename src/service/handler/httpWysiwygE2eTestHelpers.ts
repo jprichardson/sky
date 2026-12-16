@@ -491,6 +491,7 @@ export async function runWysiwygE2e(
     imports?: Partial<ImportRoutesOptions>
     /** A real chat host with a scripted model, for browser conversation tests. */
     chat?: (notebookBaseDir: string, userDataDir: string) => ChatRoutesOptions
+    settings?: (notebookBaseDir: string) => import('./settings/mod.ts').SettingsRoutesOptions
     /** Day start as the pages run it, scripted over the temp notebook */
     week?: (notebookBaseDir: string) => WeekCommands
   },
@@ -577,6 +578,7 @@ export async function runWysiwygE2e(
         remindersSettings: options.remindersSettings,
         now: options.now ? () => options.now! : undefined,
         ...(options.chat ? { chat: options.chat(notebookBaseDir, userDataDir) } : {}),
+        settings: options.settings?.(notebookBaseDir),
         ...(options.week ? { week: options.week(notebookBaseDir) } : {}),
       },
     )

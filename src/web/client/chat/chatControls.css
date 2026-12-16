@@ -13,12 +13,25 @@
   border-radius: 16px;
   text-align: center;
 }
+.sky-chat-controls-summary {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  max-width: 100%;
+  column-gap: 4px;
+}
+.sky-chat-controls[data-expanded='true'] .sky-chat-controls-summary {
+  width: 100%;
+}
 .sky-chat-controls-toggle {
   display: inline-flex;
   justify-content: center;
   align-items: center;
   gap: 10px;
   min-height: 40px;
+  min-width: 0;
+  max-width: 100%;
   padding: 6px 10px;
   border: 0;
   border-radius: 9px;
@@ -104,6 +117,39 @@
   border-radius: 10px;
   background: var(--sky-s2);
   font-size: 16px;
+}
+.sky-chat-model-picker {
+  min-width: 0;
+}
+.sky-chat-default {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 13px;
+  color: var(--sky-text-2);
+}
+.sky-chat-model-picker .sky-chat-default {
+  margin: 2px 0 -4px;
+}
+.sky-chat-default .sky-button {
+  min-height: 24px;
+  padding-inline: 6px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--sky-accent);
+}
+.sky-chat-model-picker .sky-chat-default .sky-button:first-child {
+  margin-left: -6px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .sky-chat-controls-summary .sky-chat-default[data-transient] {
+    animation: sky-chat-default-fade 300ms ease-in 11.7s forwards;
+  }
+}
+@keyframes sky-chat-default-fade {
+  to {
+    opacity: 0;
+  }
 }
 .sky-chat-controls-note {
   margin: -8px 0 16px;
