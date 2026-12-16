@@ -9,7 +9,7 @@ Gmail over the OAuth grant from `google:auth` (scope `gmail.modify`).
 These commands read, label, save drafts and, with permission, move mail to Trash.
 They do not send mail.
 The general Google client rejects Gmail send endpoints. Native Gmail drafts and workstream reports stay draft-only.
-For a new email, [reviewed sending](../../../../../lib/writingVoice/docs/README.md#reviewed-sending)
+For new emails and replies, [reviewed sending](../../../../../lib/writingVoice/docs/README.md#reviewed-sending)
 uses a separate single request in `lib/google/send.ts`. A lost response must never trigger a transport retry.
 
 - `google:email:inbox:view` — threads in a label as data (threadId,

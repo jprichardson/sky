@@ -7,6 +7,7 @@ import { addGmailAccount, withGmail } from '#commands/all/google/email/lib/testG
 import { slackConnection } from '#commands/all/slack/lib/agentSlack.ts'
 import { createSendMessageTool } from '#commands/lib/chat/sendMessage.ts'
 import { saveBeeperGrant } from '#lib/beeper/secrets.ts'
+import { gmailThreadUrl } from '#lib/google/gmailLinks.ts'
 import { saveAccountTokens } from '#lib/google/tokens.ts'
 import { SendPermissions } from '#lib/messaging/permissions.ts'
 import type { MessageHost } from '#lib/messaging/send.ts'
@@ -20,7 +21,7 @@ const gmail = { provider: 'gmail', email: 'jane@example.com' } as const
 const email = { kind: 'gmail', account: gmail.email, to: 'alex@example.com', subject: 'Atlas' }
 const slack = { provider: 'slack', workspace: 'https://atlas.slack.com', userId: 'U0SELF0001' } as const
 
-async function withDraft(root: string, sending: MessageHost, slackReplyTo?: string) {
+async function withDraft(root: string, sending: MessageHost, slackReplyTo?: string, request?: string) {
   const host = writingDraftTestHost(root, slackReplyTo ? { medium: 'Slack DM', slackReplyTo } : {})
   const app = createChatRoutes({ ...host, sending })
   const post = (url: string, body: unknown, headers = {}) =>
@@ -30,7 +31,7 @@ async function withDraft(root: string, sending: MessageHost, slackReplyTo?: stri
       body: JSON.stringify(body),
     })
   const response = await post('/main/messages', {
-    message: slackReplyTo ? 'Reply to Jane on Slack.' : 'Draft an email to Jane.',
+    message: request ?? (slackReplyTo ? 'Reply to Jane on Slack.' : 'Draft an email to Jane.'),
     profile: 'test-thread-model',
     contextTokens: 0,
     saves: true,
@@ -84,6 +85,147 @@ test('the email account suggestion is read-only, draft-specific and independent 
             requests,
           ],
           expected: [{ account: gmail.email }, { account: null }, 403, { account: null }, true, false, []],
+        })
+      },
+    )
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('Ghostwriter resolves the original Gmail envelope and threads both drafts and reviewed sends', async () => {
+  const root = await mkdtemp(path.join(tmpdir(), 'sky-gmail-reply-'))
+  const permissions = new SendPermissions(root)
+  const account = 'work@example.com'
+  const source = { account, threadId: 'atlas' }
+  const replyTo = { threadId: source.threadId, messageId: 'original' }
+  const subject = 'Re: Schedule'
+  const to = 'reply@example.com'
+  const destination = { kind: 'gmail', account, to, subject, replyTo, cc: ['sam@example.com'] }
+  const writes: { kind: string; threadId: string; headers: string[] }[] = []
+  let address = to
+  const message = (id: string, from: string, labelIds: string[] = []) => ({
+    id,
+    threadId: source.threadId,
+    labelIds,
+    payload: {
+      headers: [
+        { name: 'From', value: from },
+        { name: 'To', value: account },
+        { name: 'Cc', value: 'prior@example.com' },
+        { name: 'Subject', value: 'Schedule' },
+        { name: 'Message-ID', value: '<' + id + '@example.com>' },
+        ...(id === 'original' ? [{ name: 'Reply-To', value: address }] : []),
+      ],
+    },
+  })
+  try {
+    await withGmail(
+      (url, init) => {
+        if (url.pathname.endsWith('/profile')) return { emailAddress: account }
+        if (url.pathname.endsWith('/threads/atlas') && url.searchParams.get('format') === 'metadata')
+          return {
+            messages: [
+              message('prior', account, ['SENT']),
+              message('original', 'Jane Doe <jane@atlas.example>'),
+              message('own', account, ['SENT']),
+              message('draft', 'alias@example.com', ['DRAFT']),
+            ],
+          }
+        const saving = url.pathname.endsWith('/drafts')
+        if (!saving && !url.pathname.endsWith('/messages/send')) throw new Error('Unexpected request')
+        const body = JSON.parse(String(init?.body))
+        const { raw, threadId } = saving ? body.message : body
+        const headers = Buffer.from(raw, 'base64url').toString().split('\r\n\r\n')[0]!.split('\r\n')
+        writes.push({ kind: saving ? 'draft' : 'send', threadId, headers })
+        return saving ? { id: 'd1', message: { id: 'm1', threadId } } : { id: 'sent', threadId }
+      },
+      async (context) => {
+        await addGmailAccount(context, account)
+        const request =
+          'Help me draft a reply to Jane Doe on Gmail.\n\n[Original conversation](' +
+          gmailThreadUrl(account, source.threadId) +
+          ')'
+        const { current, post, route, review, prepare } = await withDraft(
+          root,
+          { permissions, secrets: context.secrets },
+          undefined,
+          request,
+        )
+        const draft = await current()
+        const lookup = () => post('/main/drafts/' + draft.id + '/email-account', { revision: draft.revision })
+        const result = await lookup()
+        assert({
+          given: 'an existing reply, two connected mailboxes and sending off',
+          should: 'use the thread mailbox and Reply-To, skip the owner and private drafts, and avoid writing',
+          actual: [
+            draft.input.gmailReplyTo,
+            await result.json(),
+            (await review(draft, destination)).status,
+            writes.length,
+          ],
+          expected: [source, { account, reply: { account, ...replyTo, subject, to } }, 400, 0],
+        })
+        const prepared = await post(route(draft), {
+          action: 'review-gmail-draft',
+          revision: draft.revision,
+          destination,
+        })
+        if (!prepared.ok) throw new Error(await prepared.text())
+        const { approvalId } = (await prepared.json()) as { approvalId: string }
+        const saved = await post(route(draft), { action: 'save-gmail-draft', approvalId })
+        const latest = await current()
+        await permissions.set({ provider: 'gmail', email: account }, true)
+        await permissions.set(gmail, true)
+        const stale = await prepare(latest, destination)
+        address = 'changed@example.com'
+        const refused = await stale.send()
+        address = to
+        const invalid: number[] = []
+        for (const patch of [
+          { to: account },
+          { account: gmail.email },
+          { subject: 'Another subject' },
+          { replyTo: { ...replyTo, messageId: 'own' } },
+          { replyTo: { ...replyTo, messageId: 'draft' } },
+          { replyTo: { ...replyTo, messageId: 'missing' } },
+          { replyTo: { ...replyTo, inReplyTo: 'injected' } },
+        ])
+          invalid.push((await review(latest, { ...destination, ...patch })).status)
+        const ready = await prepare(latest, destination)
+        const sent = await ready.send()
+        const headers = [
+          'From: ' + account,
+          'To: ' + to,
+          'Cc: sam@example.com',
+          'Subject: ' + subject,
+          'In-Reply-To: <original@example.com>',
+          'References: <prior@example.com> <original@example.com>',
+        ]
+        assert({
+          given: 'a draft, a changed sender after approval, invalid destinations and a confirmed send',
+          should: 'bind the reviewed addresses, subject, Gmail thread and RFC headers to exactly two writes',
+          actual: [
+            saved.status,
+            refused.status,
+            invalid,
+            (ready.preview as { replyTo: unknown }).replyTo,
+            sent.status,
+            writes.map(({ kind, threadId, headers }) => [kind, threadId, headers.slice(0, 6)]),
+            currentDraftVersion(await current()).deliveries?.[0]?.url,
+          ],
+          expected: [
+            200,
+            400,
+            [400, 400, 400, 400, 400, 400, 400],
+            replyTo,
+            200,
+            [
+              ['draft', 'atlas', headers],
+              ['send', 'atlas', headers],
+            ],
+            gmailThreadUrl(account, source.threadId),
+          ],
         })
       },
     )

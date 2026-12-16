@@ -38,6 +38,7 @@ export function writingDraftTestHost(
     medium?: string
     recipient?: string
     slackReplyTo?: string
+    gmailReplyTo?: VoiceDraftInput['gmailReplyTo']
     /** The drafts list each turn was given, empty while the conversation has no draft. */
     briefs?: string[]
     /** What each model request held: the system prompt's parts and the conversation. */
@@ -69,7 +70,12 @@ export function writingDraftTestHost(
   const host = replyThreadTestHost(root, {
     tools: async (hooks, thread) => {
       const unsaved = () =>
-        unsavedDraftsOf(thread.id, drafts, thread.runs, thread.started)(hooks.writingDrafts?.list() ?? [])
+        unsavedDraftsOf(
+          thread.id,
+          drafts,
+          thread.runs,
+          thread.started,
+        )(hooks.writingDrafts?.list() ?? [], hooks.context.conversation)
       const tools = createWritingVoiceTools(drafts, {
         source: 'chat:fixture',
         drafts: writingDraftTools(hooks, drafts, unsaved),
@@ -108,6 +114,7 @@ export function writingDraftTestHost(
               newDraft: true,
               meaning: ORIGINAL_DRAFT,
               ...(calls.slackReplyTo && { slackReplyTo: calls.slackReplyTo }),
+              ...(calls.gmailReplyTo && { gmailReplyTo: calls.gmailReplyTo }),
             }),
       }
       const call = async (input: Record<string, unknown>, toolCallId: string) => {

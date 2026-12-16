@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { GmailReplySource } from '#lib/messaging/email.ts'
 
 export const MAX_WRITING_CHARS = 40_000
 /** One edit of one draft: `<draft id>:<version>`. Everything Sky learns belongs to a draft's version. */
@@ -46,6 +47,9 @@ export const DraftInputSchema = z.object({
   meaning: Text.max(MAX_WRITING_CHARS),
   medium: Text.max(80).default('Message'),
   recipient: z.string().max(300).default(''),
+  gmailReplyTo: GmailReplySource.optional().describe(
+    'For a Gmail reply only. Copy account, threadId and the original message id as messageId from google_email_read.',
+  ),
   slackReplyTo: z
     .string()
     .trim()

@@ -1,17 +1,29 @@
 import { Buffer } from 'node:buffer'
 import { z } from 'zod'
 import { resolveGmailClientForNew } from '#commands/all/google/email/lib/resolveGmailClient.ts'
-import { addressLabel, emailLists, mailbox, type EmailRecipients } from '#lib/messaging/email.ts'
+import {
+  addressLabel,
+  emailLists,
+  GmailReplyId,
+  mailbox,
+  type EmailRecipients,
+  type GmailReplySource,
+} from '#lib/messaging/email.ts'
 import { SendError } from '#lib/messaging/permissions.ts'
 import type { MessageHost } from '#lib/messaging/send.ts'
 import { AccountResolutionError } from './accounts.ts'
+import type { GoogleClient } from './client.ts'
 import { renderEmailHtml } from './emailHtml.ts'
 import { createDraft, draftUrl, GMAIL_API_URL, matchesGmailAccount } from './gmail.ts'
 import { gmailThreadUrl } from './gmailLinks.ts'
 import { buildMimeMessage } from './mime.ts'
+import { gmailReply } from './reply.ts'
 
 export const EmailDestination = z.object({
   account: mailbox.optional().describe('Connected Gmail address to send from. Omit for the work account.'),
+  replyTo: GmailReplyId.optional().describe(
+    'For a reply, use the original Gmail thread and message IDs with the exact account.',
+  ),
   to: z.union([mailbox, z.array(mailbox).min(1)]).describe('One verified address or a list of To addresses.'),
   cc: z.array(mailbox).optional().describe('Visible copies.'),
   bcc: z.array(mailbox).optional().describe('Blind copies. Never include these addresses in the message body.'),
@@ -29,7 +41,13 @@ export const GmailDraftDestination = EmailDestination.extend({
   account: mailbox,
   subject: EmailDestination.shape.subject.or(z.literal('')),
 }).strict()
-export type EmailReview = EmailRecipients & { provider: 'gmail'; account: string; subject: string; text: string }
+export type EmailReview = EmailRecipients & {
+  provider: 'gmail'
+  account: string
+  subject: string
+  text: string
+  replyTo?: z.infer<typeof GmailReplyId>
+}
 
 async function mailboxClient(host: MessageHost, purpose: 'send' | 'draft', requested?: string) {
   try {
@@ -55,9 +73,10 @@ export async function reviewEmail(
   text: string,
   purpose: 'send' | 'draft' = 'send',
 ): Promise<EmailReview> {
-  const { account, to, cc, bcc, subject } = (purpose === 'send' ? EmailDestination : GmailDraftDestination).parse(
-    destination,
-  )
+  const { account, to, cc, bcc, subject, replyTo } = (
+    purpose === 'send' ? EmailDestination : GmailDraftDestination
+  ).parse(destination)
+  if (replyTo && !account) throw new SendError('Choose the Gmail account that holds this conversation.')
   const addresses = Object.values(emailLists({ to, cc, bcc }))
     .flat()
     .map((address) => address.toLowerCase())
@@ -66,10 +85,12 @@ export async function reviewEmail(
   if (!text.trim() || text.length > 40_000 || /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(text))
     throw new SendError('Check the email body. Use up to 40,000 characters without control characters.')
   const client = await mailboxClient(host, purpose, account)
+  if (replyTo) await replyHeaders(client, { replyTo, subject, to })
   if (purpose === 'send') renderEmailHtml(text, { sending: true })
   return {
     provider: 'gmail',
     account: client.email,
+    ...(replyTo && { replyTo }),
     to,
     ...(cc?.length && { cc }),
     ...(bcc?.length && { bcc }),
@@ -90,6 +111,25 @@ async function verifiedMailbox(host: MessageHost, purpose: 'send' | 'draft', acc
   }
 }
 
+export async function resolveGmailReply(host: MessageHost, source: GmailReplySource, recipient: string) {
+  const client = await verifiedMailbox(host, 'draft', source.account)
+  return (await gmailReply(client, source, recipient)).reply
+}
+
+/** A reviewed reply must still name the same sender and subject when it reaches Gmail. */
+async function replyHeaders(
+  client: GoogleClient,
+  { replyTo, subject, to }: Pick<EmailReview, 'replyTo' | 'subject' | 'to'>,
+) {
+  if (!replyTo) return
+  const { reply, inReplyTo, references } = await gmailReply(client, { account: client.email, ...replyTo })
+  if (reply.subject !== subject || reply.to.toLowerCase() !== emailLists({ to }).to[0]?.toLowerCase())
+    throw new SendError(
+      'The recipient or subject does not match the original Gmail message. Check the thread. Nothing was sent.',
+    )
+  return { inReplyTo, references }
+}
+
 function messageInput(review: EmailReview, purpose: 'send' | 'draft') {
   const { account, subject, text } = review
   const { to, cc, bcc } = emailLists(review)
@@ -106,11 +146,11 @@ function messageInput(review: EmailReview, purpose: 'send' | 'draft') {
 
 export async function saveGmailDraft(host: MessageHost, review: EmailReview, signal?: AbortSignal) {
   const client = await verifiedMailbox(host, 'draft', review.account)
-  const input = messageInput(review, 'draft')
+  const input = { ...messageInput(review, 'draft'), ...(await replyHeaders(client, review)) }
   signal?.throwIfAborted()
   try {
     // A lost response can already have created a draft in Gmail. Don't create a second copy.
-    const draft = await createDraft(client, input, { retryTransient: false })
+    const draft = await createDraft(client, input, { threadId: review.replyTo?.threadId, retryTransient: false })
     return { id: draft.id, url: draftUrl(review.account, draft.messageId) }
   } catch {
     throw new SendError(
@@ -128,7 +168,7 @@ export async function sendEmail(host: MessageHost, review: EmailReview, signal?:
   const token = await client.accessToken().catch(() => {
     throw new SendError(`Reconnect ${account} in Settings → Connections → Google. Nothing was sent.`)
   })
-  const mime = buildMimeMessage(messageInput(review, 'send'))
+  const mime = buildMimeMessage({ ...messageInput(review, 'send'), ...(await replyHeaders(client, review)) })
   const raw = Buffer.from(mime, 'utf8').toString('base64url')
   await host.permissions.require({ provider: 'gmail', email: account })
   const uncertain = new SendError(
@@ -142,7 +182,7 @@ export async function sendEmail(host: MessageHost, review: EmailReview, signal?:
       method: 'POST',
       redirect: 'error',
       headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ raw }),
+      body: JSON.stringify({ raw, threadId: review.replyTo?.threadId }),
       signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
     })
     if ([400, 401, 403, 404, 413, 429].includes(response.status))

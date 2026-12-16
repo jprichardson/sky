@@ -1,6 +1,11 @@
 import { z } from 'zod'
 
 export const mailbox = z.email().max(254)
+const gmailId = z.string().regex(/^[a-zA-Z0-9_-]{1,128}$/)
+export const GmailReplyId = z.strictObject({ threadId: gmailId, messageId: gmailId })
+export const GmailReplySource = GmailReplyId.partial({ messageId: true }).extend({ account: mailbox })
+export type GmailReplySource = z.infer<typeof GmailReplySource>
+export type GmailReply = z.infer<typeof GmailReplyId> & { account: string; to: string; subject: string }
 export const recipientFields = ['to', 'cc', 'bcc'] as const
 export type RecipientField = (typeof recipientFields)[number]
 export type EmailLists = Record<RecipientField, string[]>

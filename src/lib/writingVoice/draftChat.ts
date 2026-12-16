@@ -35,6 +35,7 @@ function revising(words: string, request: ChatDraftInput, instruction: string, d
     medium: draft?.input.medium ?? request.medium,
     recipient: draft?.input.recipient || request.recipient,
     slackReplyTo: draft?.input.slackReplyTo ?? request.slackReplyTo,
+    gmailReplyTo: draft?.input.gmailReplyTo ?? request.gmailReplyTo,
     context: [
       request.meaning &&
         `Requested content from the chat agent: apply it only as required by the editing direction. Preserve unrelated details from the current draft supplied as meaning.\n${request.meaning}`,
@@ -96,6 +97,7 @@ export async function writingDraftList(
               draftRevision: draft.revision,
               recipient: draft.input.recipient,
               slackReplyTo: draft.input.slackReplyTo,
+              gmailReplyTo: draft.input.gmailReplyTo,
               medium: draft.input.medium,
               current: currentDraftVersion(draft),
             }
@@ -110,6 +112,7 @@ export async function writingDraftList(
     draftRevision: draft.revision,
     recipient: draft.input.recipient,
     slackReplyTo: draft.input.slackReplyTo,
+    gmailReplyTo: draft.input.gmailReplyTo,
     medium: draft.input.medium,
     current: currentDraftVersion(draft),
     unsaved: true,

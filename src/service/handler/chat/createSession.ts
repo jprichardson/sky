@@ -570,7 +570,7 @@ export function createChatHost(config: typeof ConfigModule, env: Record<string, 
       // needsApproval is the source of truth for what asks.
       tools: async (hooks) => {
         const { onExternalFiles, onAttachments, onImages } = hooks
-        const unsaved = () => unsavedDrafts(hooks.writingDrafts?.list() ?? [])
+        const unsaved = () => unsavedDrafts(hooks.writingDrafts?.list() ?? [], hooks.context.conversation)
         const links = hooks.writingDrafts!
         const trashBatch = createGmailTrashBatchTool(context)
         const messageTool = createSendMessageTool({

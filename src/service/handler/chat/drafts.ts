@@ -1,6 +1,9 @@
 import type { Hono } from 'hono'
 import { z } from 'zod'
 import { gmailAccounts } from '#commands/all/google/email/lib/resolveGmailClient.ts'
+import { resolveGmailReply } from '#lib/google/send.ts'
+import { GmailReplySource } from '#lib/messaging/email.ts'
+import { SendError } from '#lib/messaging/permissions.ts'
 import type { MessageHost } from '#lib/messaging/send.ts'
 import { hash } from '#lib/outbox/files.ts'
 import { changeDraft, DraftMutationSchema, mutateWritingDraft } from '#lib/writingVoice/draftActions.ts'
@@ -13,9 +16,11 @@ import { MAX_WRITING_CHARS, WritingVoiceError } from '#lib/writingVoice/types.ts
 import { decisionModel } from '#shared/ai/decisions.ts'
 import { runWithUsageSource } from '#shared/ai/usageLog.ts'
 import { readSkyConfigFile } from '#shared/config/loader.ts'
+import type { ConversationMessage } from '#shared/models/Chat/type.d.ts'
 import { hold } from '../../activity.ts'
 import { pendingDraftEdit } from './draftRetry.ts'
 import { suggestEmailAccount } from './emailAccount.ts'
+import { gmailReplyHint } from './gmailReply.ts'
 import type { Thread, ToolRun } from './mod.ts'
 import type { ReplyThreadHost } from './replyThreads.ts'
 import { registerMessageSend } from './sendMessage.ts'
@@ -30,13 +35,15 @@ const Mutation = z.union([
 
 const EmailAccountRequest = z.strictObject({ revision: z.number().int().positive() })
 
+type DraftHistory = { runs: readonly ToolRun[]; turns: readonly ConversationMessage[]; started: string }
+
 /**
  * Drafts the owner has not worked on yet. Their words live in the chat's recorded writer output,
  * and no notebook file exists for them. The owner's first use of the frame saves the record.
  * Only a recorded successful writer output qualifies.
  */
 function unsavedDrafts(
-  thread: { runs: readonly ToolRun[]; started: string },
+  thread: DraftHistory,
   chatId: string,
   store: WritingDraftStore,
   linked: WritingDraftView[],
@@ -82,6 +89,7 @@ function unsavedDrafts(
         meaning: (meaning ?? text).slice(0, MAX_WRITING_CHARS),
         medium: typeof input.medium === 'string' && input.medium.trim() ? input.medium.slice(0, 80) : 'Message',
         recipient: typeof input.recipient === 'string' ? input.recipient.slice(0, 300) : '',
+        gmailReplyTo: GmailReplySource.safeParse(input.gmailReplyTo).data,
         slackReplyTo:
           typeof input.slackReplyTo === 'string' && input.slackReplyTo.trim()
             ? input.slackReplyTo.trim().slice(0, 2000)
@@ -96,14 +104,17 @@ function unsavedDrafts(
     draft.created = thread.started
     draft.updated = draft.created
     draft.versions[0]!.created = draft.created
-    drafts.push({ ...draft, turn, unsaved: true })
+    const view = { ...draft, turn, unsaved: true }
+    // Recover the source before adoption, including when the first edit happens in a draft discussion.
+    view.input.gmailReplyTo = gmailReplyHint(view, thread.turns, thread.runs)
+    drafts.push(view)
   }
   return drafts
 }
 
 /** A thread's drafts: the saved records it links, then the words nobody has saved yet. */
 async function threadDrafts(
-  thread: { runs: readonly ToolRun[]; started: string },
+  thread: DraftHistory,
   chatId: string,
   store: WritingDraftStore,
   links: readonly { id: string; turn: number }[],
@@ -126,9 +137,12 @@ export function unsavedDraftsOf(
   store: WritingDraftStore,
   runs: () => readonly ToolRun[],
   started: string,
-): (links: readonly { id: string; turn: number }[]) => Promise<WritingDraftView[]> {
-  return async (links) =>
-    (await threadDrafts({ runs: runs(), started }, chatId, store, links)).filter((draft) => draft.unsaved)
+): (
+  links: readonly { id: string; turn: number }[],
+  turns: readonly ConversationMessage[],
+) => Promise<WritingDraftView[]> {
+  return async (links, turns) =>
+    (await threadDrafts({ runs: runs(), turns, started }, chatId, store, links)).filter((draft) => draft.unsaved)
 }
 
 export function registerWritingDraftRoutes(
@@ -149,7 +163,7 @@ export function registerWritingDraftRoutes(
   }
   const readDrafts = (thread: Thread, id: string) =>
     threadDrafts(
-      { runs: thread.runs, started: thread.session.startTime.toString() },
+      { runs: thread.runs, turns: thread.session.turns, started: thread.session.startTime.toString() },
       id,
       store,
       thread.session.writingDraftLinks,
@@ -159,6 +173,11 @@ export function registerWritingDraftRoutes(
     for (const draft of drafts) if (!draft.unsaved) store.learn(draft.id)
     return drafts
   }
+  // A saved draft can predate the reply field. Keep its stored editing context intact for retry checks.
+  const withSource = (thread: Thread, draft: WritingDraftView): WritingDraftView => ({
+    ...draft,
+    input: { ...draft.input, gmailReplyTo: gmailReplyHint(draft, thread.session.turns, thread.runs) },
+  })
   const status = (error: unknown) =>
     error instanceof WritingVoiceError ? error.status : error instanceof z.ZodError ? 400 : 500
   const message = (error: unknown) => (error instanceof Error ? error.message : 'Sky could not save this draft.')
@@ -170,7 +189,10 @@ export function registerWritingDraftRoutes(
       (thread, id) => ({
         ...sending,
         store,
-        find: async (draftId) => (await list(thread, id)).find((entry) => entry.id === draftId),
+        find: async (draftId) => {
+          const draft = (await list(thread, id)).find((entry) => entry.id === draftId)
+          return draft && withSource(thread, draft)
+        },
         link: (draftId, turn) => thread.session.linkWritingDraft(draftId, turn),
       }),
       host,
@@ -223,7 +245,10 @@ export function registerWritingDraftRoutes(
       const thread = await read(id)
       const drafts = (await list(thread, id)).map((draft) => ({
         ...draft,
-        input: { ...draft.input, slackReplyTo: slackReplyHint(draft, thread.session.turns, thread.runs) },
+        input: {
+          ...withSource(thread, draft).input,
+          slackReplyTo: slackReplyHint(draft, thread.session.turns, thread.runs),
+        },
         failedEdit: pendingDraftEdit(thread.runs, draft)?.offer,
       }))
       return c.json({ drafts, focused: thread.session.focusedWritingDraft })
@@ -250,9 +275,25 @@ export function registerWritingDraftRoutes(
         !draft ||
         !draft.source.startsWith('chat:') ||
         draft.revision !== revision ||
-        !/mail/i.test(draft.input.medium)
+        (!draft.input.gmailReplyTo && !/mail/i.test(draft.input.medium))
       )
         return c.json({ account: null })
+      const source = gmailReplyHint(draft, thread.session.turns, thread.runs)
+      if (source) {
+        c.header('Cache-Control', 'no-store')
+        try {
+          const reply = await resolveGmailReply(sending, source, draft.input.recipient)
+          return c.json({ account: reply.account, reply })
+        } catch (error) {
+          return c.json(
+            {
+              account: source.account,
+              message: error instanceof SendError ? error.message : 'Check the original conversation in Gmail.',
+            },
+            409,
+          )
+        }
+      }
       const { withGmail } = await gmailAccounts(sending.secrets)
       if (withGmail.length <= 1) return c.json({ account: withGmail[0] ?? null })
       const account = await runWithUsageSource('me:voice', () =>
@@ -310,7 +351,12 @@ export function registerWritingDraftRoutes(
             },
             store,
             () =>
-              unsavedDraftsOf(id, store, () => thread.runs, session.startTime.toString())(session.writingDraftLinks),
+              unsavedDraftsOf(
+                id,
+                store,
+                () => thread.runs,
+                session.startTime.toString(),
+              )(session.writingDraftLinks, session.turns),
           )
           const result = await runWithUsageSource('me:voice', () =>
             tools.draft(pending.input, AbortSignal.any([stop.signal, c.req.raw.signal]), shown.input),
@@ -318,7 +364,10 @@ export function registerWritingDraftRoutes(
           pending.run.editRetried = true
           await session.snapshot()
           const draft = await store.require(result.draftId)
-          return c.json({ draft: { ...draft, turn: shown.turn }, text: currentDraftVersion(draft).text })
+          return c.json({
+            draft: withSource(thread, { ...draft, turn: shown.turn }),
+            text: currentDraftVersion(draft).text,
+          })
         } finally {
           thread.busy = false
           host.activeTurns.delete(id)
@@ -351,7 +400,7 @@ export function registerWritingDraftRoutes(
       else if (input.action !== 'adopt') draft = await mutateWritingDraft(store, draftId, input)
       store.learn(draftId, input.action === 'retry-learning')
       host.changed(thread)
-      return c.json({ draft: { ...draft, turn: ref.turn }, text: currentDraftVersion(draft).text })
+      return c.json({ draft: withSource(thread, { ...draft, turn: ref.turn }), text: currentDraftVersion(draft).text })
     } catch (error) {
       return c.json({ message: message(error) }, status(error))
     }

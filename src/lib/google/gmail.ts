@@ -72,6 +72,7 @@ export interface GmailMessage {
   date?: Date
   subject?: string
   from?: GmailAddress
+  replyTo?: GmailAddress[]
   to?: GmailAddress[]
   cc?: GmailAddress[]
   /** Only the sender's copy keeps a Bcc header, so this is mail the account sent. */
@@ -470,6 +471,7 @@ function normalizeMessage(wire: MessageWire): GmailMessage | null {
     date: wire.internalDate ? new Date(Number(wire.internalDate)) : undefined,
     subject: subject ? decodeEncodedWords(subject) : undefined,
     from: parseAddressList(headers.get('from'))[0],
+    replyTo: headers.has('reply-to') ? parseAddressList(headers.get('reply-to')) : undefined,
     to: to.length > 0 ? to : undefined,
     cc: cc.length > 0 ? cc : undefined,
     bcc: bcc.length > 0 ? bcc : undefined,

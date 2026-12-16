@@ -258,6 +258,43 @@ test('older writer results become editable on demand without duplicating their d
   }
 })
 
+test('a Gmail reply keeps its original thread across adoption and revisions', async () => {
+  const source = { account: 'owner@example.com', threadId: 'atlas' }
+  for (const gmailReplyTo of [undefined, { ...source, messageId: 'original' }]) {
+    const root = await mkdtemp(path.join(os.tmpdir(), 'sky-chat-gmail-source-'))
+    const inputs: VoiceDraftInput[] = []
+    const host = writingDraftTestHost(root, { gmailReplyTo, inputs })
+    try {
+      const app = createChatRoutes(host)
+      await send(
+        app,
+        'main',
+        gmailReplyTo
+          ? 'Reply to Jane.'
+          : 'Help me draft a reply to Jane Doe on Gmail.\n\n[Original conversation](https://mail.google.com/mail/?authuser=owner%40example.com#all/atlas)',
+      )
+      const before = await current(app)
+      await send(app, 'main', 'Make it warmer.')
+      const revised = await current(app)
+      const saved = await host.writingDrafts.require(revised.id)
+      assert({
+        given: gmailReplyTo ? 'a structured Gmail reply' : 'an older reply with the original conversation link',
+        should: 'retain the source on the draft while keeping delivery fields out of the writer',
+        actual: [
+          before.input.gmailReplyTo,
+          revised.revision,
+          saved.input.gmailReplyTo,
+          inputs.map((input) => input.gmailReplyTo),
+        ],
+        expected: [gmailReplyTo ?? source, 2, gmailReplyTo ?? source, [undefined, undefined]],
+      })
+    } finally {
+      await host.writingDrafts.idle()
+      await rm(root, { recursive: true, force: true })
+    }
+  }
+})
+
 test('a Slack reply keeps its source across adoption and revisions without putting the link into the writing prompt', async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), 'sky-chat-reply-source-'))
   const link = 'https://atlas.slack.com/archives/D0JANE0001/p1739447467000123'

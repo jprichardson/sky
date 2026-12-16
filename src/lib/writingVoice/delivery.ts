@@ -81,10 +81,22 @@ function checkUnsent(draft: WritingDraft, review: Review) {
 }
 
 // Slack drafts and real sends both pin the original Sky words, even if the provider uses different markup.
-async function prepareDraft(host: DraftSendHost, id: string, revision: number) {
+async function prepareDraft(host: DraftSendHost, id: string, revision: number, target: Destination) {
   const { store } = host
   const shown = await host.find(id)
   check(shown, revision)
+  const source = shown.input.gmailReplyTo
+  if (
+    source &&
+    target.kind === 'gmail' &&
+    target.replyTo &&
+    (source.account.toLowerCase() !== target.account?.toLowerCase() ||
+      source.threadId !== target.replyTo.threadId ||
+      (source.messageId && source.messageId !== target.replyTo.messageId))
+  )
+    throw new SendError(
+      'This reply belongs to another Gmail conversation. Reopen the original thread. Nothing was sent.',
+    )
   const text = currentDraftVersion(shown).text
   let savedId = id
   const provisional = shown.unsaved
@@ -122,7 +134,7 @@ export async function reviewProviderDraft(
   signal?: AbortSignal,
   file?: File,
 ) {
-  const { text, draftId, commit } = await prepareDraft(host, id, revision)
+  const { text, draftId, commit } = await prepareDraft(host, id, revision, target)
   const review =
     target.kind === 'beeper'
       ? await reviewBeeperMessage(host, target, text, true, file)
@@ -190,7 +202,7 @@ export async function reviewDraftSend(
   signal?: AbortSignal,
   file?: File,
 ): Promise<ReviewedSend & { draftId: () => string }> {
-  const { shown, text, draftId, commit } = await prepareDraft(host, id, revision)
+  const { shown, text, draftId, commit } = await prepareDraft(host, id, revision, target)
   const body = target.kind === 'gmail' ? emailDraftParts(text).body : text
   const { review, send: dispatch } = await reviewMessage(host, target, body, signal, file)
   checkUnsent(shown, review)

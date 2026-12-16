@@ -1,5 +1,6 @@
 import { tool } from 'ai'
 import { z } from 'zod'
+import { gmailThreadUrl } from '#lib/google/gmailLinks.ts'
 import { addressLabel } from '#lib/messaging/email.ts'
 import { SendError } from '#lib/messaging/permissions.ts'
 import { Destination, reviewMessage, type MessageHost, type ReviewedSend } from '#lib/messaging/send.ts'
@@ -22,7 +23,7 @@ export function createSendMessageTool(host: MessageHost | DraftSendHost) {
   return {
     tool: tool({
       description:
-        'Send one Slack, Beeper or Gmail message after the owner approves the exact sender, destination and message. Use replyTo for a Slack DM thread or a specific Beeper message. Only for explicit requests to send. Never retry an uncertain send. ' +
+        'Send one Slack, Beeper or Gmail message after the owner approves the exact sender, destination and message. Use replyTo for a Slack DM thread, a specific Beeper message or an existing Gmail thread. For Gmail replies, copy the account, threadId and messageId from gmailReplyTo or google_email_read. Only for explicit requests to send. Never retry an uncertain send. ' +
         (drafts
           ? 'Use the current me_voice draftId and draftRevision, including for a new message.'
           : 'Pass the exact Markdown as text, without a surrounding review quote.'),
@@ -65,7 +66,8 @@ export function createSendMessageTool(host: MessageHost | DraftSendHost) {
             ]
           : review.provider === 'gmail'
             ? [
-                `Send email to ${addressLabel(review.to)}?`,
+                `${review.replyTo ? 'Reply in Gmail' : 'Send email'} to ${addressLabel(review.to)}?`,
+                ...(review.replyTo ? [gmailThreadUrl(review.account, review.replyTo.threadId)] : []),
                 ...(review.cc?.length ? [`Cc: ${addressLabel(review.cc)}`] : []),
                 ...(review.bcc?.length ? [`Bcc: ${addressLabel(review.bcc)}`] : []),
                 `From ${review.account}`,
