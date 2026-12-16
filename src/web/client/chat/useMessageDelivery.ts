@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import type { DmRoot } from '#commands/all/slack/lib/dmReplies.ts'
+import type { SlackRoot } from '#commands/all/slack/lib/dmReplies.ts'
 import type { SlackSuggestion } from '#commands/all/slack/read/lib/targets.ts'
 import type { BeeperRecipient, BeeperReply } from '#lib/beeper/destinations.ts'
 import { addressLabel, emailDraftParts, sameRecipients } from '#lib/messaging/email.ts'
@@ -13,7 +13,9 @@ type Preview = { approvalId: string; review: Review; action: Action }
 export type Recipient = Omit<SlackSuggestion, 'kind'> & {
   kind: Exclude<Destination['kind'], 'beeper'>
   lookup?: boolean
-  thread?: DmRoot
+  thread?: SlackRoot
+  peerId?: string
+  memberIds?: string[]
 }
 type Result = { message: string; url?: string; beeperChat?: string; error?: boolean }
 type Delivery = {
@@ -146,6 +148,10 @@ export function useMessageDelivery(chatId: string, initialEmail: (draft: Writing
               : review.senderId !== sender ||
                 recipient?.thread?.url !== review.thread?.url ||
                 recipient?.thread?.excerpt !== review.thread?.excerpt ||
+                (recipient?.peerId &&
+                  (recipient.peerId !== review.targetId ||
+                    recipient.id !== (review.thread?.channel ?? review.dmChannel))) ||
+                recipient?.memberIds?.join() !== review.memberIds?.join() ||
                 (recipient?.thread && recipient.id !== review.targetId && recipient.id !== review.thread?.channel) ||
                 (destination.kind === 'self' && review.targetId !== sender) ||
                 (workspace && new URL(workspace).origin !== review.workspace))

@@ -10,7 +10,7 @@ import { saveBeeperGrant } from '#lib/beeper/secrets.ts'
 import { gmailThreadUrl } from '#lib/google/gmailLinks.ts'
 import { saveAccountTokens } from '#lib/google/tokens.ts'
 import { SendPermissions } from '#lib/messaging/permissions.ts'
-import type { MessageHost } from '#lib/messaging/send.ts'
+import { reviewMessage, type MessageHost } from '#lib/messaging/send.ts'
 import { TestSecretsProvider } from '#lib/secrets/TestSecretsProvider.ts'
 import { currentDraftVersion, type WritingDraftView } from '#lib/writingVoice/draftTypes.ts'
 import { assert, test } from '#test'
@@ -1030,7 +1030,7 @@ test('DM replies use the verified parent for selection, draft, review, send and 
         return ok({ messages: !deleted && form.get('ts') === ts && form.get('channel') === channel ? [original] : [] })
       case '/api/chat.postMessage':
         posts.push(['channel', 'thread_ts', 'reply_broadcast', 'markdown_text'].map((key) => form.get(key)))
-        return ok({ channel, ts: '1739447470.000123', message: { thread_ts: ts } })
+        return ok({ channel, ts: '1739447470.000123', message: { thread_ts: form.get('thread_ts') } })
       default:
         unexpected.push(method)
         throw new Error('Unexpected Slack call')
@@ -1044,6 +1044,12 @@ test('DM replies use the verified parent for selection, draft, review, send and 
     const known = await options({ to, link: replyTo })
     const bare = await options({ to, link: replyTo.split('?')[0] })
     const result = { senderId: slack.userId, workspace: slack.workspace, messages: [parent] }
+    assert({
+      given: 'the draft itself identifies the original DM',
+      should: 'return the verified person and parent without a directory search or a guessed user ID',
+      actual: await (await options({ link: replyTo })).json(),
+      expected: { ...result, recipient: { kind: 'dm', id: channel, peerId: to, label: 'Jane Doe' } },
+    })
     assert({
       given: 'a saved link to a child and a recent history containing a deleted message and a reply',
       should: 'resolve both to the exact parent without adopting, opening or posting, even with sending off',
@@ -1116,7 +1122,7 @@ test('DM replies use the verified parent for selection, draft, review, send and 
     })
     const tool = createSendMessageTool(sending)
     const approval = await tool.prepare({ destination, text: ORIGINAL_DRAFT })
-    const ready = await prepare(adopted, destination)
+    const ready = await prepare(adopted, { ...destination, to: channel })
     const spoof = await post(route(adopted), { ...ready.confirm, replyTo: link })
     const sent = await ready.send()
     const latest = currentDraftVersion(await current())
@@ -1137,11 +1143,165 @@ test('DM replies use the verified parent for selection, draft, review, send and 
       ],
       expected: [true, true, parent, 400, 200, 409, 409, [[channel, ts, null, ORIGINAL_DRAFT]], replyTo, []],
     })
+    const main = await reviewMessage(sending, { kind: 'dm', to: channel }, 'Separate note')
+    await main.send()
+    assert({
+      given: 'an explicit choice to send outside the original DM thread',
+      should: 'use the verified conversation without opening a new DM or setting a thread timestamp',
+      actual: [posts.at(-1), unexpected],
+      expected: [[channel, null, null, 'Separate note'], []],
+    })
   } finally {
     credentials.mockRestore()
     requests.mockRestore()
     runner.mockRestore()
     await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('Slack group and channel replies bind both composers to the original conversation', async () => {
+  for (const kind of ['group', 'channel'] as const) {
+    const root = await mkdtemp(path.join(tmpdir(), 'sky-shared-reply-'))
+    const permissions = new SendPermissions(root)
+    const sending = { permissions, secrets: new TestSecretsProvider() }
+    const group = kind === 'group'
+    const channel = group ? 'C0GROUP001' : 'G0ATLAS001'
+    const ts = '1739447467.000123'
+    const link = `${slack.workspace}/archives/${channel}/p1739447467000123`
+    const reply = `${slack.workspace}/archives/${channel}/p1739447470000123?thread_ts=${ts}&cid=${channel}`
+    const destination = { kind, to: channel, replyTo: link }
+    const label = group ? 'Group DM with Jane Doe and Pat Doe' : '#atlas'
+    const parent = { ts, user: 'U0JANE0001', text: 'Could you review the Atlas release?' }
+    const members = ['U0JANE0001', 'U0PAT00001']
+    let changed = false
+    let missing = false
+    const posts: (string | null)[][] = []
+    const drafts: string[][] = []
+    const unexpected: string[] = []
+    const credentials = spyOn(slackConnection, 'credentials').mockResolvedValue({
+      workspace: slack.workspace,
+      token: 'test',
+    })
+    const runner = spyOn(slackConnection, 'run').mockImplementation(async (args) => {
+      const ok = (value: unknown) => ({ success: true, code: 0, stdout: JSON.stringify(value), stderr: '' })
+      if (args[2] === 'list') return ok({ drafts: [] })
+      drafts.push(args.slice(5))
+      return ok({ draft: { id: 'thread', text: args.at(-1), destinations: [{ channel_id: channel, thread_ts: ts }] } })
+    })
+    const requests = spyOn(globalThis, 'fetch').mockImplementation((async (input: unknown, init?: RequestInit) => {
+      const form = init?.body as URLSearchParams
+      const method = new URL(String(input)).pathname
+      const ok = (value: object) => Response.json({ ok: true, ...value })
+      switch (method) {
+        case '/api/auth.test':
+          return ok({ user_id: slack.userId, user: 'alex', url: slack.workspace })
+        case '/api/users.info':
+          return ok({
+            user: { id: form.get('user'), real_name: form.get('user') === members[0] ? 'Jane Doe' : 'Pat Doe' },
+          })
+        case '/api/conversations.info':
+          return ok({
+            channel: group
+              ? {
+                  id: channel,
+                  is_channel: true,
+                  is_mpim: true,
+                  members: [slack.userId, changed ? 'U0NEW00001' : members[1], members[0]],
+                }
+              : { id: channel, is_group: true, name: changed ? 'renamed' : 'atlas' },
+          })
+        case '/api/conversations.replies':
+          return ok({ messages: !missing && form.get('ts') === ts && form.get('channel') === channel ? [parent] : [] })
+        case '/api/chat.postMessage':
+          posts.push(['channel', 'thread_ts', 'reply_broadcast', 'markdown_text'].map((key) => form.get(key)))
+          return ok({ channel, ts: '1739447470.000123', message: { thread_ts: form.get('thread_ts') } })
+        default:
+          unexpected.push(method)
+          throw new Error('Unexpected Slack call')
+      }
+    }) as typeof fetch)
+    try {
+      const { current, post, route, review, prepare } = await withDraft(root, sending, reply)
+      const draft = await current()
+      const options = (link: string) => post(`/main/drafts/${draft.id}/slack-replies`, { link })
+      const lookup = await (await options(reply)).json()
+      const stale = await options(link)
+      const copy = await post(route(draft), { action: 'review-slack-draft', revision: draft.revision, destination })
+      const { approvalId } = (await copy.json()) as { approvalId: string }
+      const saved = await post(route(draft), { action: 'save-slack-draft', approvalId })
+      const adopted = await current()
+      assert({
+        given: `a ${kind} reply link with sending off and an unrelated recipient name`,
+        should: 'derive the destination and parent from the link and allow only the private thread draft',
+        actual: [lookup, stale.status, saved.status, drafts, (await review(adopted, destination)).status, posts.length],
+        expected: [
+          {
+            workspace: slack.workspace,
+            senderId: slack.userId,
+            recipient: { id: channel, kind, label, ...(group && { memberIds: members }) },
+            messages: [{ channel, ts, url: link, excerpt: parent.text, fromSelf: false }],
+          },
+          400,
+          200,
+          [['--thread-ts', ts, '--', channel, ORIGINAL_DRAFT]],
+          400,
+          0,
+        ],
+      })
+      await permissions.set(slack, true)
+      const pending = await prepare(adopted, destination)
+      changed = true
+      const moved = await pending.send()
+      changed = false
+      const prior = await prepare(adopted, destination)
+      missing = true
+      const gone = await prior.send()
+      missing = false
+      assert({
+        given: `a changed ${kind}, missing root, wrong conversation type, unrelated channel or workspace`,
+        should: 'refuse the reply without posting anywhere',
+        actual: [
+          moved.status,
+          gone.status,
+          (await review(adopted, { ...destination, kind: group ? 'channel' : 'group' })).status,
+          (await review(adopted, { ...destination, replyTo: link.replace(channel, 'C0OTHER001') })).status,
+          (await review(adopted, { ...destination, replyTo: link.replace('atlas.', 'other.') })).status,
+          posts.length,
+        ],
+        expected: [400, 400, 400, 400, 400, 0],
+      })
+      const ready = await prepare(adopted, destination)
+      const sent = await ready.send()
+      const main = { kind, to: channel }
+      const separate = await reviewMessage(sending, main, 'A separate note')
+      await separate.send()
+      assert({
+        given: `an approved ${kind} thread reply and a separate top-level note`,
+        should: 'keep the same conversation, pin only the reply to the root and retain its receipt across reloads',
+        actual: [
+          sent.status,
+          currentDraftVersion(await current()).deliveries?.[0]?.url,
+          (await review(adopted, main)).status,
+          posts,
+          unexpected,
+        ],
+        expected: [
+          200,
+          reply,
+          409,
+          [
+            [channel, ts, null, ORIGINAL_DRAFT],
+            [channel, null, null, 'A separate note'],
+          ],
+          [],
+        ],
+      })
+    } finally {
+      credentials.mockRestore()
+      requests.mockRestore()
+      runner.mockRestore()
+      await rm(root, { recursive: true, force: true })
+    }
   }
 })
 

@@ -3,6 +3,7 @@ import type { Hono } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
 import { z } from 'zod'
 import { SlackDestination, SlackDraftProblem, slackReplyOptions } from '#commands/all/slack/lib/send.ts'
+import { formatSlackReadError } from '#commands/all/slack/read/lib/common.ts'
 import { createSlackMemberSearch } from '#commands/all/slack/read/lib/memberSearch.ts'
 import { slackSuggestions } from '#commands/all/slack/read/lib/targets.ts'
 import { BeeperDestination, beeperDestinations } from '#lib/beeper/destinations.ts'
@@ -40,7 +41,10 @@ const Request = z.discriminatedUnion('action', [
 ])
 
 const ReplyOptions = z.strictObject({
-  to: z.string().regex(/^[DUW][A-Z0-9]{6,}$/),
+  to: z
+    .string()
+    .regex(/^[DUW][A-Z0-9]{6,}$/)
+    .optional(),
   link: z.string().trim().min(1).max(2000).optional(),
 })
 
@@ -89,17 +93,22 @@ export function registerMessageSend(
     if ((origin && origin !== new URL(c.req.url).origin) || c.req.header('Sec-Fetch-Site') === 'cross-site')
       return c.json({ message: 'Open the draft in Sky to choose a message.' }, 403)
     if (!c.req.header('Content-Type')?.startsWith('application/json'))
-      return c.json({ message: 'Choose a Slack DM.' }, 400)
+      return c.json({ message: 'Choose a Slack conversation.' }, 400)
     try {
       const id = c.req.param('id')
       const draft = await drafts(await read(id), id).find(c.req.param('draft'))
       if (!draft) return c.json({ message: 'Draft not found.' }, 404)
-      const { to, link } = ReplyOptions.parse(await c.req.json())
+      const request = ReplyOptions.safeParse(await c.req.json().catch(() => null))
+      if (!request.success || (!request.data.to && !request.data.link))
+        return c.json({ message: 'Choose a Slack conversation or message.' }, 400)
+      const { to, link } = request.data
+      if (!to && link !== draft.input.slackReplyTo)
+        throw new SendError('The original Slack conversation changed. Reopen the draft to check the thread.')
       const result = await slackReplyOptions(to, link, c.req.raw.signal)
       return c.json(result, 200, { 'Cache-Control': 'no-store' })
     } catch (error) {
       if (error instanceof SendError) return c.json({ message: error.message }, 400)
-      return c.json({ message: 'Could not read this Slack DM. Check the connection or paste a message link.' }, 503)
+      return c.json({ message: `Could not read this Slack conversation. ${formatSlackReadError(error)}` }, 503)
     }
   })
   app.post('/:id/drafts/:draft/beeper-destinations', async (c) => {

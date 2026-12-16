@@ -5,7 +5,7 @@ import { parseThreadTarget, replyParent, resolveDmTarget } from '../read/lib/tar
 import type { SlackCredentials } from './connection.ts'
 import { requestSlackApi, SlackApiError } from './slack-api.ts'
 
-export type DmRoot = {
+export type SlackRoot = {
   channel: string
   ts: string
   url: string
@@ -14,11 +14,11 @@ export type DmRoot = {
 }
 
 const unavailable = () =>
-  new SendError('Slack could not find the original message. Choose another message or send via DM.')
+  new SendError('Slack could not find the original message. Check the thread in Slack or choose another destination.')
 const mismatch = () =>
-  new SendError('This message does not belong to the selected Slack DM. Check the person and workspace.')
+  new SendError('This message does not belong to the selected Slack conversation. Check the destination and workspace.')
 
-function preview(workspace: string, channel: string, senderId: string, row: SlackRawMessage): DmRoot {
+function preview(workspace: string, channel: string, senderId: string, row: SlackRawMessage): SlackRoot {
   const text = row.text || row.files?.[0]?.title || row.files?.[0]?.name || 'Attachment'
   const compact = text.replace(/\s+/g, ' ').trim()
   return {
@@ -45,10 +45,10 @@ function roots(payload: Record<string, unknown>) {
 }
 
 /** Never open a conversation just to populate the picker. A DM ID alone does not identify its other member. */
-async function verifyDm(
+export async function verifyDm(
   credentials: SlackCredentials,
   channel: string,
-  to: string,
+  to: string | undefined,
   senderId: string,
   signal?: AbortSignal,
 ) {
@@ -63,9 +63,10 @@ async function verifyDm(
     typeof dm.user !== 'string' ||
     !/^[UW][A-Z0-9]{6,}$/.test(dm.user) ||
     dm.user === senderId ||
-    (to !== dm.user && to !== channel)
+    (to !== undefined && to !== dm.user && to !== channel)
   )
     throw mismatch()
+  return dm.user
 }
 
 export async function recentDmRoots(credentials: SlackCredentials, senderId: string, to: string, signal?: AbortSignal) {
@@ -78,15 +79,16 @@ export async function recentDmRoots(credentials: SlackCredentials, senderId: str
 }
 
 /** Resolve a reply permalink to its parent. Never substitute the newest message in the conversation. */
-export async function readDmRoot(
+export async function readSlackReply(
   credentials: SlackCredentials,
   senderId: string,
-  to: string,
+  to: string | undefined,
   link: string,
   signal?: AbortSignal,
-): Promise<DmRoot> {
+) {
   const target = parseThreadTarget(link)
-  if (!target || !target.channelId.startsWith('D')) throw new SendError('Choose a message in a one-to-one Slack DM.')
+  if (!target || !/^[CDG][A-Z0-9]{6,}$/.test(target.channelId))
+    throw new SendError('Choose a Slack message link to reply in its thread.')
   if (target.workspace && target.workspace !== credentials.workspace) {
     if (
       !/^T[A-Z0-9]+$/.test(target.workspace) ||
@@ -95,7 +97,8 @@ export async function readDmRoot(
       throw mismatch()
   }
   const { channelId: channel } = target
-  await verifyDm(credentials, channel, to, senderId, signal)
+  const peer = channel.startsWith('D') ? await verifyDm(credentials, channel, to, senderId, signal) : undefined
+  if (!peer && to !== undefined && to !== channel) throw mismatch()
   const read = async (ts: string) => {
     const page = await requestSlackApi(credentials, 'conversations.replies', { channel, ts, limit: 1 }, signal)
     return roots(page).find((row) => row.ts === ts)
@@ -106,5 +109,5 @@ export async function readDmRoot(
     if (parent) return read(parent)
   })
   if (!row) throw unavailable()
-  return preview(credentials.workspace, channel, senderId, row)
+  return { peer, thread: preview(credentials.workspace, channel, senderId, row) }
 }

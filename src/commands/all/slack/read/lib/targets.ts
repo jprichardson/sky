@@ -199,7 +199,7 @@ async function trySlackApi(
   }
 }
 
-async function fetchBootSnapshot(
+export async function fetchBootSnapshot(
   credentials: SlackCredentials,
   signal?: AbortSignal,
 ): Promise<BootSnapshot | undefined> {

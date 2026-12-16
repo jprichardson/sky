@@ -23,7 +23,7 @@ export function createSendMessageTool(host: MessageHost | DraftSendHost) {
   return {
     tool: tool({
       description:
-        'Send one Slack, Beeper or Gmail message after the owner approves the exact sender, destination and message. Use replyTo for a Slack DM thread, a specific Beeper message or an existing Gmail thread. For Gmail replies, copy the account, threadId and messageId from gmailReplyTo or google_email_read. Only for explicit requests to send. Never retry an uncertain send. ' +
+        'Send one Slack, Beeper or Gmail message after the owner approves the exact sender, destination and message. Use replyTo for a Slack thread in a DM, group DM or channel, a specific Beeper message or an existing Gmail thread. For Gmail replies, copy the account, threadId and messageId from gmailReplyTo or google_email_read. Only for explicit requests to send. Never retry an uncertain send. ' +
         (drafts
           ? 'Use the current me_voice draftId and draftRevision, including for a new message.'
           : 'Pass the exact Markdown as text, without a surrounding review quote.'),

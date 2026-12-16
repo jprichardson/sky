@@ -3,8 +3,9 @@ import { SendError, type SendPermissions } from '#lib/messaging/permissions.ts'
 import { env } from '#shared/sys/mod.ts'
 import { createDraft, draftLink, listActiveDrafts, type SlackDraft } from '../draft/lib/drafts.ts'
 import { messageLink } from '../land/lib/links.ts'
-import { extractUserProfile, SlackTargetResolutionError } from '../read/lib/common.ts'
+import { extractUserProfile, resolveSlackUserNames, SlackTargetResolutionError } from '../read/lib/common.ts'
 import {
+  fetchBootSnapshot,
   parseChannelInput,
   parseDmInput,
   parseThreadTarget,
@@ -13,18 +14,22 @@ import {
 } from '../read/lib/targets.ts'
 import { slackConnection } from './agentSlack.ts'
 import { SlackConnectionError, type SlackCredentials } from './connection.ts'
-import { readDmRoot, recentDmRoots, type DmRoot } from './dmReplies.ts'
+import { readSlackReply, recentDmRoots, verifyDm, type SlackRoot } from './dmReplies.ts'
+import formatNameList from './formatNameList.ts'
+import { parseConversationIdentity } from './resolveNames.ts'
 import { verifySelfDm } from './selfDm.ts'
 import { requestSlackApi, SlackApiError } from './slack-api.ts'
 
 export const SlackDestination = z.object({
-  kind: z.enum(['self', 'dm', 'channel']),
+  kind: z.enum(['self', 'dm', 'group', 'channel']),
   to: z
     .string()
     .trim()
     .max(300)
     .optional()
-    .describe('Omit for self. Use a full name or Slack user/DM ID for a DM, or a #channel name or channel ID.'),
+    .describe(
+      'Omit for self. Use a full name or Slack user/DM ID for a DM, an existing conversation ID for a group DM, or a #channel name or channel ID.',
+    ),
   replyTo: z
     .string()
     .trim()
@@ -32,7 +37,7 @@ export const SlackDestination = z.object({
     .max(2000)
     .optional()
     .describe(
-      'Only for a threaded one-to-one DM reply. Copy the original Slack message link here and put the person in to. Omit for a top-level DM.',
+      'For a thread reply in a DM, group DM or channel, copy the original Slack message link here. Put the corresponding conversation ID in to. Omit for a top-level message.',
     ),
 })
 
@@ -43,7 +48,9 @@ export type SlackReview = {
   senderId: string
   sender: string
   targetId: string
-  thread?: DmRoot
+  thread?: SlackRoot
+  dmChannel?: string
+  memberIds?: string[]
   label: string
   text: string
 }
@@ -95,28 +102,67 @@ async function requirePosting(
 async function conversation(credentials: SlackCredentials, id: string, signal?: AbortSignal) {
   const result = await requestSlackApi(credentials, 'conversations.info', { channel: id }, signal)
   const channel = result.channel as Record<string, unknown> | undefined
-  if (channel?.id !== id || channel.is_archived || channel.is_mpim)
-    throw new SlackTargetResolutionError('Choose an active channel or a one-to-one DM.')
+  if (channel?.id !== id || channel.is_archived)
+    throw new SlackTargetResolutionError('Choose an active Slack conversation.')
   return channel
 }
 
-async function channelLabel(credentials: SlackCredentials, id: string, signal?: AbortSignal) {
-  if (!channelId.test(id)) throw new SlackTargetResolutionError('Choose a Slack channel.')
+async function sharedConversation(credentials: SlackCredentials, id: string, senderId: string, signal?: AbortSignal) {
+  if (!channelId.test(id)) throw new SlackTargetResolutionError('Choose an existing Slack channel or group DM.')
   const channel = await conversation(credentials, id, signal)
+  const identity = parseConversationIdentity(channel)
+  if (identity.kind === 'group') {
+    // On Grid a group DM can also have is_channel set. Its creation-time slug can omit current members.
+    const members =
+      identity.memberIds ??
+      (await fetchBootSnapshot(credentials, signal))?.mpims.find((row) => row.id === id)?.memberIds
+    if (!members?.includes(senderId) || channel.is_member === false || members.some((member) => !userId.test(member)))
+      throw new SlackTargetResolutionError(
+        'Slack could not verify the members of this group DM. Check the conversation in Slack.',
+      )
+    const memberIds = [...new Set(members)].filter((member) => member !== senderId).sort()
+    if (!memberIds.length) throw new SlackTargetResolutionError('Choose a group DM with other members.')
+    return { kind: 'group' as const, id, memberIds }
+  }
   if (channel.is_im || typeof channel.name !== 'string' || !channel.name)
     throw new SlackTargetResolutionError('Slack could not verify this channel. Check the channel name or ID.')
-  return `#${channel.name}`
+  return { kind: 'channel' as const, id, label: `#${channel.name}` }
 }
 
-/** The picker can inspect an existing DM even when the account only allows draft writes. */
-export async function slackReplyOptions(to: string, link: string | undefined, signal?: AbortSignal) {
-  if (!userId.test(to) && !dmId.test(to)) throw new SendError('Choose one Slack person before selecting a message.')
+async function sharedRecipient(credentials: SlackCredentials, id: string, senderId: string, signal?: AbortSignal) {
+  const target = await sharedConversation(credentials, id, senderId, signal)
+  if (target.kind === 'channel') return target
+  const names = await resolveSlackUserNames(credentials, target.memberIds, { signal })
+  const people = target.memberIds.map((member) => names.get(member) ?? member)
+  return { ...target, label: `Group DM with ${formatNameList(people)}` }
+}
+
+async function person(credentials: SlackCredentials, id: string, signal?: AbortSignal) {
+  const info = await requestSlackApi(credentials, 'users.info', { user: id }, signal)
+  const user = info.user as Record<string, unknown> | undefined
+  const profile = user && extractUserProfile(user)
+  if (!profile || profile.id !== id || user?.deleted)
+    throw new SlackTargetResolutionError('Slack could not verify this person. Check the user ID.')
+  return { ...profile, detail: typeof user?.name === 'string' && user.name ? `@${user.name}` : undefined }
+}
+
+/** A known permalink identifies its own destination. Only the manual DM picker needs a person first. */
+export async function slackReplyOptions(to: string | undefined, link: string | undefined, signal?: AbortSignal) {
+  if (to && !userId.test(to) && !dmId.test(to)) throw new SendError('Choose a Slack person or DM.')
   const credentials = await slackConnection.credentials()
   const { senderId, workspace } = await account(credentials, signal)
-  const messages = link
-    ? [await readDmRoot(credentials, senderId, to, link, signal)]
-    : await recentDmRoots(credentials, senderId, to, signal)
-  return { senderId, workspace, messages }
+  if (!link) {
+    if (!to) throw new SendError('Choose a Slack conversation or message.')
+    return { senderId, workspace, messages: await recentDmRoots(credentials, senderId, to, signal) }
+  }
+  const { peer, thread } = await readSlackReply(credentials, senderId, to, link, signal)
+  const result = { senderId, workspace, messages: [thread] }
+  if (to) return result
+  if (peer) {
+    const { name, detail } = await person(credentials, peer, signal)
+    return { ...result, recipient: { kind: 'dm' as const, id: thread.channel, peerId: peer, label: name, detail } }
+  }
+  return { ...result, recipient: await sharedRecipient(credentials, thread.channel, senderId, signal) }
 }
 
 /** Reads only. Even opening a DM waits until the owner has approved the identified person. */
@@ -131,12 +177,14 @@ export async function reviewSlackMessage(
     throw new SendError('Use a nonempty message up to 12,000 characters without control characters. Nothing was sent.')
   if (kind === 'self' ? destination : !destination)
     throw new SendError('Choose one Slack destination. Nothing was sent.')
-  if (replyTo !== undefined && (kind !== 'dm' || !replyTo.trim()))
-    throw new SendError('Choose a person and an original message for a threaded DM reply.')
+  if (replyTo !== undefined && (kind === 'self' || !replyTo.trim()))
+    throw new SendError('Choose a conversation and an original message for a threaded reply.')
   if (parseThreadTarget(destination))
-    throw new SendError('Choose the person as the destination and the original message under Reply in thread.')
+    throw new SendError('Choose the conversation as the destination and the original message under Reply in thread.')
   try {
-    if (kind === 'channel') {
+    if (kind === 'channel' || kind === 'group') {
+      if (kind === 'group' && !channelId.test(destination))
+        throw new SlackTargetResolutionError('Choose an existing group DM by its conversation ID.')
       const parsed = parseChannelInput(destination)
       const { credentials, channelId: targetId } = await resolveChannelTarget(destination, {
         workspace: parsed?.kind === 'id' ? parsed.workspace : undefined,
@@ -144,10 +192,16 @@ export async function reviewSlackMessage(
       })
       const target = { ...(await account(credentials, signal)), targetId }
       await requirePosting(permissions, target)
-      const label = await channelLabel(credentials, targetId, signal)
+      const recipient = await sharedRecipient(credentials, targetId, target.senderId, signal)
+      if (kind !== recipient.kind)
+        throw new SlackTargetResolutionError('The Slack conversation type changed. Check the destination again.')
+      const { label } = recipient
       if (parsed?.kind === 'name' && normalize(label.slice(1)) !== normalize(parsed.name))
         throw new SlackTargetResolutionError(`This channel is now called ${label}. Review the name and try again.`)
-      return { ...target, label, text }
+      const thread = replyTo
+        ? (await readSlackReply(credentials, target.senderId, targetId, replyTo, signal)).thread
+        : undefined
+      return { ...target, label, text, thread, memberIds: recipient.kind === 'group' ? recipient.memberIds : undefined }
     }
     const parsed = parseDmInput(kind === 'self' ? 'self' : destination)
     if (!parsed || (parsed.kind === 'names' && parsed.names.length !== 1) || (kind === 'dm' && parsed.kind === 'self'))
@@ -158,11 +212,18 @@ export async function reviewSlackMessage(
         : undefined
     const credentials = dm?.credentials ?? (await slackConnection.credentials())
     const from = await account(credentials, signal)
+    let thread: SlackRoot | undefined
     let targetId: unknown =
       parsed.kind === 'self' ? from.senderId : parsed.kind === 'userId' ? parsed.userId : undefined
     if (dm && dmId.test(dm.channelId)) {
-      const channel = await conversation(credentials, dm.channelId, signal)
-      if (channel.is_im) targetId = channel.user
+      if (replyTo) {
+        const source = await readSlackReply(credentials, from.senderId, dm.channelId, replyTo, signal)
+        targetId = source.peer
+        thread = source.thread
+      } else {
+        const channel = await conversation(credentials, dm.channelId, signal)
+        if (channel.is_im && !channel.is_mpim) targetId = channel.user
+      }
     }
     if (typeof targetId !== 'string' || !userId.test(targetId))
       throw new SlackTargetResolutionError('Choose a one-to-one DM or a Slack user ID.')
@@ -172,19 +233,13 @@ export async function reviewSlackMessage(
       if (replyTo) throw new SendError('Choose a DM with another person to reply in a thread.')
       return { ...target, label: 'Yourself', text }
     }
-    const info = await requestSlackApi(credentials, 'users.info', { user: targetId }, signal)
-    const user = info.user as Record<string, unknown> | undefined
-    const profile = user && extractUserProfile(user)
-    if (!profile || profile.id !== targetId || user?.deleted)
-      throw new SlackTargetResolutionError('Slack could not verify this person. Check the user ID.')
+    const profile = await person(credentials, targetId, signal)
     // Live reads can select a fuzzy match. Only a verified exact name or ID can address a send.
     if (parsed.kind === 'names' && !profile.aliases.some((alias) => normalize(alias) === normalize(parsed.names[0])))
       throw new SlackTargetResolutionError(`Did you mean ${profile.name} (${targetId})? Use the full name or user ID.`)
     const review = { ...target, label: profile.name, text }
-    if (!replyTo) return review
-    const thread = await readDmRoot(credentials, from.senderId, targetId, replyTo, signal)
-    if (dm && dm.channelId !== thread.channel)
-      throw new SendError('The message is in another conversation. Check the DM and choose the original message again.')
+    if (!replyTo) return { ...review, dmChannel: dm?.channelId }
+    thread ??= (await readSlackReply(credentials, from.senderId, targetId, replyTo, signal)).thread
     return { ...review, thread }
   } catch (error) {
     throw refused(error, destination || 'yourself')
@@ -202,8 +257,23 @@ async function approvedConversation(permissions: SendPermissions | 'draft', revi
     if (credentials.workspace !== workspace || (await account(credentials, signal)).senderId !== review.senderId)
       throw new SlackTargetResolutionError('The connected Slack account changed. Review the message again.')
     await requirePosting(permissions, review)
+    if (channelId.test(targetId)) {
+      const current = await sharedConversation(credentials, targetId, review.senderId, signal)
+      if (
+        current.kind === 'group'
+          ? current.memberIds.join() !== review.memberIds?.join()
+          : review.memberIds !== undefined || current.label !== label
+      )
+        throw new SlackTargetResolutionError('The Slack conversation changed. Review the destination again.')
+    }
     if (review.thread) {
-      const current = await readDmRoot(credentials, review.senderId, targetId, review.thread.url, signal)
+      const { thread: current } = await readSlackReply(
+        credentials,
+        review.senderId,
+        targetId,
+        review.thread.url,
+        signal,
+      )
       if (
         current.channel !== review.thread.channel ||
         current.ts !== review.thread.ts ||
@@ -211,6 +281,9 @@ async function approvedConversation(permissions: SendPermissions | 'draft', revi
       )
         throw new SendError('The original Slack message changed. Review the thread again before continuing.')
       channel = current.channel
+    } else if (review.dmChannel) {
+      await verifyDm(credentials, review.dmChannel, targetId, review.senderId, signal)
+      channel = review.dmChannel
     } else if (permissions !== 'draft' && targetId === review.senderId) {
       const opened = await requestSlackApi(
         credentials,
@@ -225,8 +298,6 @@ async function approvedConversation(permissions: SendPermissions | 'draft', revi
       if (!dm?.id || !dmId.test(dm.id) || (dm.user && dm.user !== targetId))
         throw new SlackTargetResolutionError('Slack could not open this DM. Check the person and try again.')
       channel = dm.id
-    } else if ((await channelLabel(credentials, targetId, signal)) !== label) {
-      throw new SlackTargetResolutionError('The channel changed. Review the destination again.')
     }
     signal?.throwIfAborted()
     return { credentials, channel }

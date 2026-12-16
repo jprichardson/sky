@@ -59,7 +59,7 @@ export const DraftVersionSchema = z.object({
             z
               .string()
               .regex(
-                /^https:\/\/(?:[a-z0-9.-]+\.slack(?:-gov)?\.com\/archives\/[CDG][A-Z0-9]+\/p\d+(?:\?thread_ts=\d+\.\d{6}&cid=D[A-Z0-9]+)?|mail\.google\.com\/mail\/\?authuser=[^&#/?\s]+#all\/[a-zA-Z0-9_-]+)$/,
+                /^https:\/\/(?:[a-z0-9.-]+\.slack(?:-gov)?\.com\/archives\/([CDG][A-Z0-9]+)\/p\d+(?:\?thread_ts=\d+\.\d{6}&cid=\1)?|mail\.google\.com\/mail\/\?authuser=[^&#/?\s]+#all\/[a-zA-Z0-9_-]+)$/,
               ),
           )
           .optional(),
