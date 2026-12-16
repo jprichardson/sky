@@ -149,6 +149,7 @@ role does not move filing.
 Subject extraction runs on it too. Opus listed fewer names while the prompt
 asked for one to three subjects; asked for every name, it offered more of the
 links the owner had filed by hand than the fast role did.
+The owner and their own company are never linked (`lib/notebook/enrich/owner.ts`).
 None of the current models accept a sampling temperature, so consistency has to
 come from the model and from what it is allowed to answer.
 

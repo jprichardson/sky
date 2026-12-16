@@ -222,6 +222,45 @@ test('proposeRel finds the names on Opus', async () => {
   })
 })
 
+test('proposeRel never offers the owner or their own company', async () => {
+  let offered: string[] = []
+  const proposal = await proposeRel(
+    { body: 'Jane Doe and Alex Poe planned how Atlas will work with Beacon.', to: '#launch' },
+    { mediums: ['slack'] },
+    {
+      buildIndex: async () => ({
+        candidates: ['Jane Doe', 'Alex Poe', 'Atlas', 'Beacon'].map((ref) => ({
+          ref,
+          kind: ref.includes(' ') ? 'person' : 'org',
+          norm: ref.toLowerCase(),
+        })),
+        canResolve: () => true,
+      }),
+      fetchScores: async () => new Map(),
+      // Earlier captures carry the link too; history must not bring it back.
+      loadCorpus: async () => ({
+        records: [
+          { path: 'a.md', date: '2031-03-01', medium: 'slack', to: '#launch', tags: [], rel: ['Atlas'], body: '' },
+        ],
+      }),
+      extract: async () => ({
+        subjects: { people: ['Jane Doe', 'Alex Poe'], orgs: ['Atlas', 'Beacon'], projects: [], places: [] },
+      }),
+      select: async (request: { candidates: { ref: string }[] }) => {
+        offered = request.candidates.map((candidate) => candidate.ref)
+        return { rel: offered }
+      },
+      owner: async () => new Set(['jane doe', 'atlas']),
+    } as never,
+  )
+  assert({
+    given: 'a conversation about the owner, their company, a colleague and another company',
+    should: 'offer and link only the colleague and the other company',
+    actual: { offered, rel: proposal.rel },
+    expected: { offered: ['Alex Poe', 'Beacon'], rel: ['Alex Poe', 'Beacon'] },
+  })
+})
+
 test('proposeRel offers the namesake on the records the text was read with, not the top score', async () => {
   const namesakes = ['Michael Torres', 'Michael Vance']
   let offered: string[] = []

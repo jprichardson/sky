@@ -87,6 +87,9 @@ From the same video write-ups the fast role got more than half its tags wrong: i
 so a recording imported years later was filed under products that did not exist when it was made.
 Stating the recording date in the prompt changed nothing; changing the model did.
 
+The owner and their own company are never linked, whichever step names them (`lib/notebook/enrich/owner.ts`).
+Most of a notebook is about both, so that link finds nothing.
+
 **The speaker is the conversation.** The enrichment stack keys its history
 prior on one identity per record: the Slack channel, the email
 counterparty, a meeting's `who:`, a recap's `app:`. A video keys on

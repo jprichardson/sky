@@ -6,7 +6,9 @@ import type { OutputHandler } from '#commands/lib/output/OutputHandler.ts'
 import type { Prompter } from '#commands/lib/prompt/Prompter.ts'
 import { Command, CommandResult, Flag } from '#commands/mod.ts'
 import type { CommandArgs, CommandDescription, InferParams } from '#commands/mod.ts'
-import { DIR_OUTPUT } from '#config'
+import { DIR_OUTPUT, DIR_PEOPLE, DIR_PEOPLE_OLD, FILE_ABOUT_ME } from '#config'
+import { ownerExclusionSet } from '#lib/notebook/enrich/owner.ts'
+import { excludeParties } from '#lib/notebook/enrich/parties.ts'
 import { openEditor } from '#lib/shell/openEditor.ts'
 import { logAIError } from '#shared/ai/errorLog.ts'
 import { extractJson } from '#shared/ai/extractJson.ts'
@@ -561,7 +563,10 @@ export default class AudioTranscriptCleanTask extends Command {
 
     // Display extracted people, and the spellings the text owed them
     const whoNames = who.map((person) => person.name)
-    const relNames = rel.map((person) => person.name)
+    const relNames = excludeParties(
+      rel.map((person) => person.name),
+      await ownerExclusionSet({ FILE_ABOUT_ME, DIR_PEOPLE, DIR_PEOPLE_OLD }),
+    )
     if (whoNames.length > 0) {
       output.log(colors.cyan(`Participants (who): `) + whoNames.join(', '))
     }

@@ -1,10 +1,12 @@
 import { generateText, Output } from 'ai'
 import { z } from 'zod'
+import { DIR_PEOPLE, DIR_PEOPLE_OLD, FILE_ABOUT_ME } from '#config'
 import { matchPlace, type PlaceMatch } from '#lib/places/catalog.ts'
 import { ensurePlaceRef } from '#lib/places/geography.ts'
 import { aiModelFor, OPUS } from '#shared/ai/models.ts'
 import { loadMessageCorpus, relHistoryFor } from './corpus.ts'
 import { type ExtractedSubjects, extractSubjects, MAX_TRANSCRIPT_CHARS } from './extract.ts'
+import { ownerExclusionSet } from './owner.ts'
 import { excludeParties, partyExclusionSet } from './parties.ts'
 import { buildEntityIndex, normalizeEntityName, placeRefInIndex, resolveSubjects } from './resolve.ts'
 import { fetchEntityScores } from './scores.ts'
@@ -119,6 +121,8 @@ export interface AutoRelServices {
   loadCorpus: typeof loadMessageCorpus
   extract: typeof extractSubjects
   select: typeof selectRel
+  /** The owner and their own company, never linked. Absent, neither is held back. */
+  owner?: () => Promise<Set<string>>
 }
 
 export const autoRelServices: AutoRelServices = {
@@ -127,6 +131,7 @@ export const autoRelServices: AutoRelServices = {
   loadCorpus: loadMessageCorpus,
   extract: extractSubjects,
   select: selectRel,
+  owner: () => ownerExclusionSet({ FILE_ABOUT_ME, DIR_PEOPLE, DIR_PEOPLE_OLD }),
 }
 
 export interface AutoRelProposal {
@@ -192,10 +197,11 @@ export async function proposeRel(
   services: AutoRelServices = autoRelServices,
 ): Promise<AutoRelProposal> {
   try {
-    const [index, scores, corpus] = await Promise.all([
+    const [index, scores, corpus, owner] = await Promise.all([
       services.buildIndex(),
       services.fetchScores(),
       services.loadCorpus(opts.mediums),
+      services.owner?.() ?? new Set<string>(),
     ])
     const records = corpus.records.filter((r) => r.date >= REL_SINCE)
     const conversation = input.conversation ?? input.to
@@ -236,6 +242,7 @@ export async function proposeRel(
       text: [input.summary, input.body].filter(Boolean).join('\n'),
     })
     const parties = partyExclusionSet([input.from, input.to], { index, scores })
+    for (const name of owner) parties.add(name)
     // Keep competing subjects visible to the selector. Places-only limits what
     // we write, not what the entry can actually be about.
     const subjectRefs = excludeParties(resolved.refs, parties)

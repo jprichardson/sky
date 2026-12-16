@@ -7,8 +7,9 @@ import type { OutputHandler } from '#commands/lib/output/OutputHandler.ts'
 import type { Prompter } from '#commands/lib/prompt/Prompter.ts'
 import { Command, CommandResult, Flag } from '#commands/mod.ts'
 import type { CommandArgs, CommandDescription, InferParams } from '#commands/mod.ts'
-import { DIR_OUTPUT } from '#config'
+import { DIR_OUTPUT, DIR_PEOPLE, DIR_PEOPLE_OLD, FILE_ABOUT_ME } from '#config'
 import { normalizeActionItems, type TranscriptActionItem } from '#lib/notebook/actionItems.ts'
+import { ownerExclusionSet } from '#lib/notebook/enrich/owner.ts'
 import { excludeParties, partyExclusionSet } from '#lib/notebook/enrich/parties.ts'
 import { fetchPeopleIndex } from '#lib/service/documents.ts'
 import { openEditor } from '#lib/shell/openEditor.ts'
@@ -294,6 +295,7 @@ export default class AudioTranscriptSummaryTask extends Command {
     let transcript: string
     let pipelineWho: string[] = []
     let pipelineRel: string[] = []
+    const owner = ownerExclusionSet({ FILE_ABOUT_ME, DIR_PEOPLE, DIR_PEOPLE_OLD })
     let pipelineAudioFilePath: string | null = null
     let pipelineDuration: number | null = null
     let transcriptFilePath: string | null = null
@@ -536,7 +538,10 @@ export default class AudioTranscriptSummaryTask extends Command {
       // rel: lists people discussed, never the parties — who/from/to already
       // record them. The analysis and extract prompts ask for that split; models
       // leak, so this enforces it. Hand edits to the written file stay sovereign.
-      finalRel = excludeParties(finalRel, partyExclusionSet([...finalWho, extractedFrom, extractedTo]))
+      finalRel = excludeParties(
+        finalRel,
+        new Set([...partyExclusionSet([...finalWho, extractedFrom, extractedTo]), ...(await owner)]),
+      )
     }
 
     // The time and duration fields, settled: a stated start is the person's word, the clock
@@ -717,7 +722,10 @@ export default class AudioTranscriptSummaryTask extends Command {
 
           // Corrections can move a person into who (or re-add a party to rel);
           // the party rule holds over whatever the lists now say.
-          finalRel = excludeParties(finalRel, partyExclusionSet([...finalWho, extractedFrom, extractedTo]))
+          finalRel = excludeParties(
+            finalRel,
+            new Set([...partyExclusionSet([...finalWho, extractedFrom, extractedTo]), ...(await owner)]),
+          )
 
           output.log(colors.green('Applied corrections.'))
         } catch (err) {
