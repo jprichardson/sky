@@ -139,7 +139,11 @@ export function onClick(editor: Editor, event: MouseEvent) {
     tableAction(editor, action.dataset.tableAction)
     return
   }
-  if (event.target === editor.root) clickInMargin(editor, event.clientX, event.clientY)
+  if (event.target !== editor.root) return
+  // A drag across blocks also fires a click on their common ancestor. Keep the range the browser just selected.
+  const selection = document.getSelection()
+  if (selection && !selection.isCollapsed && editor.root.contains(selection.anchorNode)) return
+  clickInMargin(editor, event.clientX, event.clientY)
 }
 
 /**

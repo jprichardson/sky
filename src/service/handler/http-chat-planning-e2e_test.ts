@@ -18,6 +18,7 @@ import {
   retype,
   runWysiwygE2e,
   selectWords,
+  waitForSettle,
 } from './httpWysiwygE2eTestHelpers.ts'
 
 test(
@@ -646,7 +647,28 @@ test(
           })
 
           await card.getByRole('button', { name: 'Edit', exact: true }).click()
-          await retype(card.getByLabel('Edit draft text', { exact: true }), 'with the launch team', 'by Friday')
+          const editor = card.getByLabel('Edit draft text', { exact: true })
+          await editor.scrollIntoViewIfNeeded()
+          const paragraphs = editor.locator('p')
+          const firstLine = (await paragraphs.first().boundingBox())!
+          const lastLine = (await paragraphs.last().boundingBox())!
+          await page.mouse.move(firstLine.x + 1, firstLine.y + firstLine.height / 2)
+          await page.mouse.down()
+          await page.mouse.move(lastLine.x + lastLine.width - 1, lastLine.y + lastLine.height / 2, { steps: 8 })
+          const selection = () => page.evaluate(() => document.getSelection()?.toString())
+          const dragging = await selection()
+          const refresh = await page.waitForResponse(`${origin}/chat/main/drafts`)
+          await refresh.finished()
+          await page.mouse.up()
+          await waitForSettle(page)
+          assert({
+            given: 'a drag across draft paragraphs held through a background refresh',
+            should: 'keep the full text selected after the mouse is released',
+            actual: [dragging, await selection()],
+            expected: [ORIGINAL_DRAFT, ORIGINAL_DRAFT],
+          })
+
+          await retype(editor, 'with the launch team', 'by Friday')
           await card
             .getByLabel('Why I changed this (optional)', { exact: true })
             .fill('State the action and timing explicitly.')
@@ -714,7 +736,6 @@ test(
 
           await card.getByRole('button', { name: 'Edit', exact: true }).click()
           const unsaved = `${WARM_DRAFT}\n\nMy unsaved closing.`
-          const editor = card.getByLabel('Edit draft text', { exact: true })
           await selectWords(editor, 'Thanks for your help.', true)
           await page.keyboard.press('Enter')
           await page.keyboard.insertText('My unsaved closing.')
