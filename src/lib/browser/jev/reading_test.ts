@@ -39,7 +39,7 @@ test('a reading answers from the page and never raises', async () => {
     outcome: 'The page did not change after 3 moves in a row.',
     reply: async (system, prompt) => {
       asked.push({ system, prompt })
-      return '\nNorth: 1,204 orders (32%)\nSouth: 980 orders (26%)\n'
+      return { outcome: 'completed', report: '\nNorth: 1,204 orders (32%)\nSouth: 980 orders (26%)\n' }
     },
   })
   assert({
@@ -51,9 +51,10 @@ test('a reading answers from the page and never raises', async () => {
       asked[0]?.prompt.includes('How the moves ended: The page did not change after 3 moves in a row.'),
       asked[0]?.prompt.includes('[ref='),
       read.text,
+      read.outcome,
       read.failed,
     ],
-    expected: [true, true, true, false, 'North: 1,204 orders (32%)\nSouth: 980 orders (26%)', undefined],
+    expected: [true, true, true, false, 'North: 1,204 orders (32%)\nSouth: 980 orders (26%)', 'completed', undefined],
   })
   const failed = await readPage({
     model: {} as ResolvedModel,

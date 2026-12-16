@@ -219,6 +219,8 @@ export interface RunTurnOptions {
   shouldWrapUp?: () => boolean
   /** Finish the current tool, then return to the host without starting another action. */
   shouldYield?: () => boolean
+  /** A terminal tool supplied the result. Stop after its step without requesting a closing message. */
+  stopAfterStep?: StopCondition<ToolSet>
   /** Prompt-cache segments — each gets its own breakpoint (base system prompt, context prompt). */
   instructions: string[]
   notebook?: RequestNotebook
@@ -739,7 +741,8 @@ export default class ChatEngine {
             messages: [...base.messages, closingMessage(closingReason, this.maxSteps)],
           }
         }
-        const closingDone: StopCondition<ToolSet> = ({ steps }) => closingAt !== undefined && steps.length > closingAt
+        const closingDone: StopCondition<ToolSet> = (state) =>
+          (closingAt !== undefined && state.steps.length > closingAt) || (opts.stopAfterStep?.(state) ?? false)
         const stream = streamText({
           ...this.modelOptions(),
           model: guardedModel,

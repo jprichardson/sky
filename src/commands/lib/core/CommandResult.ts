@@ -55,9 +55,9 @@ export class CommandResult<T = unknown> {
   /**
    * Create an error result (unexpected error)
    */
-  static error<T = never>(error: Error | string, message?: string): CommandResult<T> {
+  static error<T = never>(error: Error | string, message?: string, data?: T): CommandResult<T> {
     const err = typeof error === 'string' ? new Error(error) : error
-    return new CommandResult<T>('error', undefined as T | undefined, message || err.message, err)
+    return new CommandResult<T>('error', data, message || err.message, err)
   }
 }
 

@@ -1,6 +1,6 @@
 ---
 created: 2026-09-25
-updated: 2026-12-14
+updated: 2026-12-15
 ---
 
 # Sky's browser
@@ -436,7 +436,14 @@ The legacy shared-browser path, retained on other platforms without a configured
    under the rules in `task/prompt.ts`: look before acting, one move at a
    time, the person signs in, a download counts once the file was opened
    and checked.
-6. The model's closing words become `report.md` in the task folder.
+6. The model calls `finish_task` with a report and an explicit outcome.
+   The engine stops after that step. A handoff that cannot continue or a failed sign-in ends the attempt as blocked.
+   A stop or tool limit leaves the task partial. A reply without a confirmed outcome counts as failed.
+   A completion claim needs a prior browser result and cannot accompany another action or follow a failed last operation.
+
+Both drivers write the outcome to the task folder's `report.md` and return it to the caller.
+Only `completed` counts as success. The command and chat keep the report and available files for
+`partial`, `blocked` and `failed` tasks so a follow-up can check previous changes before retrying.
 
 ## Where things live
 
@@ -498,9 +505,10 @@ accessibility snapshot instead of a page script:
    three lines what it is and whether it fits the task. A file larger than
    the model can read is reported as unchecked, never a failed run. Then one
    last conversation, without the files, moves the right ones with
-   `save_file` where the task says and writes the report. A reading that
-   fails, the model unreachable, counts for nothing: Jev's own judgment
-   stands. Network trouble in the ending is waited out, three tries with
+   `save_file` where the task says and calls `finish_task`.
+   For tasks without files the final page reader supplies the outcome and report.
+   A failed reading or an unchecked file leaves the task incomplete even if Jev chose done.
+   Network trouble in the ending is waited out, three tries with
    longer pauses, and a model that stays unreachable gets one try per turn
    from then on; if it still cannot write, the facts are written by code.
    A check only reads; the finishing turn alone moves files, told what is

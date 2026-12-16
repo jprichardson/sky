@@ -1,4 +1,4 @@
-import { mkdir } from 'node:fs/promises'
+import { mkdir, readdir } from 'node:fs/promises'
 import * as path from 'node:path'
 import { DIR_HOME } from '#config'
 import { slugify } from '#lib/string/mod.ts'
@@ -12,6 +12,14 @@ export interface TaskDir {
   dir: string
   /** Downloads and screenshots */
   filesDir: string
+}
+
+/** The server writes diagnostics beside downloads. Exclude them even when a task failed midway. */
+export async function taskFiles(filesDir: string): Promise<string[]> {
+  return (await readdir(filesDir))
+    .filter((name) => !/^console-.*\.log$/.test(name))
+    .sort()
+    .map((name) => path.join(filesDir, name))
 }
 
 /**

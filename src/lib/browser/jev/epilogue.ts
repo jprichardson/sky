@@ -2,6 +2,7 @@ import { stat } from 'node:fs/promises'
 import * as path from 'node:path'
 import type { ResolvedModel } from '#shared/ai/models.ts'
 import ChatEngine, { type ChatEngineEvent, type ChatEngineOptions } from '#shared/models/Chat/ChatEngine/mod.ts'
+import { browserTaskEnding, type BrowserReport, FINISH_INSTRUCTION } from '../task/outcome.ts'
 
 // The ending Jev cannot write. Once the moves are done, a language model
 // with the host's file tools checks what was downloaded against the goal,
@@ -37,8 +38,7 @@ export interface FileVerdict {
   checked: boolean
 }
 
-export interface EpilogueResult {
-  report: string
+export interface EpilogueResult extends BrowserReport {
   verdicts: FileVerdict[]
   usage: { input: number; output: number }
 }
@@ -49,7 +49,8 @@ export const FINISH_INSTRUCTIONS = `A browser agent finished working toward a ta
 
 Do, in order:
 1. If the task names a place to save the files, move each file that is what the task asked for there with save_file. Never overwrite. Leave a file that was judged wrong or could not be checked where it is, and say so.
-2. Reply in plain words, short lines: what was done, which files were saved with their full paths and what each one is, and what is missing, wrong, or could not be checked. Never say a step worked unless you saw it work.`
+2. ${FINISH_INSTRUCTION}
+Give the full paths of the saved files, what each one is and what is missing, wrong or unchecked.`
 
 /** Network trouble is waited out: three tries, with longer pauses, before a turn counts as failed. */
 const RETRY_WAITS_MS = [2_000, 5_000, 15_000]
@@ -107,8 +108,17 @@ async function checkFile(
       patience,
     )
     const verdict = result.text.trim()
+    const checked =
+      !!verdict &&
+      !result.stopped &&
+      !result.cutShort &&
+      result.toolRecords.some((record) => record.tool === 'read_file' && record.outcome === 'ok')
     return {
-      verdict: { file, verdict: verdict || 'The model gave no verdict.', checked: verdict.length > 0 },
+      verdict: {
+        file,
+        verdict: checked ? verdict : 'The file check did not finish. Leave this file in the task folder.',
+        checked,
+      },
       unreachable: false,
     }
   } catch (error) {
@@ -169,6 +179,7 @@ export async function runEpilogue(options: EpilogueOptions): Promise<EpilogueRes
     ...options.history.map((line) => `- ${line}`),
   ].join('\n')
   engine.appendUserMessage(message, options.when)
+  const ending = browserTaskEnding('files')
   try {
     const result = await withRetries(
       () =>
@@ -176,7 +187,8 @@ export async function runEpilogue(options: EpilogueOptions): Promise<EpilogueRes
           abortSignal: options.abortSignal,
           instructions: [FINISH_INSTRUCTIONS],
           // The finishing turn moves files and writes; it never opens them again.
-          tools: only(options.tools, (name) => name !== 'read_file'),
+          tools: { ...only(options.tools, (name) => name !== 'read_file'), ...ending.tools },
+          stopAfterStep: ending.stopAfterStep,
           toolApproval: {},
         }),
       options.abortSignal,
@@ -184,7 +196,13 @@ export async function runEpilogue(options: EpilogueOptions): Promise<EpilogueRes
     )
     usage.input += result.usage.input + result.usage.cacheRead
     usage.output += result.usage.output
-    return { report: result.text, verdicts, usage }
+    const report = ending.result(result)
+    const unchecked = options.files.filter((_, index) => !verdicts[index]?.checked)
+    if (report.outcome === 'completed' && unchecked.length) {
+      report.outcome = 'partial'
+      report.report = `These files still need checking: ${unchecked.join(', ')}.\n\n${report.report}`
+    }
+    return { ...report, verdicts, usage }
   } catch (error) {
     // The model could not write the ending; the facts are written by code instead.
     const why = error instanceof Error ? error.message : String(error)
@@ -203,7 +221,7 @@ export async function runEpilogue(options: EpilogueOptions): Promise<EpilogueRes
         : 'Nothing is left in the task folder.',
       `The report could not be written by the model: ${why.slice(0, 200)}`,
     ]
-    return { report: lines.join('\n'), verdicts, usage }
+    return { outcome: 'partial', report: lines.join('\n'), verdicts, usage }
   }
 }
 

@@ -1,5 +1,4 @@
 import { appendFile } from 'node:fs/promises'
-import { readdir } from 'node:fs/promises'
 import * as path from 'node:path'
 import type { ResolvedModel } from '#shared/ai/models.ts'
 import { instantNow } from '#universal/dates/nbdt/mod.ts'
@@ -9,6 +8,7 @@ import { claimDownloads, type DownloadClaim, splitResult, type ToolCaller } from
 import { launchPrivateBrowser } from '../signIn/launch.ts'
 import { readSignInResult, signInProblem } from '../signIn/outcome.ts'
 import { withNativeSignIn } from '../task/host.ts'
+import { taskFiles } from '../task/taskDir.ts'
 import { type Advice, type AdviceTrigger, advise, type AdviseOptions, type AdviseResult } from './advisor.ts'
 import { type AskJev, decide, type Decision, JevAnswerError, nextBest } from './decide.ts'
 import type { Operation } from './questions.ts'
@@ -71,6 +71,9 @@ export interface JevUsage {
 export interface JevTaskResult {
   report: string
   outcome: JevOutcome
+  readingOutcome?: ReadPageResult['outcome']
+  signInFailure?: string
+  handoff?: string
   reason?: string
   files: string[]
   downloads: string[]
@@ -150,16 +153,6 @@ function needsYouMessage(table: ActionTable, decision: Decision): string {
   return `The page ${page} needs you: sign in, enter any code, pass any check, or make the choice it asks for. Then continue.`
 }
 
-/** The server writes its own diagnostics beside the downloads; those are not the person's files. */
-const SERVER_FILE = /^console-.*\.log$/
-
-async function filesIn(dir: string): Promise<string[]> {
-  return (await readdir(dir))
-    .filter((name) => !SERVER_FILE.test(name))
-    .sort()
-    .map((name) => path.join(dir, name))
-}
-
 export async function runJevTask(options: JevTaskOptions): Promise<JevTaskResult> {
   const startUrl = options.startUrl ?? startUrlOf(options.objective)
   if (!startUrl) throw new Error('Say which site to open, with its full address (https://…).')
@@ -212,6 +205,8 @@ export async function runJevTask(options: JevTaskOptions): Promise<JevTaskResult
   }
   let outcome: JevOutcome = 'out_of_steps'
   let reason: string | undefined
+  let signInFailure: string | undefined
+  let handoff: string | undefined
   /** The page the task ended on, for the reading, or why the browser did not return it */
   let finalPage: string | undefined
   let unreadPage: string | undefined
@@ -607,7 +602,7 @@ export async function runJevTask(options: JevTaskOptions): Promise<JevTaskResult
 
       // The gates, in code, before any move.
       if (decision.operation === 'done' || decision.done >= DONE_GATE) {
-        if (expectsDownload && (await filesIn(options.filesDir)).length === 0) {
+        if (expectsDownload && (await taskFiles(options.filesDir)).length === 0) {
           if (doneRefused >= 1) {
             outcome = 'blocked'
             reason =
@@ -667,6 +662,7 @@ export async function runJevTask(options: JevTaskOptions): Promise<JevTaskResult
           if (!signed || signed.status !== 'needs_user' || signed.reason) {
             outcome = signed?.status === 'declined' ? 'stopped' : 'blocked'
             reason = signInProblem(signed, table.url)
+            signInFailure = reason
             entry.note = reason
             remember(reason)
             say(reason)
@@ -683,6 +679,7 @@ export async function runJevTask(options: JevTaskOptions): Promise<JevTaskResult
         const continued = await options.onNeedsYou(message, show)
         if (!continued) {
           outcome = 'stopped'
+          handoff = message
           reason = 'You stopped the task.'
           remember('Asked the person: they stopped.')
           break
@@ -824,9 +821,10 @@ export async function runJevTask(options: JevTaskOptions): Promise<JevTaskResult
     // what a page says: keep the page it ended on for one reading.
     if (
       canRead &&
+      !signInFailure &&
       outcome !== 'stopped' &&
       !options.abortSignal?.aborted &&
-      (await filesIn(options.filesDir)).length === 0
+      (await taskFiles(options.filesDir)).length === 0
     ) {
       const final = await call('browser_snapshot', {}).catch((error: unknown) => ({
         ok: false,
@@ -841,7 +839,7 @@ export async function runJevTask(options: JevTaskOptions): Promise<JevTaskResult
     await browser.close()
   }
 
-  const files = await filesIn(options.filesDir)
+  const files = await taskFiles(options.filesDir)
   let reading: Reading | undefined
   if (finalPage !== undefined && files.length === 0) {
     say('Reading the page it ended on')
@@ -853,12 +851,15 @@ export async function runJevTask(options: JevTaskOptions): Promise<JevTaskResult
       abortSignal: options.abortSignal,
     })
     void trace({ kind: 'reading', ms: read.ms, chars: read.text.length, failed: read.failed })
-    reading = read.failed ? { failed: read.failed } : { text: read.text }
+    reading = read.failed ? { failed: read.failed } : { text: read.text, outcome: read.outcome }
   } else if (unreadPage !== undefined && files.length === 0) reading = { failed: unreadPage }
   void trace({ kind: 'end', outcome, reason, files })
   return {
     report: report({ outcome, reason: reason ?? '', steps, history, files, downloads, usage, reading }),
     outcome,
+    readingOutcome: reading && ('failed' in reading ? 'partial' : reading.outcome),
+    signInFailure,
+    handoff,
     reason,
     files,
     downloads,
@@ -870,7 +871,7 @@ export async function runJevTask(options: JevTaskOptions): Promise<JevTaskResult
 }
 
 /** What the reasoning model found on the page the task ended on, or why it could not read it. */
-type Reading = { text: string } | { failed: string }
+type Reading = { text: string; outcome: ReadPageResult['outcome'] } | { failed: string }
 
 /** The closing words, written by code from the trace; only a reading of the final page is the model's. */
 function report(input: {
@@ -886,7 +887,9 @@ function report(input: {
   const { outcome, reason, steps, history, files, usage } = input
   const head =
     outcome === 'done'
-      ? `Done. ${reason}`
+      ? input.reading && ('failed' in input.reading || input.reading.outcome !== 'completed')
+        ? 'The final page did not confirm the whole task.'
+        : `Done. ${reason}`
       : outcome === 'blocked'
         ? `Could not finish. ${reason}`
         : outcome === 'stopped'

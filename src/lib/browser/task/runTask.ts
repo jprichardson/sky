@@ -1,5 +1,3 @@
-import { readdir } from 'node:fs/promises'
-import * as path from 'node:path'
 import { jsonSchema, tool } from 'ai'
 import type { ResolvedModel } from '#shared/ai/models.ts'
 import ChatEngine, { type ChatEngineEvent, type TurnCut, type TurnResult } from '#shared/models/Chat/ChatEngine/mod.ts'
@@ -7,7 +5,9 @@ import { attachBrowserDriver, closeTab } from '../mcp/browserDriver.ts'
 import { BROWSER_TOOL_NAMES, browserToolsFrom } from '../mcp/tools.ts'
 import { launchPrivateBrowser } from '../signIn/launch.ts'
 import type { PrivateBrowserClient } from '../signIn/run.ts'
+import { browserTaskEnding, type BrowserReport } from './outcome.ts'
 import { browserTaskInstructions } from './prompt.ts'
+import { taskFiles } from './taskDir.ts'
 import type { BrowserUploads } from './uploads.ts'
 
 // One browser task: Sky's chat engine drives the browser server's tools
@@ -51,10 +51,8 @@ export interface BrowserTaskOptions {
   browser?: PrivateBrowserClient
 }
 
-export interface BrowserTaskResult {
+export interface BrowserTaskResult extends BrowserReport {
   signInFailure?: string
-  /** The model's closing words: what it did, what it saved, what is missing */
-  report: string
   cutShort?: TurnCut
   stopped?: boolean
   toolRecords: TurnResult['toolRecords']
@@ -94,6 +92,7 @@ export async function runBrowserTask(options: BrowserTaskOptions): Promise<Brows
   }
   let finished = false
   let signInFailure: string | undefined
+  let handoff: string | undefined
   try {
     const definitions = await client.listTools()
     const browserTools = browserToolsFrom(client, definitions, {
@@ -115,13 +114,15 @@ export async function runBrowserTask(options: BrowserTaskOptions): Promise<Brows
       execute: async ({ message }) => {
         if (signInFailure) return { continued: false, note: signInFailure }
         const continued = await options.onNeedsYou(message, privateBrowser ? show : undefined)
+        if (!continued) handoff = message.trim() || 'The browser task needs your help to continue.'
         return continued
           ? { continued: true, note: 'The person says they are done. Take a fresh snapshot before acting.' }
           : { continued: false, note: 'The person stopped the task. Report what was done and what remains.' }
       },
     })
     const hostTools = typeof options.tools === 'function' ? options.tools(client) : options.tools
-    const tools = { ...browserTools, [WAIT_FOR_PERSON_TOOL]: waitForPerson, ...hostTools }
+    const ending = browserTaskEnding('browser')
+    const tools = { ...browserTools, [WAIT_FOR_PERSON_TOOL]: waitForPerson, ...hostTools, ...ending.tools }
 
     const engine = new ChatEngine({
       model: options.model,
@@ -132,7 +133,7 @@ export async function runBrowserTask(options: BrowserTaskOptions): Promise<Brows
     engine.appendUserMessage(options.objective, options.when)
     const result = await engine.runTurn({
       abortSignal: options.abortSignal,
-      shouldYield: () => !!signInFailure,
+      stopAfterStep: (state) => !!signInFailure || !!handoff || ending.stopAfterStep(state),
       instructions: [
         browserTaskInstructions({
           objective: options.objective,
@@ -144,14 +145,12 @@ export async function runBrowserTask(options: BrowserTaskOptions): Promise<Brows
       tools,
       toolApproval: {},
     })
-    // The server writes its own diagnostics beside the downloads; those are not the person's files.
-    const files = (await readdir(options.filesDir))
-      .filter((name) => !/^console-.*\.log$/.test(name))
-      .sort()
-      .map((name) => path.join(options.filesDir, name))
-    finished = !result.stopped && !result.cutShort && !signInFailure
+    const files = await taskFiles(options.filesDir)
+    const blocked = signInFailure ?? handoff
+    const report: BrowserReport = blocked ? { outcome: 'blocked', report: blocked } : ending.result(result)
+    finished = report.outcome === 'completed'
     return {
-      report: signInFailure ?? result.text,
+      ...report,
       signInFailure,
       cutShort: result.cutShort,
       stopped: result.stopped,

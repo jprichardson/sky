@@ -11,8 +11,9 @@ import { askWith } from '#lib/browser/jev/decide.ts'
 import { runEpilogue } from '#lib/browser/jev/epilogue.ts'
 import { runJevTask } from '#lib/browser/jev/runJevTask.ts'
 import { browserTaskHost } from '#lib/browser/task/host.ts'
+import { browserOutcome, type BrowserReport, FINISH_TASK_TOOL } from '#lib/browser/task/outcome.ts'
 import { runBrowserTask, WAIT_FOR_PERSON_TOOL } from '#lib/browser/task/runTask.ts'
-import { createTaskDir } from '#lib/browser/task/taskDir.ts'
+import { createTaskDir, taskFiles } from '#lib/browser/task/taskDir.ts'
 import { prepareBrowserUploads } from '#lib/browser/task/uploads.ts'
 import { PasswordManagerSettingsStore } from '#lib/credentials/passwordManagers.ts'
 import type { SecretsProvider } from '#lib/secrets/SecretsProvider.ts'
@@ -21,7 +22,7 @@ import { hasKey } from '#shared/ai/keychainAuthFetch.ts'
 import { OPENAI_SECRET } from '#shared/ai/llm/openaiProvider.ts'
 import { aiModelByProfile, getProfile, resolveProfile, roleProfile } from '#shared/ai/models.ts'
 import { readSkyConfigFile } from '#shared/config/loader.ts'
-import type { ChatEngineEvent } from '#shared/models/Chat/ChatEngine/mod.ts'
+import type { ChatEngineEvent, TurnCut } from '#shared/models/Chat/ChatEngine/mod.ts'
 import type { Attachment } from '#shared/models/Markdown/Document/attachment.ts'
 import { createSaveFileTool, SAVE_FILE_TOOL } from './lib/saveFileTool.ts'
 
@@ -96,6 +97,7 @@ function toolLine(name: string, input: unknown): string {
     case SAVE_FILE_TOOL:
       return `Saving ${o.path} to ${o.to}`
     case WAIT_FOR_PERSON_TOOL:
+    case FINISH_TASK_TOOL:
       return ''
     default:
       return `Running: ${name}`
@@ -110,16 +112,28 @@ export default class BrowserTaskCommand extends Command {
     params,
   }
 
-  async run({ context, args }: CommandArgs<Params>): Promise<CommandResult> {
+  async run(request: CommandArgs<Params>): Promise<CommandResult> {
+    try {
+      return await this.executeTask(request)
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      return CommandResult.error(error instanceof Error ? error : message, message, {
+        outcome: 'failed',
+        report: message,
+      })
+    }
+  }
+
+  private async executeTask({ context, args }: CommandArgs<Params>): Promise<CommandResult> {
     const { output, prompt } = context
     const now = context.notebookNow
     const objective = args.objective.trim()
-    if (!objective) return CommandResult.fail('Say what to do in the browser, in plain words.')
+    if (!objective) return CommandResult.fail('Say what to do in the browser, in plain words.', { outcome: 'failed' })
     const uploadRequest =
       browserTaskHost.getStore()?.uploads ??
       (args.uploadFile?.length && args.uploadOrigin ? { paths: args.uploadFile, origin: args.uploadOrigin } : undefined)
     if ((args.uploadFile || args.uploadOrigin) && !uploadRequest)
-      return CommandResult.fail('Uploads need both --upload-file and --upload-origin.')
+      return CommandResult.fail('Uploads need both --upload-file and --upload-origin.', { outcome: 'failed' })
     const passwordManagers = await new PasswordManagerSettingsStore(
       path.join(DIR_STATE, 'credentials', 'sources.json'),
     ).read()
@@ -132,9 +146,6 @@ export default class BrowserTaskCommand extends Command {
       !!passwordManagers.nativeBrowser
 
     const task = await createTaskDir(now, objective)
-    const uploads = uploadRequest
-      ? await prepareBrowserUploads(uploadRequest.paths, uploadRequest.origin, task.dir)
-      : undefined
     output.log(colors.dim(`Task folder: ${task.dir}`))
     output.log(
       colors.dim(
@@ -147,7 +158,7 @@ export default class BrowserTaskCommand extends Command {
     )
     // Jev drives only when the Experimental switch is on.
     // File selection is a reasoning-driver operation; Jev's page-action table has no file chooser move.
-    const jev = !uploads && readSkyConfigFile()?.parsed.experimental?.jevBrowser === true
+    const jev = !uploadRequest && readSkyConfigFile()?.parsed.experimental?.jevBrowser === true
     const driver = await browserModel(context.secrets)
     output.log(
       colors.dim(
@@ -229,24 +240,71 @@ export default class BrowserTaskCommand extends Command {
       return done === true
     }
 
-    const writeReport = (body: string, files: string[], server?: string) =>
-      writeFile(
+    const attachments: Attachment[] = []
+    const finish = async (
+      result: BrowserReport & {
+        files: string[]
+        server?: string
+        steps?: number
+        cutShort?: TurnCut
+        stopped?: boolean
+        signInFailure?: string
+      },
+      error?: Error,
+    ) => {
+      closeLine()
+      const outcome = browserOutcome(result)
+      const { report, server } = result
+      const files = finalFiles(result.files)
+      await writeFile(
         path.join(task.dir, 'report.md'),
         [
           '---',
           `created: ${now.date}`,
           `updated: ${now.date}`,
           `task: ${JSON.stringify(objective)}`,
+          `outcome: ${outcome}`,
           ...(server ? [`browser: ${server}`] : []),
           '---',
           '',
-          body.trim(),
+          report.trim(),
           '',
           ...(files.length > 0 ? ['## Files', '', ...files.map((file) => `- ${file}`), ''] : []),
         ].join('\n'),
       )
-
-    const attachments: Attachment[] = []
+      output.log('')
+      output.log(report)
+      if (files.length) {
+        output.log(colors.dim('Files:'))
+        for (const file of files) output.log(colors.dim(`  ${file}`))
+      }
+      const data = {
+        id: task.id,
+        dir: task.dir,
+        outcome,
+        report,
+        files,
+        attachments: attachments.map((a) => a.file),
+        ...(jev ? { driver: 'jev', steps: result.steps } : {}),
+        ...(result.signInFailure ? { signInFailure: result.signInFailure } : {}),
+        ...(result.cutShort ? { cutShort: result.cutShort } : {}),
+        ...(result.stopped ? { stopped: true } : {}),
+      }
+      if (error) return CommandResult.error(error, error.message, data)
+      return outcome === 'completed'
+        ? CommandResult.success(data)
+        : CommandResult.fail(`Browser task ${outcome}. See ${path.join(task.dir, 'report.md')}`, data)
+    }
+    const failed = async (cause: unknown) => {
+      const error = cause instanceof Error ? cause : new Error(String(cause))
+      const files = await taskFiles(task.filesDir).catch(() => [])
+      if (context.signal?.aborted)
+        return finish({ outcome: 'partial', stopped: true, report: 'The browser task was stopped.', files })
+      return finish(
+        { outcome: 'failed', report: `The task failed before it finished.\n\n${error.message}`, files },
+        error,
+      )
+    }
     const tools = {
       ...createFileTools({
         today: now.plainDateTime.plainDate,
@@ -278,19 +336,28 @@ export default class BrowserTaskCommand extends Command {
           abortSignal: context.signal,
         })
       } catch (error) {
-        const message = error instanceof Error ? error.message : String(error)
-        await writeReport(`The task failed before it finished.\n\n${message}`, [])
-        output.log('')
-        output.log(colors.red(`The task failed: ${message}`))
-        output.log(colors.dim(`Task folder: ${task.dir}`))
-        return CommandResult.error(error instanceof Error ? error : new Error(message))
+        return failed(error)
       }
-      // The ending: the language model checks the files, saves them where
-      // the task says, and writes the report. Without files there is
-      // nothing to check: the loop's own account stands, with the language
-      // model's reading of the page the task ended on.
+      // A failed sign-in or unanswered handoff ends the attempt before any more file operations.
+      const blocked = jevResult.signInFailure ?? jevResult.handoff
+      if (blocked)
+        return finish({
+          outcome: 'blocked',
+          report: blocked,
+          files: jevResult.files,
+          server: jevResult.server,
+          signInFailure: jevResult.signInFailure,
+          steps: jevResult.steps.length,
+        })
+      // Jev stops making moves. The final page reading or file checks must still verify the task.
       let report = jevResult.report
-      if (jevResult.files.length > 0) {
+      let outcome: BrowserReport['outcome'] =
+        jevResult.outcome === 'done'
+          ? (jevResult.readingOutcome ?? 'partial')
+          : jevResult.outcome === 'blocked'
+            ? 'blocked'
+            : 'partial'
+      if (jevResult.files.length > 0 && jevResult.outcome !== 'stopped' && !context.signal?.aborted) {
         output.log('')
         output.log(
           colors.dim(
@@ -310,33 +377,37 @@ export default class BrowserTaskCommand extends Command {
             abortSignal: context.signal,
           })
           closeLine()
-          report = ending.report
+          if (jevResult.outcome === 'done') {
+            report = ending.report
+            outcome = ending.outcome
+          } else {
+            report = [jevResult.reason ?? jevResult.report, ending.report].join('\n\n')
+          }
         } catch (error) {
           closeLine()
           const message = error instanceof Error ? error.message : String(error)
           output.log(colors.yellow(`The ending failed: ${message}`))
           report = `${jevResult.report}\n\nThe ending failed: ${message}`
+          if (jevResult.outcome === 'done') outcome = 'partial'
         }
-      } else {
-        output.log('')
-        output.log(jevResult.report)
       }
-      const files = finalFiles(jevResult.files)
-      await writeReport(report, files, jevResult.server)
-      return CommandResult.success({
-        id: task.id,
-        dir: task.dir,
-        driver: 'jev',
-        outcome: jevResult.outcome,
+      const stopped = jevResult.outcome === 'stopped' || context.signal?.aborted
+      return finish({
+        outcome,
         report,
-        files,
-        attachments: attachments.map((a) => a.file),
+        files: jevResult.files,
+        server: jevResult.server,
+        stopped,
+        cutShort: jevResult.outcome === 'out_of_steps' ? 'steps' : undefined,
         steps: jevResult.steps.length,
       })
     }
 
     let result
     try {
+      const uploads = uploadRequest
+        ? await prepareBrowserUploads(uploadRequest.paths, uploadRequest.origin, task.dir)
+        : undefined
       result = await runBrowserTask({
         objective,
         uploads,
@@ -352,40 +423,8 @@ export default class BrowserTaskCommand extends Command {
         abortSignal: context.signal,
       })
     } catch (error) {
-      // A task that died keeps its folder and says so in the report, so
-      // what it did before failing is still there to read.
-      closeLine()
-      const message = error instanceof Error ? error.message : String(error)
-      await writeReport(`The task failed before it finished.\n\n${message}`, [])
-      output.log('')
-      output.log(colors.red(`The task failed: ${message}`))
-      output.log(colors.dim(`Task folder: ${task.dir}`))
-      return CommandResult.error(error instanceof Error ? error : new Error(message))
+      return failed(error)
     }
-
-    closeLine()
-    output.log('')
-    if (result.cutShort === 'steps') output.log(colors.yellow('The task ran out of steps before it finished.'))
-    if (result.cutShort === 'repetition')
-      output.log(colors.yellow('The task stopped: the same move kept giving the same result.'))
-    if (result.stopped) output.log(colors.yellow('The task was stopped.'))
-    if (result.files.length > 0) {
-      output.log(colors.dim('Files in the task folder:'))
-      for (const file of result.files) output.log(colors.dim(`  ${file}`))
-    }
-
-    const files = finalFiles(result.files)
-    await writeReport(result.report, files, result.server)
-
-    return CommandResult.success({
-      id: task.id,
-      dir: task.dir,
-      report: result.report,
-      ...(result.signInFailure ? { signInFailure: result.signInFailure } : {}),
-      files,
-      attachments: attachments.map((a) => a.file),
-      ...(result.cutShort ? { cutShort: result.cutShort } : {}),
-      ...(result.stopped ? { stopped: true } : {}),
-    })
+    return finish(result)
   }
 }

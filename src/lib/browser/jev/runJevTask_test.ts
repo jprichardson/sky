@@ -105,8 +105,22 @@ test('Jev checks submitted logins and ends declined attempts instead of waiting 
       assert({
         given: `private sign-in ${status}`,
         should: 'check the next page after submission and hand off only an available verification step',
-        actual: [calls.filter((name) => name === 'sign_in').length, asks, result.outcome, calls.at(-1)],
-        expected: [1, status === 'needs_user' ? 1 : 0, signedIn ? 'done' : 'stopped', 'close'],
+        actual: [
+          calls.filter((name) => name === 'sign_in').length,
+          asks,
+          result.outcome,
+          !!result.handoff,
+          !!result.signInFailure,
+          calls.at(-1),
+        ],
+        expected: [
+          1,
+          status === 'needs_user' ? 1 : 0,
+          signedIn ? 'done' : 'stopped',
+          status === 'needs_user',
+          status === 'declined',
+          'close',
+        ],
       })
     } finally {
       await cleanup()
@@ -1019,7 +1033,7 @@ test('a task that ends without files reports what the page it ended on shows', a
       ask: async () => reply({ operation: pick('done'), ...quiet, done: { noul: 0.96 } }),
       readPage: async ({ goal, page, outcome }) => {
         reads.push({ goal, page, outcome })
-        return { text: 'Tax years listed: 2024 and 2025.', ms: 5 }
+        return { outcome: 'completed', text: 'Tax years listed: 2024 and 2025.', ms: 5 }
       },
     })
     assert({
@@ -1068,12 +1082,13 @@ test('the page is read only for a task without files that was not stopped, and a
             : reply({ operation: pick('done'), ...quiet, done: { noul: 0.96 } }),
         readPage: async () => {
           reads++
-          return { text: '', failed: 'The model could not be reached.', ms: 5 }
+          return { outcome: 'partial', text: '', failed: 'The model could not be reached.', ms: 5 }
         },
       })
       return {
         reads,
         outcome: result.outcome,
+        reading: result.readingOutcome,
         failure:
           /could not be read: (The model could not be reached\.|the browser did not return it: The browser stopped responding)/.test(
             result.report,
@@ -1089,10 +1104,10 @@ test('the page is read only for a task without files that was not stopped, and a
     should: 'leave the files to their own check, read nothing after a stop, and say when the page could not be read',
     actual: [await run('files'), await run('stopped'), await run('failed'), await run('unanswered')],
     expected: [
-      { reads: 0, outcome: 'done', failure: false },
-      { reads: 0, outcome: 'stopped', failure: false },
-      { reads: 1, outcome: 'done', failure: true },
-      { reads: 0, outcome: 'done', failure: true },
+      { reads: 0, outcome: 'done', reading: undefined, failure: false },
+      { reads: 0, outcome: 'stopped', reading: undefined, failure: false },
+      { reads: 1, outcome: 'done', reading: 'partial', failure: true },
+      { reads: 0, outcome: 'done', reading: 'partial', failure: true },
     ],
   })
 })
