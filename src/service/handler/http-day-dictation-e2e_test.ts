@@ -96,7 +96,8 @@ function inspectWave(wave: Locator) {
   })
 }
 
-function sendEvent(page: Page, event: object) {
+async function sendEvent(page: Page, event: object) {
+  await page.waitForFunction(() => (window as unknown as DictationWindow).entryAudio.channel?.readyState === 'open')
   return page.evaluate((data) => {
     const { channel } = (window as unknown as DictationWindow).entryAudio
     channel!.send(JSON.stringify(data))
@@ -123,6 +124,7 @@ async function finishSpeech(page: Page, form: Locator, transcript: string) {
   await stop.waitFor({ state: 'detached' })
   await form.getByRole('button', { name: 'Finishing dictation' }).waitFor({ state: 'detached' })
   await form.getByRole('button', { name: 'Checking names' }).waitFor({ state: 'detached' })
+  await form.getByRole('group', { name: /^Live / }).waitFor({ state: 'detached' })
 }
 
 test(

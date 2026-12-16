@@ -120,23 +120,49 @@ export function DayMostImportant({
   const scroll = useRef<HTMLDivElement>(null)
   const deadline = useRef<HTMLInputElement>(null)
   const sequence = useRef(0)
+  const pullSeq = useRef(0)
   const alive = useRef(true)
   const snapshot = useRef(state)
-  snapshot.current = state
   const busyRef = useRef(busy)
-  busyRef.current = busy
   const attachedRef = useRef(attachedJobId)
-  attachedRef.current = attachedJobId
   const errorRef = useRef(error)
-  errorRef.current = error
   const readyToDraftRef = useRef(readyToDraft)
-  readyToDraftRef.current = readyToDraft
   const serverRevision = useRef<number | null>(restored.current!.revision)
   const localEditSeq = useRef(0)
   const needsSync = useRef(false)
   const syncTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const onSavedRef = useRef(onSaved)
   onSavedRef.current = onSaved
+
+  const setBusyState = useCallback((next: MIWorking | null) => {
+    busyRef.current = next
+    setBusy(next)
+  }, [])
+
+  const setAttachedState = useCallback((next: string | null) => {
+    attachedRef.current = next
+    setAttachedJobId(next)
+  }, [])
+
+  const setErrorState = useCallback((next: string) => {
+    errorRef.current = next
+    setError(next)
+  }, [])
+
+  const setReadyToDraftState = useCallback((next: boolean) => {
+    readyToDraftRef.current = next
+    setReadyToDraft(next)
+  }, [])
+
+  const noteServerRevision = useCallback(
+    (revision: number) => {
+      if (revision <= 0) return
+      if (serverRevision.current !== null && revision <= serverRevision.current) return
+      serverRevision.current = revision
+      saveStoredDraft(ymd, snapshot.current, revision)
+    },
+    [ymd],
+  )
 
   const flushStateSync = useCallback(
     async (draftToSync: DraftState, options: { keepalive?: boolean; cancelSuggest?: boolean } = {}): Promise<void> => {
@@ -156,16 +182,13 @@ export function DayMostImportant({
         })
         if (!response.ok || !alive.current) return
         const updated = (await response.json()) as MISessionView
-        if (updated.revision > 0) {
-          serverRevision.current = updated.revision
-          saveStoredDraft(ymd, snapshot.current, updated.revision)
-        }
+        noteServerRevision(updated.revision)
         broadcastMostImportantChange(ymd)
       } catch {
         /* Local session storage still holds the draft until the service answers. */
       }
     },
-    [ymd],
+    [noteServerRevision, ymd],
   )
 
   const scheduleSync = useCallback(
@@ -184,20 +207,17 @@ export function DayMostImportant({
 
   const updateLocal = (updater: (current: DraftState) => DraftState) => {
     localEditSeq.current += 1
-    setState((current) => {
-      const next = updater(current)
-      snapshot.current = next
-      scheduleSync(next)
-      return next
-    })
+    const next = updater(snapshot.current)
+    snapshot.current = next
+    setState(next)
+    scheduleSync(next)
   }
   const change = (patch: Partial<DraftState>) => updateLocal((current) => ({ ...current, ...patch }))
   const applyRemoteState = (updater: (current: DraftState) => DraftState) => {
-    setState((current) => {
-      const next = updater(current)
-      snapshot.current = next
-      return next
-    })
+    localEditSeq.current += 1
+    const next = updater(snapshot.current)
+    snapshot.current = next
+    setState(next)
   }
 
   const refreshDayAfterBackgroundSave = useCallback(async () => {
@@ -211,30 +231,42 @@ export function DayMostImportant({
     }
   }, [ymd])
 
-  const refreshRevision = useCallback(async () => {
-    try {
-      const response = await fetch(`/day/${ymd}/mi/session`, { cache: 'no-store' })
-      if (!response.ok || !alive.current) return
-      const remote = (await response.json()) as MISessionView
-      if (alive.current && remote.revision > 0) {
-        serverRevision.current = remote.revision
-        saveStoredDraft(ymd, snapshot.current, remote.revision)
+  const refreshRevision = useCallback(
+    async (expectedSequence: number) => {
+      const pullAtStart = pullSeq.current
+      try {
+        const response = await fetch(`/day/${ymd}/mi/session`, { cache: 'no-store' })
+        if (!response.ok || !alive.current) return
+        const remote = (await response.json()) as MISessionView
+        if (
+          !alive.current ||
+          sequence.current !== expectedSequence ||
+          pullSeq.current !== pullAtStart ||
+          remote.running !== null
+        ) {
+          return
+        }
+        noteServerRevision(remote.revision)
+      } catch {
+        /* Revision will catch up on the next sync. */
       }
-    } catch {
-      /* Revision will catch up on the next sync. */
-    }
-  }, [ymd])
+    },
+    [noteServerRevision, ymd],
+  )
 
   const pullSession = useCallback(async (): Promise<MISessionView | null> => {
     if (readOnly) return null
+    const pullId = ++pullSeq.current
     const editSeqAtStart = localEditSeq.current
+    const sequenceAtStart = sequence.current
     try {
       const response = await fetch(`/day/${ymd}/mi/session`, { cache: 'no-store' })
       if (!response.ok || !alive.current) return null
       const remote = (await response.json()) as MISessionView
       if (!alive.current) return null
+      if (pullSeq.current !== pullId) return remote
       setOtherActive(remote.otherActive ?? [])
-      if (localEditSeq.current !== editSeqAtStart) return remote
+      if (localEditSeq.current !== editSeqAtStart || sequence.current !== sequenceAtStart) return remote
       const outcome = reconcileServerSession(
         {
           draft: snapshot.current,
@@ -248,21 +280,22 @@ export function DayMostImportant({
         performance.now(),
       )
       if (outcome.kind === 'keep') {
-        if (outcome.revision !== null) serverRevision.current = outcome.revision
+        if (outcome.revision !== null) noteServerRevision(outcome.revision)
         return remote
       }
       if (outcome.kind === 'saved' || outcome.kind === 'cleared') {
         clearTimeout(syncTimer.current)
+        syncTimer.current = undefined
         needsSync.current = false
         serverRevision.current = outcome.revision
         const fresh = emptyDraft()
         snapshot.current = fresh
         setState(fresh)
-        setBusy(null)
-        setAttachedJobId(null)
+        setBusyState(null)
+        setAttachedState(null)
         setRunningSubject(undefined)
-        setError('')
-        setReadyToDraft(false)
+        setErrorState('')
+        setReadyToDraftState(false)
         setDeadlineOpen(false)
         setRefinementOpen(false)
         clearStoredDraft(ymd)
@@ -275,17 +308,26 @@ export function DayMostImportant({
       serverRevision.current = outcome.revision
       snapshot.current = outcome.draft
       setState(outcome.draft)
-      setBusy(outcome.busy)
-      setAttachedJobId(outcome.attachedJobId)
+      setBusyState(outcome.busy)
+      setAttachedState(outcome.attachedJobId)
       setRunningSubject(outcome.runningSubject)
-      setError(outcome.error)
-      setReadyToDraft(outcome.readyToDraft)
+      setErrorState(outcome.error)
+      setReadyToDraftState(outcome.readyToDraft)
       if (outcome.bodyChanged) setEditorVersion((version) => version + 1)
       return remote
     } catch {
       return null
     }
-  }, [readOnly, refreshDayAfterBackgroundSave, ymd])
+  }, [
+    noteServerRevision,
+    readOnly,
+    refreshDayAfterBackgroundSave,
+    setAttachedState,
+    setBusyState,
+    setErrorState,
+    setReadyToDraftState,
+    ymd,
+  ])
 
   const textField = (
     key: 'statement' | 'answer' | 'direction' | 'feedback',
@@ -394,42 +436,48 @@ export function DayMostImportant({
       if (frame.event === 'result') return frame.data as T
       if (frame.event === 'progress' && current()) {
         const progress = frame.data as unknown as MIProgress
-        setBusy((working) => (working ? { ...working, progress: { ...working.progress, ...progress } } : null))
+        const working = busyRef.current
+        if (working) setBusyState({ ...working, progress: { ...working.progress, ...progress } })
       }
     }
     throw new Error('The connection ended before Sky finished. Your work is kept here; try again.')
   }
   async function run(kind: MIAction, action: (current: () => boolean) => Promise<void>, subject?: string) {
     const id = ++sequence.current
+    localEditSeq.current += 1
     clearTimeout(syncTimer.current)
+    syncTimer.current = undefined
     needsSync.current = false
-    setAttachedJobId(null)
+    setAttachedState(null)
     setRunningSubject(subject)
-    setReadyToDraft(false)
-    setBusy({ action: kind, started: performance.now(), progress: null })
-    setError('')
+    setReadyToDraftState(false)
+    setBusyState({ action: kind, started: performance.now(), progress: null })
+    setErrorState('')
     try {
       await action(() => sequence.current === id)
     } catch (failure) {
-      if (sequence.current === id) setError(failure instanceof Error ? failure.message : 'Try again.')
+      if (sequence.current === id) setErrorState(failure instanceof Error ? failure.message : 'Try again.')
     } finally {
       if (sequence.current === id) {
-        setBusy(null)
+        localEditSeq.current += 1
+        setBusyState(null)
         setRunningSubject(undefined)
         broadcastMostImportantChange(ymd)
       }
     }
   }
   function suggest(more = false) {
-    if (more && state.visible < state.suggestions.length) {
-      change({ visible: state.suggestions.length })
+    const currentDraftState = snapshot.current
+    if (more && currentDraftState.visible < currentDraftState.suggestions.length) {
+      change({ visible: currentDraftState.suggestions.length })
       return
     }
     void run('suggest', async (current) => {
-      const previous = state.suggestions
+      const expectedSequence = sequence.current
+      const previous = currentDraftState.suggestions
       const result = await request<MISuggestions>(
         'suggest',
-        { previous, feedback: state.direction, append: more },
+        { previous, feedback: currentDraftState.direction, append: more },
         current,
       )
       if (!current()) return
@@ -441,17 +489,17 @@ export function DayMostImportant({
         context: result.contextSummary,
       }))
       if (more && !result.suggestions.length)
-        setError('No different suggestions yet. Add some direction or write your own.')
-      void refreshRevision()
+        setErrorState('No different suggestions yet. Add some direction or write your own.')
+      void refreshRevision(expectedSequence)
     })
   }
   function own() {
     sequence.current += 1
-    setAttachedJobId(null)
+    setAttachedState(null)
     setRunningSubject(undefined)
-    setBusy(null)
-    setError('')
-    setReadyToDraft(false)
+    setBusyState(null)
+    setErrorState('')
+    setReadyToDraftState(false)
     const next: DraftState = { ...snapshot.current, step: 'write' }
     localEditSeq.current += 1
     snapshot.current = next
@@ -459,12 +507,14 @@ export function DayMostImportant({
     void flushStateSync(next, { cancelSuggest: true })
   }
   async function advance(statement: string, answers: MIAnswer[], finish = false) {
+    localEditSeq.current += 1
     const next: DraftState = { ...snapshot.current, step: 'interview', statement, answers, answer: '', question: null }
     snapshot.current = next
     setState(next)
     await run(
       finish ? 'draft' : 'question',
       async (current) => {
+        const expectedSequence = sequence.current
         const input = { statement, answers }
         const result = finish
           ? { question: null }
@@ -472,25 +522,26 @@ export function DayMostImportant({
         if (!current()) return
         if (result.question) {
           applyRemoteState((draft) => ({ ...draft, question: result.question }))
-          void refreshRevision()
+          void refreshRevision(expectedSequence)
           return
         }
-        setBusy({ action: 'draft', started: performance.now(), progress: null })
+        setBusyState({ action: 'draft', started: performance.now(), progress: null })
         const written = await request<{ draft: MIDraft }>('draft', input, current)
         if (!current()) return
         applyRemoteState((draft) => ({ ...draft, step: 'review', draft: written.draft, feedback: '' }))
         setEditorVersion((version) => version + 1)
-        void refreshRevision()
+        void refreshRevision(expectedSequence)
       },
       statement,
     )
   }
   function answer(finish = false) {
+    const current = snapshot.current
     const answers =
-      state.question && state.answer.trim()
-        ? [...state.answers, { question: state.question, answer: state.answer.trim() }]
-        : state.answers
-    void advance(state.statement, answers, finish)
+      current.question && current.answer.trim()
+        ? [...current.answers, { question: current.question, answer: current.answer.trim() }]
+        : current.answers
+    void advance(current.statement, answers, finish)
   }
   function currentDraft(): MIDraft {
     const draft = snapshot.current.draft!
@@ -498,17 +549,19 @@ export function DayMostImportant({
   }
   function refine() {
     const previous = currentDraft()
+    const currentDraftState = snapshot.current
     applyRemoteState((draft) => ({ ...draft, draft: previous }))
     void run(
       'refine',
       async (current) => {
+        const expectedSequence = sequence.current
         const result = await request<{ draft: MIDraft }>(
           'draft',
           {
-            statement: state.statement,
-            answers: state.answers,
+            statement: currentDraftState.statement,
+            answers: currentDraftState.answers,
             previous,
-            feedback: state.feedback,
+            feedback: currentDraftState.feedback,
           },
           current,
         )
@@ -516,7 +569,7 @@ export function DayMostImportant({
         applyRemoteState((draft) => ({ ...draft, draft: result.draft, feedback: '', saveRequest: undefined }))
         setEditorVersion((version) => version + 1)
         setRefinementOpen(false)
-        void refreshRevision()
+        void refreshRevision(expectedSequence)
       },
       previous.summary,
     )
@@ -524,17 +577,19 @@ export function DayMostImportant({
   function save() {
     const draft = currentDraft()
     const payload = JSON.stringify(draft)
-    const requestId = state.saveRequest?.payload === payload ? state.saveRequest.id : crypto.randomUUID()
+    const requestId =
+      snapshot.current.saveRequest?.payload === payload ? snapshot.current.saveRequest.id : crypto.randomUUID()
     applyRemoteState((current) => ({ ...current, draft, saveRequest: { id: requestId, payload } }))
     void run(
       'save',
       async (current) => {
         const result = await request<{ view: DayData }>('save', { draft, requestId }, current)
         if (!current()) return
+        localEditSeq.current += 1
         const fresh = emptyDraft()
         snapshot.current = fresh
         setState(fresh)
-        setReadyToDraft(false)
+        setReadyToDraftState(false)
         setDeadlineOpen(false)
         setRefinementOpen(false)
         setOpened(false)
@@ -546,20 +601,21 @@ export function DayMostImportant({
     )
   }
   async function discard() {
-    sequence.current += 1
+    const discardSeq = ++sequence.current
     clearTimeout(syncTimer.current)
+    syncTimer.current = undefined
     needsSync.current = false
     const fresh = emptyDraft()
     localEditSeq.current += 1
     snapshot.current = fresh
     setState(fresh)
-    setBusy(null)
-    setAttachedJobId(null)
+    setBusyState(null)
+    setAttachedState(null)
     setRunningSubject(undefined)
-    setReadyToDraft(false)
+    setReadyToDraftState(false)
     setDeadlineOpen(false)
     setRefinementOpen(false)
-    setError('')
+    setErrorState('')
     setOpened(false)
     clearStoredDraft(ymd)
     try {
@@ -568,7 +624,7 @@ export function DayMostImportant({
         headers: { 'Content-Type': 'application/json' },
         body: '{}',
       })
-      if (response.ok && alive.current) {
+      if (response.ok && alive.current && sequence.current === discardSeq) {
         const updated = (await response.json()) as MISessionView
         serverRevision.current = updated.revision > 0 ? updated.revision : null
       }
@@ -581,11 +637,18 @@ export function DayMostImportant({
     stopDayMicrophone()
     setOpened(true)
     const current = snapshot.current
-    if (current.step === 'interview' && !current.question && readyToDraft && !busy) {
+    if (current.step === 'interview' && !current.question && readyToDraftRef.current && !busyRef.current) {
       void advance(current.statement, current.answers, true)
       return
     }
-    if (current.step === 'choose' && !current.suggestions.length && !current.context && !busy && !error) suggest()
+    if (
+      current.step === 'choose' &&
+      !current.suggestions.length &&
+      !current.context &&
+      !busyRef.current &&
+      !errorRef.current
+    )
+      suggest()
   }
   function close() {
     dictation.keepText()
@@ -595,7 +658,7 @@ export function DayMostImportant({
         ? { ...current, draft: { ...current.draft, body: editor.current.content() } }
         : current
     const next =
-      withEditor.step === 'write' && !withEditor.statement.trim() && !busy
+      withEditor.step === 'write' && !withEditor.statement.trim() && !busyRef.current
         ? { ...withEditor, step: 'choose' as const }
         : withEditor
     if (next !== current) {
@@ -604,7 +667,7 @@ export function DayMostImportant({
       setState(next)
       needsSync.current = true
     }
-    if (needsSync.current && !busy) void flushStateSync(next, { keepalive: true })
+    if (needsSync.current && !busyRef.current) void flushStateSync(next, { keepalive: true })
     setOpened(false)
   }
   const quickField = {

@@ -119,11 +119,16 @@ export function reconcileServerSession(
   if (localOwnsStream) {
     return {
       kind: 'keep',
-      revision: remote.revision > 0 ? remote.revision : local.revision,
+      revision: remote.revision > 0 ? Math.max(remote.revision, local.revision ?? 0) : local.revision,
     }
   }
 
+  const staleRevision = local.revision !== null && remote.revision > 0 && remote.revision < local.revision
+
   if (remote.running) {
+    if (staleRevision) {
+      return { kind: 'keep', revision: local.revision }
+    }
     const draft = remote.draft ?? local.draft
     const sameJob = local.attachedJobId === remote.running.id && local.busy?.action === remote.running.action
     return {
@@ -141,6 +146,11 @@ export function reconcileServerSession(
       revision: remote.revision,
       bodyChanged: draft.draft?.body !== local.draft.draft?.body,
     }
+  }
+
+  // An attached poller still accepts a lower revision with `running: null` so it can recover after a service restart.
+  if (staleRevision && local.attachedJobId === null) {
+    return { kind: 'keep', revision: local.revision }
   }
 
   if (remote.cleared) {
@@ -304,24 +314,32 @@ export function describeMostImportantStatus(input: {
   return null
 }
 
+const TAB_ID = typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function' ? crypto.randomUUID() : 'tab'
+
 /** Notify other same-origin tabs that a day's MI creation session changed. */
-export function broadcastMostImportantChange(ymd: string): void {
+export function broadcastMostImportantChange(ymd: string, sender: string = TAB_ID): void {
   if (typeof BroadcastChannel === 'undefined') return
   try {
     const channel = new BroadcastChannel(CHANNEL_NAME)
-    channel.postMessage({ ymd })
+    channel.postMessage({ ymd, sender })
     channel.close()
   } catch {
     /* Cross-tab signaling is optional; server polling still converges. */
   }
 }
 
-export function subscribeMostImportantChanges(ymd: string, onChange: () => void): () => void {
+export function subscribeMostImportantChanges(
+  ymd: string,
+  onChange: () => void,
+  receiver: string = TAB_ID,
+): () => void {
   if (typeof BroadcastChannel === 'undefined') return () => {}
   try {
     const channel = new BroadcastChannel(CHANNEL_NAME)
-    const listener = (event: MessageEvent<{ ymd?: string }>) => {
-      if (event.data?.ymd === ymd) onChange()
+    const listener = (event: MessageEvent<{ ymd?: string; sender?: string }>) => {
+      if (event.data?.ymd !== ymd) return
+      if (event.data?.sender && event.data.sender === receiver) return
+      onChange()
     }
     channel.addEventListener('message', listener)
     return () => {

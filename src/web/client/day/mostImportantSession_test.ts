@@ -1,6 +1,12 @@
 import { assert, test } from '#test'
 import type { MISessionView } from '../../../service/handler/day/mostImportantSession.ts'
-import { describeMostImportantStatus, emptyDraft, reconcileServerSession } from './mostImportantSession.ts'
+import {
+  broadcastMostImportantChange,
+  describeMostImportantStatus,
+  emptyDraft,
+  reconcileServerSession,
+  subscribeMostImportantChanges,
+} from './mostImportantSession.ts'
 
 test('describeMostImportantStatus summarizes active requests, drafts, suggestions, errors, and other days', () => {
   const idle = emptyDraft()
@@ -263,4 +269,138 @@ test('reconcileServerSession preserves local seeded drafts, attaches without tim
       ownStreamKind: 'keep',
     },
   })
+})
+
+test('reconcileServerSession ignores stale lower revisions while preserving restart recovery for attached pollers', () => {
+  const reviewDraft = {
+    ...emptyDraft(),
+    step: 'review' as const,
+    statement: 'Review Atlas proposal',
+    draft: { summary: 'Review Atlas proposal', dueBy: '', body: 'Clear scope.' },
+  }
+  const interviewDraft = {
+    ...emptyDraft(),
+    step: 'interview' as const,
+    statement: 'Review Atlas proposal',
+    question: null,
+  }
+  const baseRemote: MISessionView = {
+    revision: 0,
+    active: false,
+    cleared: false,
+    saved: false,
+    running: null,
+    draft: null,
+    error: null,
+    readyToDraft: false,
+    otherActive: [],
+  }
+
+  const staleRunning = reconcileServerSession(
+    { draft: reviewDraft, revision: 8, busy: null, attachedJobId: null, error: '', readyToDraft: false },
+    {
+      ...baseRemote,
+      revision: 5,
+      active: true,
+      running: { id: 'job-old', action: 'question', elapsedMs: 500, progress: null },
+      draft: interviewDraft,
+    },
+    10_000,
+  )
+  const staleActive = reconcileServerSession(
+    { draft: reviewDraft, revision: 8, busy: null, attachedJobId: null, error: '', readyToDraft: false },
+    { ...baseRemote, revision: 6, active: true, draft: interviewDraft, readyToDraft: true },
+    10_000,
+  )
+  const staleCleared = reconcileServerSession(
+    { draft: reviewDraft, revision: 8, busy: null, attachedJobId: null, error: '', readyToDraft: false },
+    { ...baseRemote, revision: 6, cleared: true, saved: false },
+    10_000,
+  )
+  const staleOwnStream = reconcileServerSession(
+    {
+      draft: interviewDraft,
+      revision: 6,
+      busy: { action: 'draft', started: 9_000, progress: null },
+      attachedJobId: null,
+      error: '',
+      readyToDraft: false,
+    },
+    { ...baseRemote, revision: 4, active: true, draft: interviewDraft },
+    10_000,
+  )
+  const restartWhileAttached = reconcileServerSession(
+    {
+      draft: interviewDraft,
+      revision: 6,
+      busy: { action: 'draft', started: 9_000, progress: null },
+      attachedJobId: 'job-before-restart',
+      error: '',
+      readyToDraft: false,
+    },
+    {
+      ...baseRemote,
+      revision: 1,
+      active: true,
+      draft: interviewDraft,
+      error: 'Sky restarted while writing your draft. Try again.',
+      readyToDraft: true,
+    },
+    12_000,
+  )
+
+  assert({
+    given:
+      'stale lower-revision running, active, cleared, and own-stream snapshots plus a service restart while attached',
+    should:
+      'never rewind state or revision for stale snapshots, while still recovering an attached poller after restart',
+    actual: {
+      staleRunning,
+      staleActive,
+      staleCleared,
+      staleOwnStream,
+      restartKind: restartWhileAttached.kind,
+      restartRevision: restartWhileAttached.revision,
+      restartAttached: restartWhileAttached.kind === 'update' ? restartWhileAttached.attachedJobId : 'unexpected',
+      restartError: restartWhileAttached.kind === 'update' ? restartWhileAttached.error : '',
+      restartReady: restartWhileAttached.kind === 'update' ? restartWhileAttached.readyToDraft : false,
+    },
+    expected: {
+      staleRunning: { kind: 'keep', revision: 8 },
+      staleActive: { kind: 'keep', revision: 8 },
+      staleCleared: { kind: 'keep', revision: 8 },
+      staleOwnStream: { kind: 'keep', revision: 6 },
+      restartKind: 'update',
+      restartRevision: 1,
+      restartAttached: null,
+      restartError: 'Sky restarted while writing your draft. Try again.',
+      restartReady: true,
+    },
+  })
+})
+
+test('broadcastMostImportantChange suppresses same-tab self-echo while notifying other tabs for the same day', async () => {
+  const received: string[] = []
+  const delivered = Promise.withResolvers<void>()
+  const record = (label: string) => {
+    received.push(label)
+    if (received.length === 2) delivered.resolve()
+  }
+  const offSameDay = subscribeMostImportantChanges('2030-06-17', () => record('same-day'), 'tab-a')
+  const offOtherDay = subscribeMostImportantChanges('2030-06-18', () => record('other-day'), 'tab-a')
+  try {
+    broadcastMostImportantChange('2030-06-17', 'tab-a')
+    broadcastMostImportantChange('2030-06-18', 'tab-b')
+    broadcastMostImportantChange('2030-06-17', 'tab-b')
+    await delivered.promise
+    assert({
+      given: 'broadcasts from the same tab and from another tab across two dates',
+      should: 'ignore same-tab self-echo and deliver cross-tab changes only to matching day subscribers',
+      actual: received,
+      expected: ['other-day', 'same-day'],
+    })
+  } finally {
+    offSameDay()
+    offOtherDay()
+  }
 })
