@@ -33,11 +33,10 @@ over SSE, with heartbeats while the model is quiet. Only real work advances a
 stage; the client's changing captions and elapsed time never mark work complete.
 The validated final result is the same object returned to JSON and CLI callers.
 
-The open composer renews a service activity hold across the whole interaction,
-including time spent answering and reviewing. Closing, saving, or discarding
-releases it; a lost tab's lease expires after two minutes. Each generation and
-save also holds the service until its response finishes, even if the page leaves.
-Automatic restarts therefore wait for the creation flow to finish.
+Each active generation and save holds the service (`creating a most important`) until its response finishes, even if
+the page leaves.
+Automatic restarts therefore wait for in-flight AI or save work to finish, while an idle open composer never blocks
+restarts because drafts persist in both browser session storage and the planning state directory.
 
 ## Accepting and completing
 

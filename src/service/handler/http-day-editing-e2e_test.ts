@@ -1339,21 +1339,6 @@ const MI_DAY = new PlainDate('2030-06-17')
 const MI_FILE = path.posix.join('time', dayFile(MI_DAY))
 const MI_EMPTY = '---\nstarted: 08:00\nended:\n---\n\n# 2030-06-17\n\n## Notes\n\nA sample day.\n'
 
-interface ActivityPayload {
-  id: string
-  active: boolean
-}
-
-function waitForActivity(page: Page, active: boolean, id?: string): Promise<string> {
-  return page
-    .waitForResponse((response) => {
-      if (!response.url().endsWith('/mi/activity')) return false
-      const payload = response.request().postDataJSON() as ActivityPayload
-      return payload.active === active && (id === undefined || payload.id === id)
-    })
-    .then((response) => (response.request().postDataJSON() as ActivityPayload).id)
-}
-
 const miChoices: MISuggestion[] = [
   {
     summary: 'Send Atlas proposal for feedback',
@@ -1399,9 +1384,7 @@ test(
         )
         await page.setViewportSize({ width: 1280, height: 800 })
         await page.goto(`${origin}/${MI_DAY.ymd}`)
-        const session = waitForActivity(page, true)
         await page.getByRole('button', { name: 'Continue draft', exact: true }).click()
-        const sessionId = await session
         const dialog = page.getByRole('dialog')
         const editor = dialog.getByRole('textbox', { name: 'Task document', exact: true })
         await editor.getByText('The review draft is ready to share with the support team.', { exact: true }).waitFor()
@@ -1511,9 +1494,8 @@ test(
           })
           assert({ given: 'the long review', should: 'render without browser errors', actual: errors, expected: [] })
         } finally {
-          const released = waitForActivity(page, false, sessionId)
           await dialog.getByRole('button', { name: 'Close', exact: true }).click()
-          await released
+          await dialog.waitFor({ state: 'hidden' })
         }
       },
     )
@@ -1590,7 +1572,6 @@ test(
           },
           expected: { cards: 0, copy: "＋ What's most important?" },
         })
-        const firstSession = waitForActivity(page, true)
         await invitation.click()
         const dialog = page.getByRole('dialog')
         await dialog.getByText('Reading your recent days and plans…', { exact: true }).waitFor()
@@ -1601,15 +1582,23 @@ test(
         await dialog.getByRole('status').locator('strong').filter({ hasNotText: beforeCaption }).waitFor()
         assert({
           given: 'a slow model after the notebook context is ready',
-          should: 'show animated placeholders, changing copy and real stages while writing your own stays available',
+          should: 'show animated placeholders, changing copy, real stages, and hold restarts while generating',
           actual: {
             skeletons: await dialog.locator('.sky-mi-skeleton').count(),
             changing: beforeCaption !== (await dialog.getByRole('status').locator('strong').innerText()),
             completed: await dialog.locator('.sky-mi-stages [data-state="done"]').count(),
             active: await dialog.locator('.sky-mi-stages [aria-current="step"]').innerText(),
             own: await dialog.getByRole('button', { name: 'Write your own', exact: true }).isEnabled(),
+            restartBlocked: holding().includes('creating a most important'),
           },
-          expected: { skeletons: 3, changing: true, completed: 1, active: '2\nChoose priorities', own: true },
+          expected: {
+            skeletons: 3,
+            changing: true,
+            completed: 1,
+            active: '2\nChoose priorities',
+            own: true,
+            restartBlocked: true,
+          },
         })
         suggestionsReady.resolve()
         await dialog.getByText('Writing your shortlist…', { exact: true }).waitFor()
@@ -1639,11 +1628,10 @@ test(
           ],
           expected: [3, 1, 1],
         })
-        const firstSessionId = await firstSession
         const footer = await dialog.locator('.sky-mi-footer').boundingBox()
         assert({
           given: 'a shortlist with a long background explanation',
-          should: 'keep the explanation collapsed and all initial choices above visible controls',
+          should: 'keep the explanation collapsed, keep choices visible, and not block restarts while idle',
           actual: {
             background: await dialog.locator('.sky-mi-background .sky-mi-context').isVisible(),
             choicesFit: await dialog
@@ -1653,7 +1641,7 @@ test(
             footer: footer !== null && footer.y + footer.height <= 900,
             restartBlocked: holding().includes('creating a most important'),
           },
-          expected: { background: false, choicesFit: true, footer: true, restartBlocked: true },
+          expected: { background: false, choicesFit: true, footer: true, restartBlocked: false },
         })
         await page.setViewportSize({ width: 390, height: 844 })
         await page.locator('.mantine-Drawer-content').waitFor()
@@ -1713,9 +1701,8 @@ test(
             scheduling: 0,
           },
         })
-        const firstReleased = waitForActivity(page, false, firstSessionId)
         await dialog.getByRole('button', { name: 'Keep for later', exact: true }).click()
-        await firstReleased
+        await dialog.waitFor({ state: 'hidden' })
         await page.reload()
         await page.getByRole('button', { name: 'Continue draft', exact: true }).waitFor()
         assert({
@@ -1724,13 +1711,9 @@ test(
           actual: await page.locator('.sky-day-priority').count(),
           expected: 0,
         })
-        const secondSession = waitForActivity(page, true)
         await page.getByRole('button', { name: 'Continue draft', exact: true }).click()
-        const secondSessionId = await secondSession
-        const secondReleased = waitForActivity(page, false, secondSessionId)
         await dialog.getByRole('button', { name: 'Add to day', exact: true }).click()
         await dialog.waitFor({ state: 'detached' })
-        await secondReleased
         const row = page.locator('.sky-prow').filter({ hasText: 'Send Jane the Atlas options for review' })
         await row.waitFor()
         const card = page.locator('.sky-day-priority')
@@ -1767,10 +1750,8 @@ test(
           },
         })
         await page.setViewportSize({ width: 390, height: 844 })
-        const thirdSession = waitForActivity(page, true)
         const thirdSuggest = page.waitForResponse((response) => response.url().endsWith('/mi/suggest'))
         await page.getByRole('button', { name: 'Add another', exact: true }).click()
-        const thirdSessionId = await thirdSession
         await dialog.getByRole('button', { name: 'Write your own', exact: true }).click()
         await dialog
           .getByRole('textbox', { name: 'Your most important task', exact: true })
@@ -1785,9 +1766,8 @@ test(
           actual: { overflow: await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), errors },
           expected: { overflow: false, errors: [] },
         })
-        const released = waitForActivity(page, false, thirdSessionId)
         await dialog.getByRole('button', { name: 'Discard draft', exact: true }).click()
-        await released
+        await dialog.waitFor({ state: 'hidden' })
         await (await thirdSuggest).finished()
         await (await thirdQuestion).finished()
         assert({
@@ -1850,17 +1830,13 @@ test(
         await page.goto(`${origin}/${MI_DAY.ymd}`)
         const invitation = page.getByRole('button', { name: "What's most important?", exact: true })
         await invitation.waitFor()
-        const firstSession = waitForActivity(page, true)
         await invitation.click()
-        const firstSessionId = await firstSession
         const dialog = page.getByRole('dialog', { name: 'Most important' })
         await dialog.getByText('18 notes and plans in context', { exact: true }).waitFor()
 
         // Closing while suggest is running leaves a live entry in the Most Important section.
-        const firstReleased = waitForActivity(page, false, firstSessionId)
         await dialog.getByRole('button', { name: 'Close', exact: true }).click()
         await dialog.waitFor({ state: 'hidden' })
-        await firstReleased
         const statusCard = page.locator('.sky-mi-in-progress')
         await statusCard.getByText("Finding what's most important", { exact: true }).waitFor()
         const openBtn = statusCard.getByRole('button', { name: 'Open', exact: true })

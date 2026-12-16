@@ -13,7 +13,6 @@ import { MIActivity, MISuggestionSkeletons, type MIAction, type MIWorking } from
 import { DictationInput } from './DictationInput.tsx'
 import { stopDayMicrophone } from './entryDictation.ts'
 import { EntryMicrophone } from './EntryMicrophone.tsx'
-import { holdMostImportantActivity } from './mostImportantActivity.ts'
 import {
   broadcastMostImportantChange,
   clearStoredDraft,
@@ -327,10 +326,6 @@ export function DayMostImportant({
   useEffect(() => {
     if (deadlineOpen) deadline.current?.focus()
   }, [deadlineOpen])
-  useEffect(() => {
-    if (!opened) return
-    return holdMostImportantActivity(ymd)
-  }, [opened, ymd])
   useEffect(() => {
     saveStoredDraft(ymd, state, serverRevision.current)
   }, [state, ymd])

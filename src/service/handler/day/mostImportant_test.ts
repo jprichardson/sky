@@ -19,7 +19,7 @@ const DRAFT = {
   body: '## Why this matters\n\nJane needs a concrete proposal.\n\n## Done when\n\n- Proposal sent.\n',
 }
 
-test('automatic reload waits for open creation sessions and the final in-flight model request', async () => {
+test('automatic reload waits for in-flight MI requests while idle activity pings never block restarts', async () => {
   const root = await mkdtemp(path.join(tmpdir(), 'sky-mi-reload-'))
   const finish = Promise.withResolvers<void>()
   const codes: number[] = []
@@ -44,7 +44,6 @@ test('automatic reload waits for open creation sessions and the final in-flight 
     today: () => DAY,
     mostImportant: ai,
   })
-  const sessions = [crypto.randomUUID(), crypto.randomUUID()]
   const activity = (id: string, active: boolean) =>
     app.request(`/${DAY.ymd}/mi/activity`, {
       method: 'POST',
@@ -53,55 +52,42 @@ test('automatic reload waits for open creation sessions and the final in-flight 
     })
   const settle = () => new Promise((resolve) => setTimeout(resolve, 20))
   try {
-    for (const id of sessions) await activity(id, true)
-    gate.request('source changed')
-    await settle()
-    const betweenQuestions = [...codes]
-    await activity(sessions[0], false)
-    await settle()
-    const otherTab = [...codes]
+    const legacyPing = await (await activity(crypto.randomUUID(), true)).json()
+    const heldAfterPing = gate.status().holding
     const response = await app.request(`/${DAY.ymd}/mi/suggest`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' },
       body: '{}',
     })
-    await activity(sessions[1], false)
+    gate.request('source changed')
     await settle()
     const generating = [...codes]
+    const heldWhileGenerating = gate.status().holding
     finish.resolve()
     await response.text()
     await settle()
     assert({
-      given: 'a pending reload while two creation dialogs are open, then both close during model work',
-      should: 'wait across questions, respect the other tab, and restart only when the last request finishes',
-      actual: { betweenQuestions, otherTab, generating, after: codes, holding: gate.status().holding },
-      expected: { betweenQuestions: [], otherTab: [], generating: [], after: [RELOAD_EXIT_CODE], holding: [] },
-    })
-    const stale = await (await activity(sessions[0], true)).json()
-    const outOfOrder = crypto.randomUUID()
-    sessions.push(outOfOrder)
-    await activity(outOfOrder, false)
-    const lateStart = await (await activity(outOfOrder, true)).json()
-    const fresh = crypto.randomUUID()
-    sessions.push(fresh)
-    const reopened = await (await activity(fresh, true)).json()
-    const heldAfterReopen = gate.status().holding
-    await activity(fresh, false)
-    assert({
-      given: 'a late renewal after release, an out-of-order start after release, and a fresh creation session',
-      should: 'ignore both stale activations and still hold for the fresh session',
-      actual: { stale, lateStart, reopened, heldAfterReopen, cleared: gate.status().holding },
+      given: 'a legacy /mi/activity ping followed by an in-flight model request with a pending reload',
+      should: 'never hold on idle activity pings, hold while generating, and restart once the request finishes',
+      actual: {
+        legacyPing,
+        heldAfterPing,
+        generating,
+        heldWhileGenerating,
+        after: codes,
+        holdingAfter: gate.status().holding,
+      },
       expected: {
-        stale: { active: false },
-        lateStart: { active: false },
-        reopened: { active: true },
-        heldAfterReopen: ['creating a most important'],
-        cleared: [],
+        legacyPing: { active: false },
+        heldAfterPing: [],
+        generating: [],
+        heldWhileGenerating: ['creating a most important'],
+        after: [RELOAD_EXIT_CODE],
+        holdingAfter: [],
       },
     })
   } finally {
     finish.resolve()
-    for (const id of sessions) await activity(id, false)
     gate.close()
     await rm(root, { recursive: true, force: true })
   }
@@ -363,18 +349,12 @@ test('MI session exposes live jobs across disconnects, auto-drafts when question
     })
     const afterCurrentEdit = await readSession()
 
-    const leaseId = crypto.randomUUID()
-    await post('activity', { id: leaseId, active: true })
-    const heldBeforeDiscard = holding().includes('creating a most important')
     await post('discard', {})
     const afterDiscard = await readSession()
-    const heldAfterDiscard = holding().includes('creating a most important')
-    const staleRenewal = (await (await post('activity', { id: leaseId, active: true })).json()) as { active: boolean }
 
     assert({
-      given:
-        'disconnected SSE requests, duplicate suggest, auto-draft handoff, state sync, activity lease, and discard',
-      should: 'preserve running progress and results on the service and clear both draft and open leases on discard',
+      given: 'disconnected SSE requests, duplicate suggest, auto-draft handoff, state sync, and discard',
+      should: 'preserve running progress and results on the service and clear cleanly on discard',
       actual: {
         initialActive: initial.active,
         initialRevision: initial.revision,
@@ -388,9 +368,7 @@ test('MI session exposes live jobs across disconnects, auto-drafts when question
         autoDraftTitle: afterAutoDraft.draft?.draft?.summary,
         staleIgnored: afterStaleEdit.draft?.statement !== 'Stale overwrite',
         currentApplied: afterCurrentEdit.draft?.draft?.summary,
-        heldBeforeDiscard,
-        heldAfterDiscard,
-        staleRenewalActive: staleRenewal.active,
+        holdingAfterDiscard: holding().includes('creating a most important'),
         discardedActive: afterDiscard.active,
         discardedCleared: afterDiscard.cleared,
       },
@@ -407,9 +385,7 @@ test('MI session exposes live jobs across disconnects, auto-drafts when question
         autoDraftTitle: DRAFT.summary,
         staleIgnored: true,
         currentApplied: 'Updated Atlas summary',
-        heldBeforeDiscard: true,
-        heldAfterDiscard: false,
-        staleRenewalActive: false,
+        holdingAfterDiscard: false,
         discardedActive: false,
         discardedCleared: true,
       },

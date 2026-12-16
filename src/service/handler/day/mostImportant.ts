@@ -17,7 +17,6 @@ import { hash } from '#lib/outbox/files.ts'
 import { hasDaySummary } from '#shared/nbfs/daySummary.ts'
 import { dayFile } from '#shared/nbfs/mod.ts'
 import { PlainDate } from '#universal/dates/nbdt/mod.ts'
-import { touch } from '../../activity.ts'
 import isDay from './isDay.ts'
 import type { ItemRoutesOptions } from './itemContext.ts'
 import {
@@ -76,43 +75,11 @@ const stateSync = z.object({
   baseRevision: z.number().int().min(0).optional(),
   cancelSuggest: z.boolean().optional(),
 })
-const MI_ACTIVITY_HOLD_MS = 120_000
 
 export function createMostImportantRoutes(options: ItemRoutesOptions & { ai?: MostImportantAI }): Hono {
   const app = new Hono()
   const ai = options.ai ?? createMostImportantAI()
   const sessions = new MostImportantSessions(options.stateDir)
-  const released = new Map<string, ReturnType<typeof setTimeout>>()
-  const activeLeases = new Map<string, Set<string>>()
-  const markReleased = (key: string) => {
-    clearTimeout(released.get(key))
-    const timer = setTimeout(() => released.delete(key), MI_ACTIVITY_HOLD_MS)
-    timer.unref()
-    released.set(key, timer)
-  }
-  const trackLease = (ymd: string, key: string) => {
-    let keys = activeLeases.get(ymd)
-    if (!keys) {
-      keys = new Set()
-      activeLeases.set(ymd, keys)
-    }
-    keys.add(key)
-  }
-  const untrackLease = (ymd: string, key: string) => {
-    const keys = activeLeases.get(ymd)
-    if (!keys) return
-    keys.delete(key)
-    if (keys.size === 0) activeLeases.delete(ymd)
-  }
-  const releaseDayLeases = (ymd: string) => {
-    const keys = activeLeases.get(ymd)
-    if (!keys) return
-    for (const key of keys) {
-      markReleased(key)
-      touch(key, 'creating a most important', 0)
-    }
-    activeLeases.delete(ymd)
-  }
 
   const startDraftJob = (ymd: string, date: PlainDate, input: MIDraftInput): MIJobHandle<{ draft: MIDraft }> => {
     const isRefine = Boolean(input.previous)
@@ -180,20 +147,10 @@ export function createMostImportantRoutes(options: ItemRoutesOptions & { ai?: Mo
     if (action === 'activity') {
       const input = activity.safeParse(body)
       if (!input.success) return c.json({ error: 'Invalid creation session.' }, 400)
-      // Renewed while the composer is open, including time spent answering and reviewing.
-      // A lost tab expires instead of preventing every future service reload.
-      // Once a creation session releases, ignore stale renewals for that ID that arrive out of order.
-      const key = `most-important:${ymd}:${input.data.id}`
-      if (!input.data.active) {
-        markReleased(key)
-        untrackLease(ymd, key)
-        touch(key, 'creating a most important', 0)
-        return c.json({ active: false })
-      }
-      if (released.has(key)) return c.json({ active: false })
-      trackLease(ymd, key)
-      touch(key, 'creating a most important', MI_ACTIVITY_HOLD_MS)
-      return c.json({ active: true })
+      // Drafts persist in sessionStorage and under stateDir, so an idle open dialog never blocks
+      // service restarts. Only actual in-flight model/save jobs hold `'creating a most important'`.
+      // Keep the route returning `{ active: false }` so pre-reload tabs stop renewing cleanly.
+      return c.json({ active: false })
     }
     if (action === 'state') {
       const input = stateSync.safeParse(body)
@@ -206,7 +163,6 @@ export function createMostImportantRoutes(options: ItemRoutesOptions & { ai?: Mo
       )
     }
     if (action === 'discard') {
-      releaseDayLeases(ymd)
       return c.json(await sessions.discard(ymd))
     }
     if (action !== 'save' && (await hasDaySummary(path.join(options.timeDir, dayFile(date)))))
@@ -354,10 +310,7 @@ export function createMostImportantRoutes(options: ItemRoutesOptions & { ai?: Mo
               )
               return { saved, view: await options.view(ymd) }
             },
-            onSuccess: (session) => {
-              sessions.applySaved(session)
-              releaseDayLeases(ymd)
-            },
+            onSuccess: (session) => sessions.applySaved(session),
           }),
         )
       }
