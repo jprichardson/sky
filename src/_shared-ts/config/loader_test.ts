@@ -6,6 +6,31 @@ import { assert, test } from '#test'
 import { loadSkyConfig } from './loader.ts'
 import { setConfigValue } from './write.ts'
 
+test('agent mode requires a display identity and is independent of headless operation', async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'sky-agent-config-'))
+  const file = path.join(dir, 'config.jsonc')
+  try {
+    const load = async (data: unknown) => {
+      await writeFile(file, JSON.stringify(data))
+      return loadSkyConfig(file).agent
+    }
+    const identity = { name: 'Atlas', role: 'Research' }
+    assert({
+      given: 'a personal server, an incomplete identity, and agents with and without a desktop',
+      should: 'expose only the configured name and role on agent installations',
+      actual: [
+        await load({ headless: true }),
+        await load({ agent: { name: 'Atlas', role: '  ' } }),
+        await load({ agent: { ...identity, extra: 'local' } }),
+        await load({ headless: true, agent: identity }),
+      ],
+      expected: [undefined, undefined, identity, identity],
+    })
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
 test('headless setup defaults to a calendar day with portable startup tasks', async () => {
   const dir = await mkdtemp(path.join(tmpdir(), 'sky-calendar-'))
   const file = path.join(dir, 'config.jsonc')

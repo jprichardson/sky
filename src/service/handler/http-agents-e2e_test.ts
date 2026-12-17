@@ -12,6 +12,7 @@ import { launchSharedBrowser, PNG_1X1_BASE64 } from './httpWysiwygE2eTestHelpers
 function fixture() {
   const rows: AgentSummary[] = []
   const agents: AgentsHost = {
+    identity: () => undefined,
     async portrait(key) {
       return rows.some((a) => a.key === key) ? Buffer.from(PNG_1X1_BASE64, 'base64') : null
     },

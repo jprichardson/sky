@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Executed inside the agent's Ubuntu image. Only the step and the validated timezone are arguments.
+# Executed inside the agent's Ubuntu image. The identity step also receives the display name and role as JSON.
 set -euo pipefail
 export DEBIAN_FRONTEND=noninteractive
 export HOME=/home/sky
@@ -49,6 +49,17 @@ case "$1" in
     if [ ! -f "$HOME/.sky/config.jsonc" ]; then
       as_sky "$app/bin/sky" init --headless --timezone "$TZ" --port 9999
     fi
+    ;;
+  identity)
+    cd "$app/src"
+    as_sky bun -e '
+      import { readSkyConfigFile } from "./_shared-ts/config/loader.ts"
+      import { setConfigValues } from "./_shared-ts/config/write.ts"
+      const { name, role } = JSON.parse(process.argv[1])
+      const current = readSkyConfigFile()?.parsed.agent
+      if (current?.name !== name || current?.role !== role)
+        setConfigValues([{ path: ["agent", "name"], value: name }, { path: ["agent", "role"], value: role }])
+    ' "$3"
     ;;
   browser)
     cd "$app/src"

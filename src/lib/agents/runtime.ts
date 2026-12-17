@@ -3,6 +3,8 @@ import { homedir } from 'node:os'
 import * as path from 'node:path'
 import type { agentRoots } from '#config'
 import { getCommandPath, runCommand } from '#lib/sys/command.ts'
+import type { AgentIdentity } from '#shared/config/types.ts'
+import { portraitPath, readPortrait } from './portrait.ts'
 import type { AgentAction } from './types.ts'
 
 export type Roots = ReturnType<typeof agentRoots>
@@ -11,6 +13,7 @@ export interface Operation {
   roots: Roots
   port: number
   timezone: string
+  agent: AgentIdentity
 }
 
 export async function findSmolvm() {
@@ -122,12 +125,36 @@ export function machine(binary: string, roots: Roots) {
       const machines: MachineInfo[] = JSON.parse(await command(['ls', '--json']))
       return machines.find((x) => x.name === vmName)
     },
-    async install(step: string, timezone: string) {
+    async install(step: string, timezone: string, agent?: AgentIdentity) {
       const script = await readFile(new URL('./guest.sh', import.meta.url), 'utf8')
-      await command(
-        ['exec', '--name', vmName, '--timeout', '18m', '--', '/bin/bash', '-euc', script, 'sky-setup', step, timezone],
-        1_100_000,
-      )
+      const args = [
+        'exec',
+        '--name',
+        vmName,
+        '--timeout',
+        '18m',
+        '--',
+        '/bin/bash',
+        '-euc',
+        script,
+        'sky-setup',
+        step,
+        timezone,
+      ]
+      if (agent) {
+        // Pass data as an argument, never as part of the shell program or a new mount.
+        args.push(JSON.stringify({ name: agent.name, role: agent.role }))
+        if (await readPortrait(roots.DIR_SKY_LOCAL)) {
+          await command([
+            'cp',
+            '--mode',
+            '644',
+            portraitPath(roots.DIR_SKY_LOCAL),
+            vmName + ':/home/sky/.sky/portrait.png',
+          ])
+        }
+      }
+      await command(args, 1_100_000)
     },
   }
 }

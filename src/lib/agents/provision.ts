@@ -25,7 +25,7 @@ const steps = [
 
 /** Long downloads continue through host service restarts. Resume at the first unfinished step. */
 export default async function provision(
-  { roots, action, port, timezone }: Operation,
+  { roots, action, port, timezone, agent }: Operation,
   runtime = { findSmolvm, machine, health },
 ) {
   const binary = await runtime.findSmolvm()
@@ -63,6 +63,9 @@ export default async function provision(
     installed++
     if (installed < steps.length) await writeJson(marker, installed)
   }
+  // Run outside the numbered install steps so previously provisioned machines get an identity too.
+  await stage('Setting up the agent profile')
+  await vm.install('identity', timezone, agent)
   await stage('Waiting for Sky to answer')
   if (firstBoot) {
     // A stopped VM launches the installed supervisor automatically. The initial installation runs

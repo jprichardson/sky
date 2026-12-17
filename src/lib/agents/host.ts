@@ -1,13 +1,14 @@
-import { constants } from 'node:fs'
-import { lstat, mkdir, open, readdir, writeFile } from 'node:fs/promises'
+import { mkdir, readdir, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:net'
 import * as path from 'node:path'
 import { z } from 'zod'
 import { missing, readJson, withProcessLock, writeJson } from '#lib/jobs/files.ts'
 import { createProcessJob } from '#lib/jobs/mod.ts'
 import { readSystemTimezone } from '#lib/sys/systemTimezone.ts'
+import { agentIdentity, readSkyConfigFile } from '#shared/config/loader.ts'
 import { AGENTS_FOLDER } from '#shared/config/roots.ts'
 import { PlainDate } from '#universal/dates/nbdt/mod.ts'
+import { portraitVersion, readPortrait } from './portrait.ts'
 import {
   checkFolder,
   findSmolvm,
@@ -22,10 +23,12 @@ import {
 import {
   agentKey,
   agentName,
+  selfKey,
   type AgentAction,
   type AgentBrief,
   type AgentsReport,
   type AgentSummary,
+  type NotebookAgent,
 } from './types.ts'
 
 export const agentBrief = z.strictObject({
@@ -53,10 +56,6 @@ interface HostConfig {
   agentRoots(key: string): Roots
 }
 export class AgentError extends Error {}
-
-// Keep the identity displayed by the host beside its registration, outside the guest's writable mounts.
-const portraitPath = (roots: Roots) => path.join(roots.DIR_SKY_LOCAL, 'portrait.png')
-const maxPortraitBytes = 8 * 1024 * 1024
 
 function choosePort(): Promise<number> {
   return new Promise((resolve, reject) => {
@@ -106,6 +105,17 @@ const lifecycle = (roots: Roots) =>
 
 export function createAgentsHost(config: HostConfig, runtime = { findSmolvm, lifecycle, machine, health }) {
   const directory = path.join(config.DIR_SKY_LOCAL, AGENTS_FOLDER)
+  // An existing VM may already be serving pages when the host provisions its identity.
+  const identity = (): NotebookAgent | undefined => {
+    try {
+      const file = readSkyConfigFile(path.join(config.DIR_SKY_LOCAL, 'config.jsonc'))
+      const agent = agentIdentity(file?.parsed?.agent)
+      if (agent) return { ...agent, key: selfKey, portraitVersion: portraitVersion(config.DIR_SKY_LOCAL) }
+    } catch {
+      // Keep serving the notebook if the local settings are temporarily unreadable.
+      return undefined
+    }
+  }
   const timezone = async () => config.TIMEZONE || (await readSystemTimezone()) || 'UTC'
   const file = (roots: Roots) => path.join(roots.DIR_SKY_LOCAL, 'agent.json')
   const read = async (key: string) => {
@@ -122,17 +132,17 @@ export function createAgentsHost(config: HostConfig, runtime = { findSmolvm, lif
   const start = async (record: RecordData, action: AgentAction) => {
     const roots = config.agentRoots(record.key)
     const job = runtime.lifecycle(roots)
-    const active = await job.start({ roots, port: record.port, timezone: record.timezone, action })
+    const agent = { name: record.name, role: record.role }
+    const active = await job.start({ roots, port: record.port, timezone: record.timezone, action, agent })
     if (active.input.action !== action)
       throw new AgentError('An operation is already in progress. Wait for it to finish.')
   }
   async function summary(record: RecordData, binary: string | null): Promise<AgentSummary> {
     const roots = config.agentRoots(record.key)
-    const photo = await lstat(portraitPath(roots)).catch(() => null)
-    const portraitVersion = photo?.isFile() && photo.size <= maxPortraitBytes ? photo.mtimeMs : undefined
+    const version = portraitVersion(roots.DIR_SKY_LOCAL)
     const result = (status: AgentSummary['status'], message: string) => ({
       ...record,
-      portraitVersion,
+      portraitVersion: version,
       status,
       message,
     })
@@ -171,21 +181,11 @@ export function createAgentsHost(config: HostConfig, runtime = { findSmolvm, lif
     return result('stopped', 'The notebook is saved. Start this agent to reopen it.')
   }
   return {
+    identity,
     async portrait(key: string) {
+      if (key === selfKey) return identity() ? readPortrait(config.DIR_SKY_LOCAL) : null
       if (!(await read(key).catch(() => null))) return null
-      const file = await open(
-        portraitPath(config.agentRoots(key)),
-        constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
-      ).catch(() => null)
-      if (!file) return null
-      try {
-        const stat = await file.stat()
-        if (!stat.isFile() || stat.size > maxPortraitBytes) return null
-        const bytes = await file.readFile()
-        return bytes.subarray(0, 8).equals(Buffer.from('89504e470d0a1a0a', 'hex')) ? bytes : null
-      } finally {
-        await file.close()
-      }
+      return readPortrait(config.agentRoots(key).DIR_SKY_LOCAL)
     },
     async list(): Promise<AgentsReport> {
       const binary = await runtime.findSmolvm()

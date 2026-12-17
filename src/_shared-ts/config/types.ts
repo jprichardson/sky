@@ -57,8 +57,15 @@ export interface PodcastConfig {
   voices?: Partial<Record<PodcastHost, PodcastVoice>>
 }
 
+/** The identity this Sky represents. It grants no access or permission to act. */
+export interface AgentIdentity {
+  name: string
+  role: string
+}
+
 export interface SkyConfig {
   version: number
+  agent?: AgentIdentity
   /** Calendar days, unattended startup and no desktop interaction. */
   headless?: boolean
   /** Operating IANA time zone. Omit to follow the machine. */

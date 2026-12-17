@@ -1,10 +1,17 @@
+import type { AgentIdentity } from '#shared/config/types.ts'
+
 /** Both the creation form and the guest's initial profile use this brief. */
-export interface AgentBrief {
-  name: string
-  role: string
+export interface AgentBrief extends AgentIdentity {
   responsibilities: string
   success: string
   personality: string
+}
+
+/** Reserved outside the namespace of registered agent keys. */
+export const selfKey = '_self'
+export interface NotebookAgent extends AgentIdentity {
+  key: typeof selfKey
+  portraitVersion?: number
 }
 
 // This key names the agent's three permanent directories. A later display-name change must keep it.

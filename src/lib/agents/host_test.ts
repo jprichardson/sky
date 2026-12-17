@@ -68,12 +68,22 @@ test('one private notebook per agent with a durable start and stop target', asyn
         results.filter((x) => x.status === 'fulfilled').length,
         operations.map((x) => x.action),
         operations[0]?.roots,
+        operations[0]?.agent,
         operations[0]?.port === operations[1]?.port,
         [brief.personality, brief.success, brief.responsibilities].every((s) => profile.includes(s)),
         report.agents.map((a) => [a.role, a.timezone]),
         await readdir(roots.DIR_USER_DATA),
       ],
-      expected: [1, ['start', 'stop'], roots, true, true, [[brief.role, 'UTC']], []],
+      expected: [
+        1,
+        ['start', 'stop'],
+        roots,
+        { name: report.agents[0]?.name, role: brief.role },
+        true,
+        true,
+        [[brief.role, 'UTC']],
+        [],
+      ],
     })
   } finally {
     await close()
@@ -155,6 +165,7 @@ test('provisioning limits mounts to the two folders, resumes interrupted install
     const { DIR_BASE, DIR_USER_DATA } = op.roots
     const commands: string[][] = [],
       steps: string[] = []
+    const identities: Operation['agent'][] = []
     const shared_folders = [
       { host: DIR_BASE, guest: '/home/sky/Sky', mode: 'rw' },
       { host: DIR_USER_DATA, guest: '/home/sky/Sky-Data', mode: 'rw' },
@@ -174,8 +185,9 @@ test('provisioning limits mounts to the two folders, resumes interrupted install
           }
         return ''
       },
-      install: async (step: string) => {
+      install: async (step: string, _timezone: string, agent?: Operation['agent']) => {
         steps.push(step)
+        if (step === 'identity' && agent) identities.push(agent)
         if (step === 'browser' && interrupt) {
           interrupt = false
           throw new Error('Download interrupted')
@@ -185,15 +197,18 @@ test('provisioning limits mounts to the two folders, resumes interrupted install
     const runner = { ...runtime, machine: () => vm, health: async () => 'running' as const }
     const problem = await failure(() => provision(op, runner))
     await provision(op, runner)
+    const updated = { ...op.agent, role: 'Research' }
+    await provision({ ...op, agent: updated }, runner)
     const create = commands[0]!
     shared_folders.push({ host: '/unexpected', guest: '/extra', mode: 'rw' })
     const unsafe = await failure(() => provision(op, runner))
     assert({
-      given: 'a failed Chromium download, retry and an unexpected third share',
-      should: 'resume without reinstalling Sky and refuse the altered machine',
+      given: 'a failed download, retry, later start and an unexpected third share',
+      should: 'resume setup, refresh the identity without reinstalling Sky and refuse the altered machine',
       actual: [
         problem.includes('interrupted'),
         steps,
+        identities,
         commands.map((c) => c[0]),
         create.filter((_, i) => create[i - 1] === '--volume'),
         create.includes('--block-private'),
@@ -203,7 +218,8 @@ test('provisioning limits mounts to the two folders, resumes interrupted install
       ],
       expected: [
         true,
-        ['system', 'sky', 'browser', 'browser', 'service'],
+        ['system', 'sky', 'browser', 'browser', 'service', 'identity', 'identity'],
+        [op.agent, updated],
         ['create', 'start', 'exec'],
         [DIR_BASE + ':/home/sky/Sky:rw', DIR_USER_DATA + ':/home/sky/Sky-Data:rw'],
         true,

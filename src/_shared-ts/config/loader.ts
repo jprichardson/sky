@@ -14,6 +14,7 @@ import {
 import isValidTimezoneIANA from '../universal/dates/timezones/isValidTimezoneIANA.ts'
 import { DIR_SKY_LOCAL } from './roots.ts'
 import type {
+  AgentIdentity,
   DayReviewConfig,
   GoogleAccountCategory,
   OpenSavedTarget,
@@ -203,6 +204,16 @@ export function operatingTimezone(zone: unknown): string {
   return zone
 }
 
+/** Only these two display fields may leave the local agent configuration. */
+export function agentIdentity(value: unknown): AgentIdentity | undefined {
+  if (!value || typeof value !== 'object' || !('name' in value) || !('role' in value)) return
+  if (typeof value.name !== 'string' || typeof value.role !== 'string') return
+  const name = value.name.trim()
+  const role = value.role.trim()
+  if (!name || !role || name.length > 40 || role.length > 80 || /[\r\n]/.test(name + role)) return
+  return { name, role }
+}
+
 export function loadSkyConfig(configPath = SKY_CONFIG_PATH): SkyConfig {
   const config = defaults()
 
@@ -216,6 +227,7 @@ export function loadSkyConfig(configPath = SKY_CONFIG_PATH): SkyConfig {
       )
     }
 
+    if (parsed.agent !== undefined) config.agent = agentIdentity(parsed.agent)
     if (parsed.timezone !== undefined) config.timezone = operatingTimezone(parsed.timezone)
     if (parsed.headless === true) {
       config.headless = true
