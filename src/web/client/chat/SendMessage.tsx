@@ -15,6 +15,7 @@ import { chatLinkHref, onChatLinkClick } from './chatLinks.ts'
 import { EmailPicker } from './EmailPicker.tsx'
 import type { EmailForm } from './emailRecipients.ts'
 import { RecipientPicker } from './RecipientPicker.tsx'
+import { SlackMentionPreview } from './SlackMentionPreview.tsx'
 import { useEmailAccount } from './useEmailAccount.ts'
 import { useMessageConnections } from './useMessageConnections.ts'
 import { draftPath, type MessageDelivery, type Recipient } from './useMessageDelivery.ts'
@@ -38,6 +39,8 @@ const down = (
 
 function SendReview({
   review,
+  saveDraft,
+  chooseMention,
   busy,
   disabled,
   cancel,
@@ -45,6 +48,8 @@ function SendReview({
   confirm,
 }: {
   review: Review
+  saveDraft: boolean
+  chooseMention: (index: number, personId: string) => void
   busy: boolean
   disabled: boolean
   cancel: () => void
@@ -53,7 +58,9 @@ function SendReview({
 }) {
   const [raw, setRaw] = useState(false)
   const phone = useMediaQuery('(max-width: 600px)')
-  const html = useMemo(() => renderStatic(review.text, chatLinkHref), [review.text])
+  const mentions = review.provider === 'slack' ? review.mentions : undefined
+  const unresolved = mentions?.some((mention) => !mention.selected)
+  const html = useMemo(() => (mentions?.length ? '' : renderStatic(review.text, chatLinkHref)), [review.text, mentions])
   const app = review.provider === 'gmail' ? 'Gmail' : review.provider === 'beeper' ? review.network : 'Slack'
   return (
     <Modal
@@ -67,7 +74,7 @@ function SendReview({
       classNames={{ content: 'sky-send-review', body: 'sky-send-review-body' }}
       title={
         <span className="sky-send-title">
-          <ServiceLogo service={app} /> Review message
+          <ServiceLogo service={app} /> {saveDraft ? 'Review Slack draft' : 'Review message'}
         </span>
       }
       onClose={cancel}
@@ -156,7 +163,9 @@ function SendReview({
             </>
           )}
         </div>
-        {raw ? (
+        {mentions?.length ? (
+          <SlackMentionPreview text={review.text} mentions={mentions} busy={busy} raw={raw} choose={chooseMention} />
+        ) : raw ? (
           <pre className="sky-send-source">{review.text}</pre>
         ) : (
           <RenderedHtml html={html} className="sky-send-message sky-rendered" />
@@ -170,10 +179,12 @@ function SendReview({
           <Button disabled={busy} onClick={back}>
             Back
           </Button>
-          <Button variant="delivery" disabled={disabled} loading={busy} onClick={confirm}>
-            {(review.provider === 'slack' && review.thread) || (review.provider === 'gmail' && review.replyTo)
-              ? 'Reply in thread'
-              : `Send via ${app}`}
+          <Button variant="delivery" disabled={disabled || unresolved} loading={busy} onClick={confirm}>
+            {saveDraft
+              ? 'Create draft'
+              : (review.provider === 'slack' && review.thread) || (review.provider === 'gmail' && review.replyTo)
+                ? 'Reply in thread'
+                : `Send via ${app}`}
           </Button>
         </div>
       </div>
@@ -238,7 +249,7 @@ export function SendMessage({
   const state = delivery.forDraft(draft)
   const preview = state?.preview
   const review = preview?.review
-  const confirming = preview?.action === 'send'
+  const confirming = preview?.action === 'send' || (review?.provider === 'slack' && !!review.mentions?.length)
   const current = currentDraftVersion(draft)
   const receipt = state?.result
   const persisted = receipt?.beeperChat
@@ -597,9 +608,11 @@ export function SendMessage({
           )}
         </div>
       )}
-      {confirming && review && (
+      {confirming && preview && review && (
         <SendReview
           review={review}
+          saveDraft={preview.action === 'save-slack-draft'}
+          chooseMention={(index, personId) => void delivery.run(draft, { index, personId })}
           busy={!!state?.pending}
           disabled={disabled}
           cancel={delivery.dismiss}

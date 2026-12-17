@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import type { Hono } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
 import { z } from 'zod'
+import { requireSlackMentions } from '#commands/all/slack/lib/mentions.ts'
 import { SlackDestination, SlackDraftProblem, slackReplyOptions } from '#commands/all/slack/lib/send.ts'
 import { formatSlackReadError } from '#commands/all/slack/read/lib/common.ts'
 import { createSlackMemberSearch } from '#commands/all/slack/read/lib/memberSearch.ts'
@@ -24,6 +25,12 @@ const Request = z.discriminatedUnion('action', [
     destination: BeeperDestination,
   }),
   z.strictObject({ action: z.literal('save-beeper-draft'), approvalId: z.uuid() }),
+  z.strictObject({
+    action: z.literal('choose-slack-mention'),
+    approvalId: z.uuid(),
+    index: z.number().int().nonnegative(),
+    personId: z.string().min(1).max(64),
+  }),
   z.strictObject({ action: z.literal('review'), revision: z.number().int().positive(), destination: Destination }),
   z.strictObject({
     action: z.literal('review-slack-draft'),
@@ -200,11 +207,27 @@ export function registerMessageSend(
         return c.json({ approvalId, review: pendingReview.prepared.review })
       }
       const selected = reviews.get(draft)
-      if (!selected || selected.approvalId !== input.approvalId || selected.action !== input.action)
+      if (
+        !selected ||
+        selected.approvalId !== input.approvalId ||
+        (input.action !== 'choose-slack-mention' && selected.action !== input.action)
+      )
         throw new WritingVoiceError(
           'This review expired or was already used. Review the draft again before continuing.',
           409,
         )
+      const { review } = selected.prepared
+      if (input.action === 'choose-slack-mention') {
+        const mention = review.provider === 'slack' && review.mentions?.[input.index]
+        if (!mention) throw new SendError('Reopen the Slack review to choose a mention. Nothing was saved or sent.')
+        const choice = input.personId === 'text' ? 'text' : mention.candidates.find(({ id }) => id === input.personId)
+        if (!choice) throw new SendError(`Choose a listed person for ${mention.token}. Nothing was saved or sent.`)
+        // Only a person offered in this review can be selected. Invalidate every earlier confirmation.
+        mention.selected = choice
+        selected.approvalId = randomUUID()
+        return c.json({ approvalId: selected.approvalId, review })
+      }
+      if (review.provider === 'slack') requireSlackMentions(review.mentions)
       confirming = selected
       reviews.delete(draft)
       host.accepting.add(id)

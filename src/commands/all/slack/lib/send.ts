@@ -1,9 +1,10 @@
 import { z } from 'zod'
 import { SendError, type SendPermissions } from '#lib/messaging/permissions.ts'
+import type { SlackMention } from '#lib/messaging/slackMentions.ts'
 import { env } from '#shared/sys/mod.ts'
 import { createDraft, draftLink, listActiveDrafts, type SlackDraft } from '../draft/lib/drafts.ts'
 import { messageLink } from '../land/lib/links.ts'
-import { extractUserProfile, resolveSlackUserNames, SlackTargetResolutionError } from '../read/lib/common.ts'
+import { extractUserProfile, resolveSlackUserProfiles, SlackTargetResolutionError } from '../read/lib/common.ts'
 import {
   fetchBootSnapshot,
   parseChannelInput,
@@ -16,6 +17,7 @@ import { slackConnection } from './agentSlack.ts'
 import { SlackConnectionError, type SlackCredentials } from './connection.ts'
 import { readSlackReply, recentDmRoots, verifyDm, type SlackRoot } from './dmReplies.ts'
 import formatNameList from './formatNameList.ts'
+import { reviewSlackMentions, slackComposerText } from './mentions.ts'
 import { parseConversationIdentity } from './resolveNames.ts'
 import { verifySelfDm } from './selfDm.ts'
 import { requestSlackApi, SlackApiError } from './slack-api.ts'
@@ -51,6 +53,7 @@ export type SlackReview = {
   thread?: SlackRoot
   dmChannel?: string
   memberIds?: string[]
+  mentions?: SlackMention[]
   label: string
   text: string
 }
@@ -131,10 +134,13 @@ async function sharedConversation(credentials: SlackCredentials, id: string, sen
 
 async function sharedRecipient(credentials: SlackCredentials, id: string, senderId: string, signal?: AbortSignal) {
   const target = await sharedConversation(credentials, id, senderId, signal)
-  if (target.kind === 'channel') return target
-  const names = await resolveSlackUserNames(credentials, target.memberIds, { signal })
-  const people = target.memberIds.map((member) => names.get(member) ?? member)
-  return { ...target, label: `Group DM with ${formatNameList(people)}` }
+  if (target.kind === 'channel') return { recipient: target }
+  const profiles = await resolveSlackUserProfiles(credentials, target.memberIds, { signal, requireId: true })
+  const people = target.memberIds.map((member) => profiles.get(member)?.name ?? member)
+  return {
+    recipient: { ...target, label: `Group DM with ${formatNameList(people)}` },
+    participants: { profiles: [...profiles.values()], complete: profiles.size === target.memberIds.length },
+  }
 }
 
 async function person(credentials: SlackCredentials, id: string, signal?: AbortSignal) {
@@ -162,7 +168,8 @@ export async function slackReplyOptions(to: string | undefined, link: string | u
     const { name, detail } = await person(credentials, peer, signal)
     return { ...result, recipient: { kind: 'dm' as const, id: thread.channel, peerId: peer, label: name, detail } }
   }
-  return { ...result, recipient: await sharedRecipient(credentials, thread.channel, senderId, signal) }
+  const { recipient } = await sharedRecipient(credentials, thread.channel, senderId, signal)
+  return { ...result, recipient }
 }
 
 /** Reads only. Even opening a DM waits until the owner has approved the identified person. */
@@ -192,7 +199,7 @@ export async function reviewSlackMessage(
       })
       const target = { ...(await account(credentials, signal)), targetId }
       await requirePosting(permissions, target)
-      const recipient = await sharedRecipient(credentials, targetId, target.senderId, signal)
+      const { recipient, participants } = await sharedRecipient(credentials, targetId, target.senderId, signal)
       if (kind !== recipient.kind)
         throw new SlackTargetResolutionError('The Slack conversation type changed. Check the destination again.')
       const { label } = recipient
@@ -201,7 +208,15 @@ export async function reviewSlackMessage(
       const thread = replyTo
         ? (await readSlackReply(credentials, target.senderId, targetId, replyTo, signal)).thread
         : undefined
-      return { ...target, label, text, thread, memberIds: recipient.kind === 'group' ? recipient.memberIds : undefined }
+      const mentions = await reviewSlackMentions(text, credentials, target, participants, signal)
+      return {
+        ...target,
+        label,
+        text,
+        thread,
+        mentions,
+        memberIds: recipient.kind === 'group' ? recipient.memberIds : undefined,
+      }
     }
     const parsed = parseDmInput(kind === 'self' ? 'self' : destination)
     if (!parsed || (parsed.kind === 'names' && parsed.names.length !== 1) || (kind === 'dm' && parsed.kind === 'self'))
@@ -231,13 +246,21 @@ export async function reviewSlackMessage(
     await requirePosting(permissions, target)
     if (targetId === from.senderId) {
       if (replyTo) throw new SendError('Choose a DM with another person to reply in a thread.')
-      return { ...target, label: 'Yourself', text }
+      const mentions = await reviewSlackMentions(text, credentials, target, { profiles: [], complete: true }, signal)
+      return { ...target, label: 'Yourself', text, mentions }
     }
     const profile = await person(credentials, targetId, signal)
     // Live reads can select a fuzzy match. Only a verified exact name or ID can address a send.
     if (parsed.kind === 'names' && !profile.aliases.some((alias) => normalize(alias) === normalize(parsed.names[0])))
       throw new SlackTargetResolutionError(`Did you mean ${profile.name} (${targetId})? Use the full name or user ID.`)
-    const review = { ...target, label: profile.name, text }
+    const mentions = await reviewSlackMentions(
+      text,
+      credentials,
+      target,
+      { profiles: [profile], complete: true },
+      signal,
+    )
+    const review = { ...target, label: profile.name, text, mentions }
     if (!replyTo) return { ...review, dmChannel: dm?.channelId }
     thread ??= (await readSlackReply(credentials, from.senderId, targetId, replyTo, signal)).thread
     return { ...review, thread }
@@ -318,7 +341,8 @@ export class SlackDraftProblem extends SendError {
 
 /** Only writes a private composer draft. The send switch and safe mode do not restrict native drafts. */
 export async function saveSlackDraft(review: SlackReview, signal?: AbortSignal) {
-  const { workspace, label, text } = review
+  const { workspace, label } = review
+  const text = slackComposerText(review.text, review.mentions)
   const { credentials, channel } = await approvedConversation('draft', review, signal)
   const threadTs = review.thread?.ts
   const url = draftLink(workspace, { channel_id: channel, thread_ts: threadTs })!
@@ -368,6 +392,10 @@ export async function sendSlackMessage(
   signal?: AbortSignal,
 ): Promise<SlackReceipt> {
   const { workspace, label, text } = review
+  // Slack's Markdown converter treats @names as prose. Its mrkdwn field accepts explicit user IDs.
+  const body = review.mentions?.length
+    ? { text: slackComposerText(text, review.mentions, 'send'), mrkdwn: true, link_names: false }
+    : { markdown_text: text }
   const { credentials, channel } = await approvedConversation(permissions, review, signal)
   // The owner may have disabled sending while Slack opened the conversation.
   await requirePosting(permissions, review)
@@ -384,7 +412,7 @@ export async function sendSlackMessage(
       {
         channel,
         thread_ts: review.thread?.ts,
-        markdown_text: text,
+        ...body,
         unfurl_links: false,
         unfurl_media: false,
       },

@@ -1,0 +1,45 @@
+.sky-mention {
+  max-width: 100%;
+  padding-inline: 0.35em;
+  border-radius: 0.45em;
+  color: var(--sky-accent);
+  background: var(--sky-accent-soft);
+  font: inherit;
+  font-weight: 550;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.sky-mention[data-state='missing'] {
+  color: var(--sky-action-danger);
+  background: var(--sky-action-danger-soft);
+}
+
+.sky-mention svg {
+  margin-inline-start: 4px;
+  vertical-align: middle;
+}
+
+.sky-mention[data-state='text'] {
+  padding: 0;
+  color: inherit;
+  background: transparent;
+  font-weight: inherit;
+  text-decoration: underline dotted var(--sky-dim);
+}
+
+.sky-mention:is(:hover, :focus-visible, [aria-expanded='true']) {
+  outline: 1px solid currentColor;
+  outline-offset: 1px;
+}
+
+.sky-mention-help {
+  margin: 0 0 16px;
+  color: var(--sky-action-danger);
+  font-size: 15px;
+}
+
+.sky-mention-menu small {
+  display: block;
+  color: var(--sky-text-2);
+}

@@ -1168,6 +1168,137 @@ test(
   },
 )
 
+test(
+  { name: 'Ghostwriter lets the owner review Slack mentions for sends and private drafts', timeout: 45000 },
+  async (t) => {
+    const text = '**Launch plan**\n\n@Alex, please review the copy.\n\n@Pat, could you check with @Alex before Friday?'
+    const alex = { id: 'U0ALEX0001', name: 'Alexander Lane', handle: '@lane' }
+    const pat = { id: 'U0PAT00001', name: 'Pat Doe', handle: '@pat.d' }
+    const other = { id: 'U0PAT00002', name: 'Pat Roe', handle: '@pat.r' }
+    const workspace = 'https://atlas.slack.com'
+    const senderId = 'U0SELF0001'
+    const channel = { kind: 'channel', id: 'C0ATLAS001', label: '#atlas' }
+    await runWysiwygE2e(
+      t,
+      {
+        initialMarkdown: '# Mock notebook\n',
+        tempPrefix: 'sky-slack-mentions-',
+        day: true,
+        chat: (root) => writingDraftTestHost(root, { medium: 'Slack', recipient: channel.label, draft: () => text }),
+      },
+      async ({ page, origin, errors }) => {
+        page.setDefaultTimeout(6000)
+        const actions: unknown[] = []
+        await page.route('**/settings/_api/connections/slack', (route) =>
+          route.fulfill({ json: { installed: true, ok: true, userId: senderId, workspace, sending: true } }),
+        )
+        await page.route('**/chat/*/drafts/*/slack-destinations', (route) => route.fulfill({ json: [channel] }))
+        await page.route('**/chat/*/drafts/*/send', (route) => {
+          const input = route.request().postDataJSON()
+          actions.push(input)
+          if (input.action === 'save-slack-draft' || input.action === 'send')
+            return route.fulfill({ json: { url: workspace } })
+          const review = {
+            provider: 'slack',
+            senderId,
+            sender: 'owner',
+            workspace,
+            targetId: channel.id,
+            label: channel.label,
+            text,
+            mentions: [
+              {
+                token: '@Alex',
+                offsets: [text.indexOf('@Alex'), text.lastIndexOf('@Alex')],
+                selected: alex,
+                candidates: [alex],
+              },
+              {
+                token: '@Pat',
+                offsets: [text.indexOf('@Pat')],
+                selected: input.personId === 'text' ? 'text' : input.personId === other.id ? other : undefined,
+                candidates: [pat, other],
+              },
+            ],
+          }
+          return route.fulfill({ json: { approvalId: `review-${actions.length}`, review } })
+        })
+        const response = await page.request.post(origin + '/chat/main/messages', {
+          data: { message: 'Write an Atlas update.', profile: 'test-thread-model', contextTokens: 0, saves: true },
+        })
+        if (!response.ok() || (await response.text()).includes('event: error')) throw new Error(await response.text())
+        await page.goto(origin + '/thread/main')
+        const card = page.locator('.sky-split-main .sky-writing-draft').first()
+        const picker = page.getByRole('group', { name: 'Destination' })
+        const dialog = page.locator('.sky-send-review')
+        const missing = dialog.getByRole('button', { name: 'Choose who to mention for @Pat' })
+        const target = picker.getByRole('button', { name: channel.label, exact: true })
+        await card.getByRole('button', { name: 'Send to…' }).click()
+        await target.click()
+        await missing.waitFor()
+        const send = dialog.getByRole('button', { name: 'Send via Slack' })
+        assert({
+          given: 'two occurrences of a known person and an ambiguous first name',
+          should: 'show both verified names inline and stop before sending',
+          actual: [await dialog.getByText('@Alexander Lane').count(), await send.isDisabled(), actions.length],
+          expected: [2, true, 1],
+        })
+        await missing.click()
+        const choose = page.getByRole('menuitem', { name: /Pat Roe/ })
+        await choose.waitFor()
+        await page.waitForFunction(() => {
+          const menu = document.querySelector('.sky-mention-menu')
+          return menu && getComputedStyle(menu).opacity === '1'
+        })
+        await maybeScreenshot(page, 'slack-mention-choice.png', { animations: 'disabled' })
+        await choose.click()
+        await dialog.getByText('@Pat Roe').waitFor()
+        await maybeScreenshot(dialog, 'slack-mentions.png', { animations: 'disabled' })
+        await send.click()
+        await card.getByRole('link', { name: /Open in Slack/ }).waitFor()
+        assert({
+          given: 'the owner selects one of two people and confirms',
+          should: 'request a new review and send only that approval',
+          actual: actions.slice(1),
+          expected: [
+            { action: 'choose-slack-mention', approvalId: 'review-1', index: 1, personId: other.id },
+            { action: 'send', approvalId: 'review-2' },
+          ],
+        })
+        await page.setViewportSize({ width: 360, height: 720 })
+        await card.getByRole('button', { name: 'Send to…' }).click()
+        await picker.getByRole('button', { name: 'Create draft' }).click()
+        await target.click()
+        await missing.waitFor()
+        const save = dialog.getByRole('button', { name: 'Create draft' })
+        const blocked = await save.isDisabled()
+        await missing.click()
+        await page.getByRole('menuitem', { name: 'Keep as plain text' }).click()
+        await dialog.getByRole('button', { name: '@Pat as plain text' }).waitFor()
+        await maybeScreenshot(dialog, 'slack-mentions-phone.png', { animations: 'disabled' })
+        const fits = await dialog.evaluate((node) => node.scrollWidth <= node.clientWidth)
+        await save.click()
+        await dialog.waitFor({ state: 'hidden' })
+        assert({
+          given: 'a known private draft destination and an explicit decision to keep the token literal',
+          should: 'require review even on a phone and never use the draft approval to send',
+          actual: [blocked, fits, actions.slice(3), errors],
+          expected: [
+            true,
+            true,
+            [
+              { action: 'review-slack-draft', revision: 1, destination: { kind: 'channel', to: channel.id } },
+              { action: 'choose-slack-mention', approvalId: 'review-4', index: 1, personId: 'text' },
+              { action: 'save-slack-draft', approvalId: 'review-5' },
+            ],
+            [],
+          ],
+        })
+      },
+    )
+  },
+)
+
 for (const kind of ['group', 'channel'] as const) {
   test(
     { name: `Ghostwriter offers the original Slack ${kind} thread before searching for recipients`, timeout: 45000 },

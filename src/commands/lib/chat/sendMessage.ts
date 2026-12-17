@@ -1,5 +1,6 @@
 import { tool } from 'ai'
 import { z } from 'zod'
+import { requireSlackMentions } from '#commands/all/slack/lib/mentions.ts'
 import { gmailThreadUrl } from '#lib/google/gmailLinks.ts'
 import { addressLabel } from '#lib/messaging/email.ts'
 import { SendError } from '#lib/messaging/permissions.ts'
@@ -54,6 +55,7 @@ export function createSendMessageTool(host: MessageHost | DraftSendHost) {
           ? await reviewDraftSend(drafts!, input.draftId, input.draftRevision, input.destination, signal)
           : await reviewMessage(host, input.destination, input.text, signal)
       const { review } = prepared
+      if (review.provider === 'slack') requireSlackMentions(review.mentions)
       const lines =
         review.provider === 'beeper'
           ? [
@@ -84,6 +86,11 @@ export function createSendMessageTool(host: MessageHost | DraftSendHost) {
                     ]
                   : [`Send in Slack to ${review.label} (${review.targetId})?`]),
                 `From ${review.sender} (${review.senderId}) · ${new URL(review.workspace).hostname}`,
+                ...(review.mentions ?? []).map(({ token, selected }) =>
+                  selected && selected !== 'text'
+                    ? `Mention ${token} → ${selected.name} (${selected.id})`
+                    : `Literal text: ${token}`,
+                ),
                 '',
                 review.text,
               ]

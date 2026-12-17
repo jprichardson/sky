@@ -21,8 +21,11 @@ const gmail = { provider: 'gmail', email: 'jane@example.com' } as const
 const email = { kind: 'gmail', account: gmail.email, to: 'alex@example.com', subject: 'Atlas' }
 const slack = { provider: 'slack', workspace: 'https://atlas.slack.com', userId: 'U0SELF0001' } as const
 
-async function withDraft(root: string, sending: MessageHost, slackReplyTo?: string, request?: string) {
-  const host = writingDraftTestHost(root, slackReplyTo ? { medium: 'Slack DM', slackReplyTo } : {})
+async function withDraft(root: string, sending: MessageHost, slackReplyTo?: string, request?: string, text?: string) {
+  const host = writingDraftTestHost(root, {
+    ...(slackReplyTo && { medium: 'Slack DM', slackReplyTo }),
+    ...(text && { draft: () => text }),
+  })
   const app = createChatRoutes({ ...host, sending })
   const post = (url: string, body: unknown, headers = {}) =>
     app.request(url, {
@@ -1302,6 +1305,125 @@ test('Slack group and channel replies bind both composers to the original conver
       runner.mockRestore()
       await rm(root, { recursive: true, force: true })
     }
+  }
+})
+
+test('Slack binds each mention to a reviewed person before a private draft or send', async () => {
+  const root = await mkdtemp(path.join(tmpdir(), 'sky-slack-mentions-'))
+  const permissions = new SendPermissions(root)
+  const sending = { permissions, secrets: new TestSecretsProvider() }
+  const channel = 'C0GROUP001'
+  const destination = { kind: 'group', to: channel }
+  const people = [
+    { id: 'U0ALEX0001', real_name: 'Alexander Lane', name: 'lane' },
+    { id: 'U0PAT00001', real_name: 'Pat Doe', name: 'pat.d' },
+    { id: 'W0PAT00002', real_name: 'Pat Roe', name: 'pat.r' },
+  ]
+  const words = '**Review**\n\n@Alex, ask @Pat. Thanks @Pat!'
+  const drafts: string[] = []
+  const posts: (string | null)[][] = []
+  const unexpected: string[] = []
+  const credentials = spyOn(slackConnection, 'credentials').mockResolvedValue({
+    workspace: slack.workspace,
+    token: 'test',
+  })
+  const runner = spyOn(slackConnection, 'run').mockImplementation(async (args) => {
+    const ok = (value: unknown) => ({ success: true, code: 0, stdout: JSON.stringify(value), stderr: '' })
+    if (args[2] === 'list') return ok({ drafts: [] })
+    drafts.push(args.at(-1)!)
+    return ok({ draft: { id: 'copy', text: args.at(-1), destinations: [{ channel_id: channel }] } })
+  })
+  const requests = spyOn(globalThis, 'fetch').mockImplementation((async (input: unknown, init?: RequestInit) => {
+    const form = init?.body as URLSearchParams
+    const method = new URL(String(input)).pathname
+    const ok = (value: object) => Response.json({ ok: true, ...value })
+    switch (method) {
+      case '/api/auth.test':
+        return ok({ user_id: slack.userId, user: 'owner', url: slack.workspace })
+      case '/api/users.info':
+        return ok({ user: people.find(({ id }) => id === form.get('user')) })
+      case '/api/conversations.info':
+        return ok({ channel: { id: channel, is_mpim: true, members: [slack.userId, ...people.map(({ id }) => id)] } })
+      case '/api/chat.postMessage':
+        posts.push(['channel', 'text', 'markdown_text', 'mrkdwn', 'link_names'].map((key) => form.get(key)))
+        return ok({ channel, ts: '1739447470.000123' })
+      default:
+        unexpected.push(method)
+        throw new Error('Unexpected Slack call')
+    }
+  }) as typeof fetch)
+  try {
+    const { current, post, route } = await withDraft(root, sending, undefined, 'Draft a Slack note.', words)
+    for (const action of ['save-slack-draft', 'send']) {
+      if (action === 'send') await permissions.set(slack, true)
+      const draft = await current()
+      const call = (input: unknown) => post(route(draft), input)
+      const response = await call({
+        action: action === 'send' ? 'review' : 'review-slack-draft',
+        revision: draft.revision,
+        destination,
+      })
+      const { approvalId, review } = (await response.json()) as {
+        approvalId: string
+        review: { text: string; mentions: { selected?: { id: string } }[] }
+      }
+      const confirm = () => call({ action, approvalId })
+      const choose = (personId: string) => call({ action: 'choose-slack-mention', approvalId, index: 1, personId })
+      assert({
+        given: `an unresolved name during ${action}`,
+        should: 'keep the words, block execution and reject IDs outside the reviewed list',
+        actual: [
+          review.text,
+          review.mentions.map((m) => m.selected?.id),
+          (await confirm()).status,
+          (await choose('U0OTHER001')).status,
+          posts.length,
+          (await current()).unsaved,
+        ],
+        expected: [words, ['U0ALEX0001', undefined], 400, 400, 0, action === 'send' ? undefined : true],
+      })
+      const choice = await choose(action === 'send' ? 'W0PAT00002' : 'U0PAT00001')
+      const next = (await choice.json()) as { approvalId: string }
+      const save = () => call({ action, approvalId: next.approvalId })
+      people[1]!.name = 'new.name'
+      assert({
+        given: 'a selection followed by a changed handle',
+        should: 'consume only the new approval, once, without accepting a substitute at confirmation',
+        actual: [
+          (await confirm()).status,
+          (await call({ action, approvalId: next.approvalId, personId: 'U0OTHER001' })).status,
+          (await save()).status,
+          (await save()).status,
+        ],
+        expected: [409, 400, 200, 409],
+      })
+    }
+    const tool = createSendMessageTool(sending)
+    const terminal = await tool.prepare({ destination, text: 'Thanks @Alex.' })
+    const refusal = await tool.prepare({ destination, text: words }).catch((error) => error.message)
+    assert({
+      given: 'different reviewed people in the same words and a terminal approval',
+      should: 'bind every occurrence to the chosen ID, never search outside the group, and stop an ambiguous tool call',
+      actual: [
+        drafts,
+        posts,
+        unexpected,
+        terminal.lines.includes('Mention @Alex → Alexander Lane (U0ALEX0001)'),
+        String(refusal).includes('@Pat'),
+      ],
+      expected: [
+        ['*Review*\n\n<@U0ALEX0001>, ask <@U0PAT00001>. Thanks <@U0PAT00001>!'],
+        [[channel, '*Review*\n\n<@U0ALEX0001>, ask <@W0PAT00002>. Thanks <@W0PAT00002>!', null, 'true', 'false']],
+        [],
+        true,
+        true,
+      ],
+    })
+  } finally {
+    credentials.mockRestore()
+    runner.mockRestore()
+    requests.mockRestore()
+    await rm(root, { recursive: true, force: true })
   }
 })
 

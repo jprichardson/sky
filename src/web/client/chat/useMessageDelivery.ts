@@ -59,14 +59,16 @@ export function useMessageDelivery(chatId: string, initialEmail: (draft: Writing
 
   async function run(
     draft: WritingDraftView,
-    choice?: {
-      recipient?: Recipient
-      beeper?: { account: BeeperAccountChoice; chat: BeeperRecipient; reply?: BeeperReply; file?: File }
-      destination: Destination
-      saveDraft: boolean
-      sender: string
-      workspace?: string | null
-    },
+    choice?:
+      | { index: number; personId: string }
+      | {
+          recipient?: Recipient
+          beeper?: { account: BeeperAccountChoice; chat: BeeperRecipient; reply?: BeeperReply; file?: File }
+          destination: Destination
+          saveDraft: boolean
+          sender: string
+          workspace?: string | null
+        },
   ) {
     if (active.current) return
     const prior = state?.draftId === draft.id || state?.savedId === draft.id ? state : undefined
@@ -105,6 +107,13 @@ export function useMessageDelivery(chatId: string, initialEmail: (draft: Writing
     let writing: Action | undefined
     try {
       let preview = prior?.preview
+      if (choice && 'personId' in choice) {
+        if (preview?.review.provider !== 'slack' || prior?.revision !== draft.revision) return
+        update({ preview, pending: 'Updating mention…' })
+        const data = await post({ action: 'choose-slack-mention', approvalId: preview.approvalId, ...choice })
+        if (data) update({ preview: { action: preview.action, approvalId: data.approvalId, review: data.review } })
+        return
+      }
       if (choice) {
         const { destination, recipient, saveDraft, sender, workspace, beeper } = choice
         const provider = destination.kind === 'gmail' || destination.kind === 'beeper' ? destination.kind : 'slack'
@@ -146,6 +155,7 @@ export function useMessageDelivery(chatId: string, initialEmail: (draft: Writing
                 review.text !== emailDraftParts(currentDraftVersion(draft).text).body ||
                 review.subject !== destination.subject
               : review.senderId !== sender ||
+                (review.mentions?.length && review.text !== currentDraftVersion(draft).text) ||
                 recipient?.thread?.url !== review.thread?.url ||
                 recipient?.thread?.excerpt !== review.thread?.excerpt ||
                 (recipient?.peerId &&
@@ -167,13 +177,17 @@ export function useMessageDelivery(chatId: string, initialEmail: (draft: Writing
         preview = { approvalId: data.approvalId, review, action: saveDraft ? `save-${provider}-draft` : 'send' }
         // Choosing a known destination under Create draft is the save gesture. A pasted link or a renamed
         // conversation needs a fresh choice with the resolved identity. Real sends always stop for review.
-        if (!saveDraft || (review.provider === 'slack' && !matchesSlack(recipient, review))) {
+        if (
+          !saveDraft ||
+          (review.provider === 'slack' && (review.mentions?.length || !matchesSlack(recipient, review)))
+        ) {
           update({ preview })
           return
         }
       }
       if (!preview || controller.signal.aborted || (!choice && prior?.revision !== draft.revision)) return
       const { action, approvalId, review } = preview
+      if (review.provider === 'slack' && review.mentions?.some((mention) => !mention.selected)) return
       writing = action
       update({ pending: action === 'send' ? 'Sending…' : 'Creating draft…', preview: choice ? undefined : preview })
       const receipt = await post({ action, approvalId })

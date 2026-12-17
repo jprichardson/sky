@@ -1,6 +1,6 @@
 ---
 created: 2026-09-08
-updated: 2026-12-16
+updated: 2026-12-17
 ---
 
 # Writing voice
@@ -90,6 +90,10 @@ A leading Subject line supplies the initial subject and is omitted from the emai
 The picker checks every address in its reviewed field before consuming an approval.
 For Slack, choosing a destination under Create draft authorizes a private copy in the selected account.
 For a pasted link or changed name, the owner picks the resolved recipient first.
+Messages with personal Slack mentions also stop for review, including private copies.
+Only a unique match in a complete participant list or a verified user ID can preselect a person.
+Directory results are suggestions. The owner can choose a person or explicitly keep a name as plain text.
+Changing a mention invalidates the previous approval. Dispatch uses the reviewed IDs without looking up names again.
 The approval binds the provider, destination and text to a draft write and cannot authorize a send.
 Slack checks for another draft before saving. Gmail creates an addressed draft with an optional subject.
 Both keep their draft links separate from delivery receipts.

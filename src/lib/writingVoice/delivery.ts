@@ -1,4 +1,3 @@
-import { slackDraftText } from '#commands/all/slack/draft/lib/format.ts'
 import { reviewSlackMessage, saveSlackDraft } from '#commands/all/slack/lib/send.ts'
 import { reviewBeeperMessage, saveBeeperDraft } from '#lib/beeper/send.ts'
 import { reviewEmail, saveGmailDraft } from '#lib/google/send.ts'
@@ -140,7 +139,7 @@ export async function reviewProviderDraft(
       ? await reviewBeeperMessage(host, target, text, true, file)
       : target.kind === 'gmail'
         ? await reviewEmail(host, target, emailDraftParts(text).body, 'draft')
-        : await reviewSlackMessage('draft', target, slackDraftText(text), signal)
+        : await reviewSlackMessage('draft', target, text, signal)
   return {
     review,
     draftId,
