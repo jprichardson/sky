@@ -1,6 +1,6 @@
 ---
 created: 2026-11-04
-updated: 2026-12-13
+updated: 2026-12-17
 status: proposed
 ---
 
@@ -77,7 +77,7 @@ This assessment describes the current implementation as of 2026-12-13.
 | Capability | Status | What works today | Next step |
 | --- | --- | --- | --- |
 | Wake independently | Available | The heartbeat runs scheduled work. | Check for missed work after downtime. |
-| Maintain its own notebook | Available | Each installation has its own notebook and settings. | Preserve local state and sessions alongside the notebook. |
+| Maintain its own notebook | Available | Each installation has its own notebook and settings. | Preserve the notebook, its data and the agent's private sessions across restarts. |
 | Remember ongoing work | Available | Projects retain objectives, dependencies and results. | Link incoming requests and replies to that history. |
 | Decide what to do next | Partial | Reviews select eligible work within a project. | Prioritize commitments across projects. |
 | Create its own work | Partial | Sky can add activities and decisions. Today can link to them. | Manage goals, daily todos and reminders. |
@@ -203,9 +203,17 @@ Use a development checkout of [headless Sky on Linux](../INSTALL.md#headless-lin
 Choose the notebook timezone explicitly so deadlines and day rollover agree.
 Run the service under supervision, use a persistent headless Chromium profile and give Sky dedicated test accounts.
 Expose the web app to the owner through a loopback-only connection.
-Verify the guest cannot access the host's files, services or personal browser sessions.
+Verify the guest can reach only the directories explicitly shared with that agent.
+Keep the owner's services, browser sessions and other agents' directories out of reach.
 
-Keep the notebook path stable and preserve [local project state](../../src/lib/workstreams/storagePaths.ts).
+The trial can run entirely inside the guest.
+For a host-managed installation, `agentRoots(key)` resolves the agent's [three directories](../nbfs.md#agent-directories).
+Give the guest read/write access to just its notebook and data directories.
+Keep the VM disk and runtime in the agent's machine-local directory, outside synchronized storage.
+The guest runs an ordinary Sky with its own `~/.sky/`, browser profile and accounts.
+The path helper creates no VM, mounts or permissions.
+
+Keep the guest's notebook path stable and preserve [project state](../../src/lib/workstreams/storagePaths.ts).
 Sky stores project records, run history and the project automation outside the notebook, keyed by its path.
 A copy of the notebook alone cannot restore the agent.
 A new installation needs its own grants.

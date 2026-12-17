@@ -1,6 +1,6 @@
 ---
 created: 2026-04-12
-updated: 2026-12-03
+updated: 2026-12-17
 ---
 
 # AGENTS.md
@@ -319,11 +319,18 @@ Sky reads from `~/.sky/config.jsonc`:
 ```jsonc
 {
   "dir": "~/Sky",              // Notebook content directory
-  "codeDir": "~/sky-oss",     // Sky code directory
+  "userDataDir": "~/Sky-Data", // Attachments, files and durable state
+  "codeDir": "~/sky-oss",      // Sky code directory
   "editor": "code",            // Preferred editor
   "categories": ["Professional", "Personal"]
 }
 ```
+
+Use the [storage roots](docs/nbfs.md#storage-roots) from `#config`.
+`DIR_BASE` holds the notebook, `DIR_USER_DATA` holds its portable data, and `DIR_SKY_LOCAL` (`~/.sky/`)
+holds settings, sessions, process locks and other machine-specific files.
+`DIR_HOME` is the OS user's home.
+Use `agentRoots(key)` for an agent's host paths and keep top-level `agents/` out of parent notebook scans.
 
 ## Questions Are Questions, Not Requests
 

@@ -1,6 +1,6 @@
 ---
 created: 2026-07-28
-updated: 2026-12-12
+updated: 2026-12-17
 ---
 
 # Notebook time and the notebook filesystem
@@ -96,11 +96,43 @@ Tracking records live in annual `data/tracking/<year>/<slug>.csv` files, created
 on first capture. See the [tracking design notes](../src/commands/all/track/docs/README.md)
 for migrating legacy weekly CSVs.
 
+## Storage roots
+
+Choose a directory by asking what has to travel with the notebook and what belongs to this installation.
+
+| Root in `#config` | Default | How Sky resolves it | Contents |
+|---|---|---|---|
+| `DIR_BASE` | `~/Sky/` | `dir` or `SKY_DIR` | The readable notebook, including days, goals and decisions |
+| `DIR_USER_DATA` | `~/Sky-Data/` | `userDataDir` or `SKY_DATA_DIR` | Attachments, entity files and durable application state |
+| `DIR_SKY_LOCAL` | `~/.sky/` | The current OS user's home | Configuration, installed extensions, browser profiles, process locks and upgrades |
+
+Sky needs the local root before it can read `config.jsonc`.
+`DIR_HOME` refers to the OS user's home, and `SKY_CONFIG_PATH` resolves to `DIR_SKY_LOCAL/config.jsonc`.
+The environment overrides for notebook and data leave the local root in place.
+
+Back up the notebook and its data together.
+`DIR_STATE` stays under `DIR_USER_DATA` because it holds records such as project history and review decisions.
+Some records use the absolute notebook path as a key, so preserve that path when restoring a backup.
+If you sync these two roots, run one active installation per notebook.
+Keep `~/.sky/` local and protect its settings and signed-in profiles separately.
+[Process locks](../src/lib/jobs/docs/README.md) only coordinate writers on the same machine.
+
+### Agent directories
+
+`agentRoots(key)` in `#config` appends `agents/<key>/` to each of the three resolved roots.
+It returns host paths only.
+For example, with the defaults the [agent proposal](todo/roles-and-agents.md#first-trial-in-smolvm) uses
+`~/Sky/agents/atlas/` for the agent's notebook, `~/Sky-Data/agents/atlas/` for its attachments, files and state,
+and `~/.sky/agents/atlas/` for its local runtime, including the VM disk.
+
+The parent reserves the top-level `agents/` directory for independent notebooks.
+Automatic notebook discovery, orphan checks and upgrade scans skip this tree.
+A nested folder like `library/agents/` remains part of the parent notebook.
+Directory layout alone provides no access control.
+
 ## Attachments and entity files are split from the notebook
 
-Binary files do **not** live in the notebook git tree.
-The notebook stays a clean, diffable plaintext repository at human scale, while synced binaries live under
-`DIR_USER_DATA` (`~/Sky-Data` by default) in two distinct roots:
+Sky stores binary files in two directories under `DIR_USER_DATA` so the notebook remains easy to read and diff.
 
 ```
 ~/Sky-Data/
@@ -108,7 +140,7 @@ The notebook stays a clean, diffable plaintext repository at human scale, while 
   files/                            # DIR_FILES — entity and non-day files
     people/2026/ja/Jane-Doe/        # DIR_FILES_PEOPLE — business cards and person files
     library/guides/                 # files dropped onto non-day documents
-  state/                            # DIR_STATE — program bookkeeping (also synced)
+  state/                            # DIR_STATE — persistent application records
 ```
 
 `DIR_DAY_ATTACHMENTS` (`attachments/YYYY/MM/DD/`) holds time-bound day captures such as screenshots, voice memos,

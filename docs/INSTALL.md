@@ -1,6 +1,6 @@
 ---
 created: 2026-07-28
-updated: 2026-12-13
+updated: 2026-12-17
 ---
 
 # Installing Sky
@@ -297,10 +297,15 @@ This is interactive. It asks three questions and defaults are fine for all of th
 | Prompt | Default | What it sets |
 |---|---|---|
 | Where should Sky store your notebook? | `~/Sky` | `dir` — your markdown lives here |
-| Where should Sky store data files? | `~/Sky-Data` | `userDataDir` — attachments and state, not git-tracked |
+| Where should Sky store data files? | `~/Sky-Data` | `userDataDir` — attachments, files and saved application state |
 | Preferred editor? | `code` | `editor` — what opens files after they're created |
 
-It then creates the notebook directory skeleton, writes `~/.sky/config.jsonc`, installs the
+If you choose a custom notebook folder, interactive setup suggests the same path with `-Data` appended.
+Back up those two folders together.
+Keep `~/.sky/` local to this machine for settings, browser profiles, process locks and upgrades.
+See [storage roots](nbfs.md#storage-roots) for details.
+
+On macOS, setup creates the notebook directory skeleton, writes `~/.sky/config.jsonc`, installs the
 launchd service templates to `~/Library/LaunchAgents`, and builds the command manifest.
 
 If `~/.sky/config.jsonc` already exists it asks before overwriting, and preserves your
@@ -448,9 +453,8 @@ Each notebook has its own verification history.
 sky services sky-service --stop && sky services sky-service --unload
 rm ~/Library/LaunchAgents/local.sky-service.plist
 rm ~/.local/bin/sky
-rm -rf ~/.sky
-rm -rf ~/sky-app
 ```
 
-Your notebook (`~/Sky`) and data (`~/Sky-Data`) are left alone — they are just markdown
-files, and they outlive Sky by design. Delete them yourself if you actually mean to.
+These commands leave your notebook (`~/Sky`), data (`~/Sky-Data`) and local settings (`~/.sky`) intact.
+Review `~/.sky` for saved sessions and recovery files and `~/sky-app` for local changes.
+Move those folders to the Trash only if you no longer need their contents.

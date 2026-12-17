@@ -1,6 +1,6 @@
 ---
 created: 2026-07-28
-updated: 2026-12-12
+updated: 2026-12-17
 ---
 
 # Overview
@@ -168,15 +168,17 @@ That layout — and the reasoning behind it — is covered in
 Dates are ISO 8601 (`YYYY-MM-DD`) everywhere — it sorts lexicographically, it's unambiguous
 across locales, and it doesn't make you think.
 
-## Two directories, different jobs
+## Where Sky stores your files
 
-| Directory | Config key | Contents | Git? |
-|---|---|---|---|
-| `~/Sky` | `dir` | Your markdown notebook — everything above | Yes, this is the point |
-| `~/Sky-Data` | `userDataDir` | Attachments, service state, temp files | No |
+| Default folder | Setting | Contents |
+|---|---|---|
+| `~/Sky` | `dir` | Your Markdown notebook |
+| `~/Sky-Data` | `userDataDir` | Attachments, files and saved application state |
+| `~/.sky` | Automatic | Settings, browser sessions, extensions, locks and upgrade history for this installation |
 
-The split exists so the notebook stays a clean, diffable, human-scale git repository.
-Binary attachments and machine state don't belong in your life's history.
+You can keep the notebook in Git and back up the first two folders together.
+Keep the third folder local to this machine.
+See [storage roots](nbfs.md#storage-roots) for sync and restore considerations.
 
 ## Configuration
 
@@ -190,7 +192,7 @@ Binary attachments and machine state don't belong in your life's history.
   // Root directory for your notebook
   "dir": "~/Sky",
 
-  // Operational data — attachments, state, not git-tracked
+  // Portable data (attachments, files and state)
   "userDataDir": "~/Sky-Data",
 
   // Where commands look for user-dropped files when a --from-* flag omits its path
