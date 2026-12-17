@@ -3,6 +3,7 @@ import { constants } from 'node:fs'
 import { chmod, copyFile, link, lstat, mkdir, open, rename, unlink } from 'node:fs/promises'
 import * as path from 'node:path'
 import { missing, readJson, shouldSyncWrites, writeJson } from '#lib/jobs/files.ts'
+import { skyLocalDir } from '#shared/config/roots.ts'
 import type { Range } from './discovery.ts'
 import { gitText } from './git.ts'
 import { fingerprint, hashFile, location, NotebookChanged, notebookPaths, scan, type Edit } from './notebook.ts'
@@ -189,7 +190,7 @@ export async function changeFile(install: Installation, record: Snapshot, i: num
 }
 
 export async function retireManifest(install: Installation, record: Snapshot) {
-  const file = path.join(install.home, '.sky', 'sky.commands.json')
+  const file = path.join(skyLocalDir(install.home), 'sky.commands.json')
   await rename(file, path.join(snapshotDir(install, record.id), `commands-${randomUUID()}.json`)).catch(
     (error: unknown) => {
       if (!missing(error)) throw error

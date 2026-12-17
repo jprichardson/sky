@@ -12,6 +12,7 @@ import {
   type PodcastVoice,
 } from '../universal/ai/podcastVoices.ts'
 import isValidTimezoneIANA from '../universal/dates/timezones/isValidTimezoneIANA.ts'
+import { DIR_SKY_LOCAL } from './roots.ts'
 import type {
   DayReviewConfig,
   GoogleAccountCategory,
@@ -22,8 +23,7 @@ import type {
   SlackForYou,
 } from './types.ts'
 
-export const SKY_CONFIG_DIR = path.join(os.homedir(), '.sky')
-export const SKY_CONFIG_PATH = path.join(SKY_CONFIG_DIR, 'config.jsonc')
+export const SKY_CONFIG_PATH = path.join(DIR_SKY_LOCAL, 'config.jsonc')
 
 /** The environment variables that outrank the file, and the key each one sets. */
 export const ENV_OVERRIDES: ReadonlyArray<{

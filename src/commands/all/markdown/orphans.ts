@@ -3,6 +3,7 @@ import colors from 'picocolors'
 import { Flag, type InferParams } from '#commands/lib/params.ts'
 import { Command, CommandResult } from '#commands/mod.ts'
 import type { CommandArgs, CommandDescription } from '#commands/mod.ts'
+import { AGENTS_FOLDER } from '#shared/config/roots.ts'
 import { walk } from '#shared/fs/mod.ts'
 import MarkdownStore from '#shared/models/Markdown/Store/mod.ts'
 
@@ -89,7 +90,8 @@ export default class MarkdownOrphansTask extends Command {
 
     const orphans: string[] = []
 
-    for await (const entry of walk(config.DIR_BASE, { exts: ['.md'] })) {
+    const agents = new RegExp(`^${RegExp.escape(path.join(config.DIR_BASE, AGENTS_FOLDER))}$`, 'i')
+    for await (const entry of walk(config.DIR_BASE, { exts: ['.md'], skip: [agents] })) {
       if (!entry.isFile) continue
       if (!store.findByPath(entry.path)) {
         orphans.push(path.relative(config.DIR_BASE, entry.path))

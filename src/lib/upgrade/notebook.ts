@@ -3,6 +3,7 @@ import { constants } from 'node:fs'
 import { copyFile, lstat, mkdir, open, readdir, readFile } from 'node:fs/promises'
 import * as path from 'node:path'
 import { missing } from '#lib/jobs/files.ts'
+import { isAgentPath } from '#shared/config/roots.ts'
 import { digest } from './state.ts'
 
 export interface NotebookFile {
@@ -30,6 +31,7 @@ export function relativeName(name: string) {
   if (!name || /[\x00-\x1f\\:]/.test(name) || name.split('/').some((part) => !part || part.startsWith('.'))) {
     throw new Error('Only visible relative notebook paths can be migrated.')
   }
+  if (isAgentPath(name)) throw new Error('Upgrade each agent notebook from its own Sky installation.')
   return name
 }
 
@@ -70,14 +72,14 @@ export async function hashFile(file: string): Promise<string | null> {
 
 export const fingerprint = (files: NotebookFile[]) => digest(JSON.stringify(files))
 
-/** Sky's notebook scanner ignores dot directories, including the notebook's own Git history. */
+/** Rehearse only this notebook. A guest can be running a different build and migration history. */
 export async function notebookPaths(root: string, copyTo?: string, signal?: AbortSignal) {
   const names: string[] = []
   async function visit(relative: string) {
     signal?.throwIfAborted()
     if (copyTo) await mkdir(path.join(copyTo, relative), { recursive: true, mode: 0o700 })
     for (const entry of await readdir(path.join(root, relative), { withFileTypes: true })) {
-      if (entry.name.startsWith('.')) continue
+      if (entry.name.startsWith('.') || (!relative && isAgentPath(entry.name))) continue
       const name = relativeName(path.join(relative, entry.name))
       if (entry.isDirectory()) await visit(name)
       else if (entry.isFile()) names.push(name)

@@ -63,7 +63,9 @@ export interface SkyConfig {
   headless?: boolean
   /** Operating IANA time zone. Omit to follow the machine. */
   timezone?: string
+  /** Notebook root (DIR_BASE). */
   dir: string
+  /** Portable files and state (DIR_USER_DATA). Machine settings live under DIR_SKY_LOCAL. */
   userDataDir: string
   codeDir: string
   /** Where commands look for user-dropped files when a --from-* flag omits its path (default: ~/Desktop). */

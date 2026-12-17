@@ -4,18 +4,19 @@ import * as path from 'node:path'
 import { assert, test } from '#test'
 import { notebookDirs } from './notebookDirs.ts'
 
-test('notebookDirs - adds every visible top-level folder after the named ones', async () => {
+test('notebookDirs - adds visible custom folders after the named ones and skips independent notebooks', async () => {
   const base = await mkdtemp(path.join(tmpdir(), 'sky-notebook-dirs-'))
   try {
-    for (const name of ['people', 'field-guides', 'atlas', '.git', 'orgs']) await mkdir(path.join(base, name))
+    for (const name of ['people', 'field-guides', 'agents-archive', 'agents', '.git', 'orgs'])
+      await mkdir(path.join(base, name))
     await writeFile(path.join(base, 'README.md'), '# Notebook\n')
     const named = [path.join(base, 'orgs'), path.join(base, 'people'), path.join(base, 'projects')]
 
     assert({
-      given: 'named folders (one not created yet), two unnamed folders, a hidden folder and a top-level file',
-      should: 'keep the named folders in their order, then add the unnamed folders by name',
+      given: 'named folders, custom folders, agents, a hidden folder and a top-level file',
+      should: 'include only the named and custom folders, even when a custom name starts with agents',
       actual: notebookDirs(base, named),
-      expected: [...named, path.join(base, 'atlas'), path.join(base, 'field-guides')],
+      expected: [...named, path.join(base, 'agents-archive'), path.join(base, 'field-guides')],
     })
   } finally {
     await rm(base, { recursive: true, force: true })

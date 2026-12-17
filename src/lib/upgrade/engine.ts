@@ -2,6 +2,7 @@ import { existsSync } from 'node:fs'
 import * as path from 'node:path'
 import type { CommandsManifest } from '#commands/all/cli/_commandsManifest.ts'
 import { readJson, writeJson } from '#lib/jobs/files.ts'
+import { skyLocalDir } from '#shared/config/roots.ts'
 import { build, verifyRecords } from './build.ts'
 import {
   CIError,
@@ -101,9 +102,9 @@ async function verifyLive(install: Installation, verified: Rehearsal, tools: Eng
     throw new Error('The live notebook differs from the verified copy.')
   // Reuse only the core commands from the isolated scan. User extensions are discovered
   // by the normal manifest builder on the next invocation when there is local configuration.
-  const home = path.join(install.home, '.sky')
+  const home = skyLocalDir(install.home)
   if (existsSync(path.join(home, 'config.jsonc')) || existsSync(path.join(home, 'extensions'))) return
-  const manifest = await readJson<CommandsManifest>(path.join(live.home, '.sky', 'sky.commands.json'))
+  const manifest = await readJson<CommandsManifest>(path.join(skyLocalDir(live.home), 'sky.commands.json'))
   if (manifest) await writeJson(path.join(home, 'sky.commands.json'), manifest, 2)
 }
 

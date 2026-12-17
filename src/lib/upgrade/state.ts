@@ -4,6 +4,7 @@ import { mkdir, realpath } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import * as path from 'node:path'
 import { missing, readJson, withProcessLock, writeJson } from '#lib/jobs/files.ts'
+import { skyLocalDir } from '#shared/config/roots.ts'
 import { Instant, instantNow } from '#universal/dates/nbdt/mod.ts'
 import { isCommit } from './git.ts'
 
@@ -35,7 +36,7 @@ function resolvedPath(file: string): string {
 export function installation(code: string, notebook: string, home = homedir(), headless = false): Installation {
   code = resolvedPath(path.resolve(code))
   notebook = resolvedPath(path.resolve(notebook))
-  const root = path.join(home, '.sky', 'upgrades', digest(code))
+  const root = path.join(skyLocalDir(home), 'upgrades', digest(code))
   return { code, notebook, home, headless, root, state: path.join(root, digest(notebook)) }
 }
 

@@ -4,10 +4,12 @@ import process from 'node:process'
 import { workstreamStoragePaths } from '#lib/workstreams/storagePaths.ts'
 import { loadSkyConfig } from './config/loader.ts'
 import { notebookDirs } from './config/notebookDirs.ts'
+import { AGENTS_FOLDER, DIR_SKY_LOCAL } from './config/roots.ts'
 import type { AiProfileConfig } from './config/types.ts'
 
 export type { AiProfileConfig, OpenSavedTarget, SkyConfig } from './config/types.ts'
-export { SKY_CONFIG_DIR, SKY_CONFIG_PATH } from './config/loader.ts'
+export { SKY_CONFIG_PATH } from './config/loader.ts'
+export { DIR_SKY_LOCAL }
 
 const skyConfig = loadSkyConfig()
 
@@ -16,10 +18,27 @@ export const HEADLESS = skyConfig.headless === true
 export const TIMEZONE = skyConfig.timezone
 if (TIMEZONE) process.env.TZ = TIMEZONE
 
+// ── Storage roots (docs/nbfs.md) ──────────────────────────────
+
+/** Human-readable notebook. */
+export const DIR_BASE = skyConfig.dir
+/** Attachments, durable files and application state that can travel with the notebook. */
+export const DIR_USER_DATA = skyConfig.userDataDir
+
+/** Host paths for one agent. Resolving a folder key never creates directories or grants access. */
+export function agentRoots(key: string) {
+  if (!key.trim() || key.startsWith('.') || key.includes('/') || key.includes('\\') || key.includes('\0')) {
+    throw new Error('An agent needs a single, visible folder name.')
+  }
+  return {
+    DIR_BASE: path.join(DIR_BASE, AGENTS_FOLDER, key),
+    DIR_USER_DATA: path.join(DIR_USER_DATA, AGENTS_FOLDER, key),
+    DIR_SKY_LOCAL: path.join(DIR_SKY_LOCAL, AGENTS_FOLDER, key),
+  }
+}
+
 // ── From config ────────────────────────────────────────────────
 
-export const DIR_BASE = skyConfig.dir
-export const DIR_USER_DATA = skyConfig.userDataDir
 export const DIR_CODE = skyConfig.codeDir
 export const DIR_INPUT = skyConfig.inputDir
 export const DIR_OUTPUT = skyConfig.outputDir
@@ -114,7 +133,7 @@ export const DIR_TRACKING = path.join(DIR_BASE, 'tracking')
 export const DIR_ORGS = path.join(DIR_BASE, 'orgs')
 
 // Walk order matters: DIR_ORGS before DIR_PROJECTS so orgs are loaded when tracking project references.
-// Sky reads its whole notebook: every other visible top-level folder follows these.
+// Other visible folders in this notebook follow these. Agent notebooks have their own scans.
 export const DIRS_MARKDOWN = notebookDirs(DIR_BASE, [
   DIR_AI,
   DIR_DECISIONS,

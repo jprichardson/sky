@@ -6,7 +6,7 @@ import * as path from 'node:path'
 import process from 'node:process'
 import { setTimeout as delay } from 'node:timers/promises'
 import { chromium } from 'playwright'
-import { DIR_CODE_SRC, DIR_HOME, HEADLESS } from '#config'
+import { DIR_CODE_SRC, DIR_SKY_LOCAL, HEADLESS } from '#config'
 import { isProcessAlive, withProcessLock } from '#lib/jobs/files.ts'
 import { exists } from '#shared/fs/mod.ts'
 import { clearProfileLock, findChromiumBrowser, NoBrowserError, quietProfilePreferences } from '../persistentContext.ts'
@@ -19,7 +19,7 @@ import { McpClient } from './client.ts'
 // person, or closes when the task is done; the window and its sign-ins
 // stay for the next task. Five tasks at once are five tabs.
 
-export const SKY_BROWSER_DIR = path.join(DIR_HOME, '.sky', 'browser')
+export const SKY_BROWSER_DIR = path.join(DIR_SKY_LOCAL, 'browser')
 
 const PLAYWRIGHT_CLI = path.join(DIR_CODE_SRC, 'node_modules', 'playwright', 'cli.js')
 const SERVER_GUARD = new URL('./serverGuard.ts', import.meta.url).pathname

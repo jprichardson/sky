@@ -3,9 +3,30 @@ import MarkdownStore from '#shared/models/Markdown/Store/mod.ts'
 import { assert, test } from '#test'
 import { verifyRecords } from './build.ts'
 import { fixture, note, problem } from './fixtures.ts'
-import { scan } from './notebook.ts'
+import { location, scan } from './notebook.ts'
 import { readNotebook } from './probe.ts'
 import { transform } from './transform.ts'
+
+test('An upgrade handles one notebook at a time', async () => {
+  await fixture(async ({ install }) => {
+    const root = install.notebook
+    const copy = path.join(install.home, 'copy')
+    await note(root, 'agents/atlas/me/role.md', '# Role\n')
+    await note(root, 'library/agents/guide.md', '# Guide\n')
+    await scan(root, copy)
+    const names = async (dir: string) => (await scan(dir)).map((file) => file.name)
+    assert({
+      given: 'an agent notebook and a nested folder that happens to be called agents',
+      should: 'copy only the owner’s files, reject explicit writes into an agent and let it upgrade independently',
+      actual: [
+        await names(copy),
+        (await problem(location(root, 'agents/atlas/me/new.md'))).includes('own Sky installation'),
+        await names(path.join(root, 'agents', 'atlas')),
+      ],
+      expected: [['library/agents/guide.md'], true, ['me/role.md']],
+    })
+  })
+})
 
 test('The candidate has to recognize each moved collection record in its own reader', async () => {
   await fixture(async ({ install }) => {

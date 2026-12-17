@@ -8,10 +8,10 @@
 import { existsSync } from 'node:fs'
 import { lstat, readdir, readFile, readlink } from 'node:fs/promises'
 import * as path from 'node:path'
-import { DIR_HOME } from '#config'
+import { DIR_SKY_LOCAL } from '#config'
 import { authorHandle, type ExtensionManifest, readManifest } from './manifest.ts'
 
-export const EXTENSIONS_DIR = path.join(DIR_HOME, '.sky', 'extensions')
+export const EXTENSIONS_DIR = path.join(DIR_SKY_LOCAL, 'extensions')
 
 export interface InstalledExtension {
   author: string

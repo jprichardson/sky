@@ -1,6 +1,6 @@
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
-import * as os from 'node:os'
 import * as path from 'node:path'
+import { DIR_SKY_LOCAL } from '#shared/config/roots.ts'
 import type { SetupStepKey } from '../setup.ts'
 
 // A run that stops halfway — a closed window, a step Sky could not find,
@@ -10,16 +10,16 @@ import type { SetupStepKey } from '../setup.ts'
 // to the keychain the moment Google shows it.
 
 /** The setup's own browser profile — never the automation profile the workspace agent signs in to. */
-export const SETUP_PROFILE_DIR = path.join(os.homedir(), '.sky', 'google-setup-profile')
+export const SETUP_PROFILE_DIR = path.join(DIR_SKY_LOCAL, 'google-setup-profile')
 
-export const SETUP_RESUME_FILE = path.join(os.homedir(), '.sky', 'google-setup.json')
+export const SETUP_RESUME_FILE = path.join(DIR_SKY_LOCAL, 'google-setup.json')
 
 /**
  * Every project Sky ever chose an id for, kept for good: the one record that
  * says a project is Sky's own. A finished run's tidy-up shuts down the ones
  * no account uses, and only those — a project named by hand is never touched.
  */
-export const SETUP_LEDGER_FILE = path.join(os.homedir(), '.sky', 'google-setup-projects.json')
+export const SETUP_LEDGER_FILE = path.join(DIR_SKY_LOCAL, 'google-setup-projects.json')
 
 export interface SetupLedger {
   v: 1

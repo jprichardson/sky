@@ -1,11 +1,11 @@
 import { mkdir, readdir } from 'node:fs/promises'
 import * as path from 'node:path'
-import { DIR_HOME } from '#config'
+import { DIR_SKY_LOCAL } from '#config'
 import { slugify } from '#lib/string/mod.ts'
 import type { ZonedDateTime } from '#universal/dates/nbdt/mod.ts'
 
 /** Every browser task gets a folder here: its files, its report, its server log. Local to this Mac. */
-export const SKY_BROWSER_TASKS_DIR = path.join(DIR_HOME, '.sky', 'browser', 'tasks')
+export const SKY_BROWSER_TASKS_DIR = path.join(DIR_SKY_LOCAL, 'browser', 'tasks')
 
 export interface TaskDir {
   id: string

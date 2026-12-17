@@ -1,7 +1,7 @@
 import { mkdir, writeFile } from 'node:fs/promises'
 import * as path from 'node:path'
 import process from 'node:process'
-import { DIR_CODE_SRC, DIR_HOME, HEADLESS } from '#config'
+import { DIR_CODE_SRC, DIR_SKY_LOCAL, HEADLESS } from '#config'
 import { clearProfileLock, NoBrowserError, quietProfilePreferences } from '../persistentContext.ts'
 import { browserBinary, clearDownloadBookkeeping } from './browserDriver.ts'
 import { McpClient } from './client.ts'
@@ -16,7 +16,7 @@ import { McpClient } from './client.ts'
  * reuses the session. It lives under ~/.sky like the Google profiles —
  * local to this Mac, never inside synced data.
  */
-export const SKY_BROWSER_PROFILE_DIR = path.join(DIR_HOME, '.sky', 'browser-profile')
+export const SKY_BROWSER_PROFILE_DIR = path.join(DIR_SKY_LOCAL, 'browser-profile')
 
 const PLAYWRIGHT_CLI = path.join(DIR_CODE_SRC, 'node_modules', 'playwright', 'cli.js')
 /** Preloaded into the server so an error outside a tool call cannot end it; see serverGuard.ts. */

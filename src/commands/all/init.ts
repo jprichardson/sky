@@ -6,7 +6,7 @@ import * as p from '@clack/prompts'
 import { parse as parseJSONC } from 'jsonc-parser'
 import { Command, CommandResult, Flag } from '#commands/mod.ts'
 import type { CommandArgs, CommandDescription, InferParams } from '#commands/mod.ts'
-import { DIR_CODE, DIR_CODE_SERVICES, DIR_USER_SERVICES, SKY_CONFIG_DIR, SKY_CONFIG_PATH } from '#config'
+import { DIR_CODE, DIR_CODE_SERVICES, DIR_USER_SERVICES, DIR_SKY_LOCAL, SKY_CONFIG_PATH } from '#config'
 import { installSystemdUnit } from '#lib/services/systemd.ts'
 import { isCommandAvailable } from '#lib/sys/mod.ts'
 import { operatingTimezone } from '#shared/config/loader.ts'
@@ -68,7 +68,7 @@ function generateConfig(opts: {
   // Root directory for your notebook (notes, journal, projects, etc.)
   "dir": ${dir},
 
-  // Operational data directory (attachments, state — not git-tracked)
+  // Portable data (attachments, files and state). Machine settings and sessions stay under ~/.sky/.
   "userDataDir": ${userDataDir},
 
   // Preferred editor for opening files after creation
@@ -290,7 +290,7 @@ export default class InitCommand extends Command {
 
     // Write config
     s.start('Writing config...')
-    await mkdir(SKY_CONFIG_DIR, { recursive: true })
+    await mkdir(DIR_SKY_LOCAL, { recursive: true })
     if (headless) {
       const settings = {
         version: 1,

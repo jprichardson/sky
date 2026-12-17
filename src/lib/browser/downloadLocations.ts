@@ -1,6 +1,7 @@
 import { readFile, readdir, realpath } from 'node:fs/promises'
 import * as os from 'node:os'
 import * as path from 'node:path'
+import { skyLocalDir } from '#shared/config/roots.ts'
 import { braveUserDataDir } from './existing/profile.ts'
 import { ExistingBrowserSettingsStore } from './existing/settings.ts'
 
@@ -78,7 +79,7 @@ export async function resolveDownloadLocations(options: DownloadLocationOptions 
 
 /** Read the selected connection's preferences without opening a browser or retrieving its token. */
 export async function discoverDownloadLocations(additionalDirectories: readonly string[] = [], homeDir = os.homedir()) {
-  const browserRoot = path.join(homeDir, '.sky', 'browser')
+  const browserRoot = path.join(skyLocalDir(homeDir), 'browser')
   let settings
   let settingsIssue: string | undefined
   try {

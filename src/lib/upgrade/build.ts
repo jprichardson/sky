@@ -4,6 +4,7 @@ import * as path from 'node:path'
 import { promisify } from 'node:util'
 import { HEADLESS, NBFS_LAYOUT, TIMEZONE } from '#config'
 import { readJson } from '#lib/jobs/files.ts'
+import { skyLocalDir } from '#shared/config/roots.ts'
 import Document from '#shared/models/Markdown/Document/mod.ts'
 import { API_VERSION, SUPPORTED_QUEUES } from '../../web/protocol.ts'
 import { git, gitText, isCommit } from './git.ts'
@@ -26,7 +27,7 @@ export function build(install: Installation, code: string, home: string, noteboo
  * directories, cloud tokens, dotenv files or SSH agent reach the rehearsal. */
 async function bun(build: Build, task: string, args: string[], signal?: AbortSignal, root = false) {
   const { code, home, notebook, cache } = build
-  const settings = path.join(home, '.sky', 'config.jsonc')
+  const settings = path.join(skyLocalDir(home), 'config.jsonc')
   await mkdir(path.dirname(settings), { recursive: true, mode: 0o700 })
   const config = JSON.stringify({ headless: HEADLESS, timezone: TIMEZONE, nbfs: { layout: NBFS_LAYOUT } })
   await writeFile(settings, config, { flag: 'wx', mode: 0o600 }).catch(async (error: unknown) => {

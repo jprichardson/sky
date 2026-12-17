@@ -1,10 +1,10 @@
 import { chmod, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import * as path from 'node:path'
 import { z } from 'zod'
-import { DIR_HOME } from '#config'
+import { DIR_SKY_LOCAL } from '#config'
 import { createSecret, KeychainSecretsProvider, type SecretsProvider } from '#lib/secrets/mod.ts'
 
-export const EXISTING_BROWSER_FILE = path.join(DIR_HOME, '.sky', 'browser', 'connection.json')
+export const EXISTING_BROWSER_FILE = path.join(DIR_SKY_LOCAL, 'browser', 'connection.json')
 export const EXTENSION_ID = 'mmlmfjhmonkocbjadbfplnigmagldckm'
 export const EXTENSION_CONNECT_PAGE = `chrome-extension://${EXTENSION_ID}/connect.html`
 export const EXTENSION_URL = `https://chromewebstore.google.com/detail/playwright-extension/${EXTENSION_ID}`

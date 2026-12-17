@@ -4,7 +4,7 @@ import * as path from 'node:path'
 import colors from 'picocolors'
 import { isAIChatTool } from '#commands/lib/AIChatTool.ts'
 import type { ParamDef, ParamKind, ParamType, ParamsRecord } from '#commands/lib/params.ts'
-import { DIR_CODE_SRC, DIR_HOME, COMMAND_DIRS } from '#config'
+import { DIR_CODE_SRC, DIR_SKY_LOCAL, COMMAND_DIRS } from '#config'
 import { extensionCommandRoots } from '#lib/extensions/installed.ts'
 import { readTextFile, writeTextFile } from '#shared/fs/mod.ts'
 import { walk } from '#shared/fs/mod.ts'
@@ -38,8 +38,7 @@ export interface CommandsManifest {
 }
 
 const COMMANDS_DIR = path.join(DIR_CODE_SRC, 'commands', 'all')
-const SKY_DIR = path.join(DIR_HOME, '.sky')
-const MANIFEST_PATH = path.join(SKY_DIR, 'sky.commands.json')
+const MANIFEST_PATH = path.join(DIR_SKY_LOCAL, 'sky.commands.json')
 
 /** Derive command name from file path relative to commands/all/ */
 function pathToCommandName(relPath: string): string {
@@ -160,7 +159,7 @@ async function discoverExtraCommands(): Promise<CommandEntry[]> {
 
 /** Build and write the manifest */
 export async function buildManifest(): Promise<CommandsManifest> {
-  await mkdir(SKY_DIR, { recursive: true })
+  await mkdir(DIR_SKY_LOCAL, { recursive: true })
   const core = await discoverCommands()
   const local = await discoverExtraCommands()
   const manifest: CommandsManifest = {
@@ -272,7 +271,7 @@ export async function updateManifest(): Promise<CommandsManifest> {
     version: 2,
     commands: { core: coreResult.commands, local: localCommands, global },
   }
-  await mkdir(SKY_DIR, { recursive: true })
+  await mkdir(DIR_SKY_LOCAL, { recursive: true })
   await writeTextFile(MANIFEST_PATH, JSON.stringify(manifest, null, 2) + '\n')
   return manifest
 }
