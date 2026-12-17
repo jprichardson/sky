@@ -1,6 +1,7 @@
 import { Button, Select, Textarea, TextInput } from '@mantine/core'
 import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import type { VoiceDraft, VoiceEditRecord, VoiceRules } from '#lib/writingVoice/types.ts'
+import { toolHref } from '../settings/models/routes.ts'
 import { Block } from '../settings/settingsBlocks.tsx'
 import './writingVoice.css'
 
@@ -475,7 +476,7 @@ export function WritingVoicePane({
         <summary>Writing model</summary>
         <Block
           head="Writing model"
-          note="Used for drafting, learning from your edits, and folding lessons into your rules. Changes apply to the next call in Chat and Outbox."
+          note="Used for writing outside chat, including Outbox drafts and background learning from your edits."
         >
           <Select
             label="Model configuration"
@@ -495,7 +496,7 @@ export function WritingVoicePane({
             nothingFoundMessage="No matching model configurations"
           />
           <p className="sky-set-note">
-            Manage model configurations and their settings in <a href="/settings/ai/models">AI &gt; Models</a>.
+            Choose the model for <a href={toolHref('me_voice')}>Ghostwriter in chat</a> under AI → Models → By tool.
           </p>
         </Block>
       </details>

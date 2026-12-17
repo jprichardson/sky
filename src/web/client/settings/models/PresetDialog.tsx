@@ -5,7 +5,7 @@ import { prettyModel, PROVIDER_LABEL } from '#universal/ai/modelName.ts'
 import { EffortControl } from '../../lib/effortControl.tsx'
 import type { ProfileRow } from '../settings.tsx'
 import { refusalOf } from '../settingsBlocks.tsx'
-import { editableEffort, effortText, presetTitle, roleLabel } from './presets.ts'
+import { editableEffort, effortText, presetTitle, presetUses } from './presets.ts'
 
 function advancedOptions(p: ProfileRow) {
   return JSON.stringify(editableEffort(p) === undefined ? (p.options ?? {}) : optionsWithoutEffort(p), null, 2)
@@ -49,7 +49,7 @@ export function PresetDialog({
   )
   const current = models.find((p) => sameModel(p, draft))
   const title = initial ? presetTitle(initial) : 'New language preset'
-  const usedBy = [...(initial?.roles.map(roleLabel) ?? []), ...(initial?.tasks ?? [])]
+  const usedBy = initial ? presetUses(initial) : []
   const changeModel = (p: ProfileRow) => {
     setDraft({ ...p, name: draft.name, builtin: draft.builtin, roles: draft.roles })
     setEffort(editableEffort(p))

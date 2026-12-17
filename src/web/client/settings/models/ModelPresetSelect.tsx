@@ -1,4 +1,5 @@
 import { Select } from '@mantine/core'
+import { effectiveEffort } from '#universal/ai/effort.ts'
 import { prettyModel, PROVIDER_LABEL } from '#universal/ai/modelName.ts'
 import type { ProfileRow } from '../settings.tsx'
 import { effortText, presetTitle } from './presets.ts'
@@ -6,6 +7,7 @@ import { effortText, presetTitle } from './presets.ts'
 export function ModelPresetSelect({
   label,
   ariaLabel,
+  labelDefaultEffort = false,
   value,
   disabled,
   profiles,
@@ -13,6 +15,7 @@ export function ModelPresetSelect({
 }: {
   label: string
   ariaLabel?: string
+  labelDefaultEffort?: boolean
   value: string | null
   disabled: boolean
   profiles: Map<string, ProfileRow>
@@ -25,7 +28,10 @@ export function ModelPresetSelect({
       group: PROVIDER_LABEL[provider] ?? provider,
       items: presets
         .filter((p) => p.provider === provider)
-        .map((p) => ({ value: p.name, label: `${presetTitle(p)} · ${effortText(p, true)}` })),
+        .map((p) => ({
+          value: p.name,
+          label: `${presetTitle(p)} · ${labelDefaultEffort && effectiveEffort(p) ? effortText(p) + ' by default' : effortText(p, true)}`,
+        })),
     }))
     .sort((a, b) => a.group.localeCompare(b.group))
   return (

@@ -13,7 +13,7 @@ import { EffortControl } from '../../lib/effortControl.tsx'
 import type { ModelRow, ProfileRow } from '../settings.tsx'
 import { refusalOf } from '../settingsBlocks.tsx'
 import { ModelPresetSelect } from './ModelPresetSelect.tsx'
-import { presetTitle, roleInfo, roleLabel } from './presets.ts'
+import { presetTitle, presetUses, roleInfo, roleLabel } from './presets.ts'
 
 export function AssignmentDialog({
   role,
@@ -33,7 +33,7 @@ export function AssignmentDialog({
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const preset = profiles.get(name)
-  const others = [...(preset?.roles.filter((r) => r !== role.label).map(roleLabel) ?? []), ...(preset?.tasks ?? [])]
+  const others = preset ? presetUses(preset, role.label) : []
   const title = role.role === 'chat' ? 'New chat preset' : `${role.label} preset`
   // While an older service waits to restart, it still edits the shared preset.
   const { chatEffort } = role
@@ -122,7 +122,11 @@ export function AssignmentDialog({
               <p className="sky-model-caption">Effort here applies only to new chats.</p>
             ) : (
               others.length > 0 && (
-                <p className="sky-model-impact">Changing this preset’s effort also updates {others.join(' and ')}.</p>
+                <p className="sky-model-impact">
+                  {preset.tools?.length
+                    ? `${others.join(' and ')} also ${others.length === 1 ? 'uses' : 'use'} this preset. Tools with their own effort keep it.`
+                    : `Changing this preset’s effort also updates ${others.join(' and ')}.`}
+                </p>
               )
             )}
           </>

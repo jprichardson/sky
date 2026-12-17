@@ -83,6 +83,11 @@ function hostWith(config: SkyConfig = CONFIG) {
       if (choice) config.ai.taskAssignments[id] = choice
       else delete config.ai.taskAssignments[id]
     },
+    writeToolAssignment: async (id, choice) => {
+      config.ai.toolAssignments ??= {}
+      if (choice) config.ai.toolAssignments[id] = choice
+      else delete config.ai.toolAssignments[id]
+    },
     editors: async () => ['code', 'zed'],
     memoryNotes: async () => 7,
     about: async () => ({ version: 'abc1234', date: '2026-08-30' }),
@@ -232,6 +237,82 @@ test('summary assignments follow roles, pin a preset, block pinned deletion with
       ['changed-balanced', 'default-opus-5.5', 'weekly-model'],
       200,
     ],
+  })
+})
+
+test('tool assignments save independently and protect presets until reset', async () => {
+  const config = structuredClone(CONFIG)
+  config.ai.profiles = { atlas: { provider: 'ollama', model: 'sample-model' } }
+  const app = await appWith(hostWith(config).host)
+  const assign = (tool: string, choice: unknown) =>
+    app.request(`/settings/_api/tools/${tool}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(choice),
+    })
+  const remove = () => app.request('/settings/_api/profile/atlas', { method: 'DELETE' })
+  const invalid = [
+    (await assign('unknown', { kind: 'parent' })).status,
+    (await assign('me_voice', { kind: 'role', value: 'chat' })).status,
+    (await assign('me_voice', { kind: 'role', value: 'unknown' })).status,
+    (await assign('me_voice', { kind: 'role', value: 'fast', effort: 'low' })).status,
+    (await assign('read_image', { kind: 'parent', effort: 'high' })).status,
+    (await assign('me_voice', { kind: 'preset', value: 'atlas', effort: 'low' })).status,
+    (await assign('me_voice', { kind: 'preset', value: 'atlas', effort: 'invalid' })).status,
+    (await assign('read_image', { kind: 'preset' })).status,
+    (await assign('read_image', { kind: 'preset', value: 'unknown' })).status,
+    (await assign('me_voice', { kind: 'preset', value: '__proto__' })).status,
+  ]
+  await assign('me_voice', { kind: 'preset', value: 'atlas' })
+  await assign('read_image', { kind: 'parent' })
+  const data = (await (await app.request('/settings/_api/settings')).json()) as SettingsData
+  const blocked = await remove()
+  await assign('me_voice', { kind: 'role', value: 'fast' })
+  const role = config.ai.toolAssignments?.me_voice
+  const unblocked = await remove()
+  await assign('me_voice', { kind: 'parent' })
+  await assign('read_image', { kind: 'role', value: 'vision' })
+  assert({
+    given: 'invalid assignments, a custom Ghostwriter, an inherited image reader, then both defaults',
+    should: 'save only valid choices, list and protect custom pins, and remove both overrides when reset',
+    actual: [
+      invalid,
+      data.toolAssignments,
+      data.profiles.find((p) => p.name === 'atlas')?.tools,
+      blocked.status,
+      (await blocked.json()).message,
+      role,
+      unblocked.status,
+      config.ai.toolAssignments,
+    ],
+    expected: [
+      [404, 400, 400, 400, 400, 400, 400, 400, 409, 409],
+      { me_voice: { kind: 'preset', value: 'atlas' }, read_image: { kind: 'parent' } },
+      ['Ghostwriter'],
+      409,
+      'Choose another preset for Ghostwriter before deleting this one.',
+      { kind: 'role', value: 'fast' },
+      200,
+      {},
+    ],
+  })
+})
+
+test('a tool can override a preset effort without editing the preset, and an old Vision assignment still works', async () => {
+  const config = structuredClone(CONFIG)
+  config.ai.toolAssignments = JSON.parse('{"me_voice":{"kind":"vision"}}')
+  const { host, profileWrites } = hostWith(config)
+  const app = await appWith(host)
+  const read = async () =>
+    ((await (await app.request('/settings/_api/settings')).json()) as SettingsData).toolAssignments
+  const before = await read()
+  const choice = { kind: 'preset', value: 'default-opus-5.5', effort: 'medium' }
+  const save = await app.request('/settings/_api/tools/me_voice', { method: 'PUT', body: JSON.stringify(choice) })
+  assert({
+    given: 'a saved Vision selection followed by a custom preset with its own effort',
+    should: 'read Vision as a role and store just the tool override',
+    actual: [before, save.status, await read(), profileWrites, config.ai.profiles],
+    expected: [{ me_voice: { kind: 'role', value: 'vision' } }, 200, { me_voice: choice }, [], {}],
   })
 })
 

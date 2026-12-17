@@ -27,7 +27,7 @@ export const SETTINGS_PAGES = {
     label: 'Models',
     href: '/settings/ai/models',
     group: 'AI',
-    description: 'Choose which models Sky uses for conversations, tasks, and background decisions.',
+    description: 'Choose which models Sky uses for conversations, tasks, tools, and background decisions.',
   },
   speech: {
     label: 'Speech & audio',

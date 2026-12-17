@@ -1,6 +1,7 @@
 import { Button, Modal } from '@mantine/core'
 import { useEffect, useRef, useState, type MouseEvent } from 'react'
 import { assignmentFor, SUMMARY_TASKS } from '#universal/ai/tasks.ts'
+import { MODEL_TOOLS, toolAssignmentFor } from '#universal/ai/toolAssignments.ts'
 import type { ProfileRow, SettingsData } from '../settings.tsx'
 import { AssignmentDialog } from './AssignmentDialog.tsx'
 import { Assignments } from './Assignments.tsx'
@@ -8,8 +9,9 @@ import { DecisionDialog } from './DecisionDialog.tsx'
 import { ModelIcon } from './ModelIcon.tsx'
 import { PresetLibrary } from './PresetLibrary.tsx'
 import { presetTitle } from './presets.ts'
-import { assignmentsHref, libraryHref, modelsRoute, tasksHref } from './routes.ts'
+import { assignmentsHref, libraryHref, modelsRoute, modelViews, tasksHref, toolsHref } from './routes.ts'
 import { TaskAssignmentsPane } from './TaskAssignmentsPane.tsx'
+import { ToolAssignmentsPane } from './ToolAssignmentsPane.tsx'
 import './ModelsPane.css'
 
 export function ModelsPane({
@@ -28,6 +30,7 @@ export function ModelsPane({
   const { view, detail } = modelsRoute(path)
   const library = view === 'library'
   const task = detail?.kind === 'task' ? SUMMARY_TASKS.find((t) => t.id === detail.name) : undefined
+  const tool = detail?.kind === 'tool' ? MODEL_TOOLS.find((t) => t.id === detail.name) : undefined
   // The service returns user overrides before their built-in originals.
   const profiles = new Map<string, ProfileRow>()
   for (const p of data?.profiles ?? []) {
@@ -35,8 +38,9 @@ export function ModelsPane({
   }
   const preset = detail?.kind === 'preset' ? profiles.get(detail.name) : undefined
   const role = detail?.kind === 'role' ? data?.models.find((r) => r.role === detail.name) : undefined
-  let title = library ? 'Preset library' : view === 'tasks' ? 'Models by task' : 'Models'
+  let title: string = modelViews[view].title
   if (detail?.kind === 'task') title = task ? `${task.label} model` : 'Task unavailable'
+  if (detail?.kind === 'tool') title = tool ? `${tool.label} model` : 'Tool unavailable'
   if (detail?.kind === 'decisions') title = 'Background decisions'
   if (detail?.kind === 'new') title = 'New language preset'
   if (detail?.kind === 'preset') title = preset ? presetTitle(preset) : detail.name || 'Preset'
@@ -72,7 +76,7 @@ export function ModelsPane({
   }
   const close = () => {
     if (openedFromList.current === path) window.history.back()
-    else navigate(library ? libraryHref : view === 'tasks' ? tasksHref : assignmentsHref, true)
+    else navigate(modelViews[view].href, true)
   }
   const saved = async (message: string) => {
     await reload()
@@ -91,6 +95,10 @@ export function ModelsPane({
         <a href={tasksHref} aria-current={view === 'tasks' ? 'page' : undefined}>
           <ModelIcon name="tasks" />
           By task
+        </a>
+        <a href={toolsHref} aria-current={view === 'tools' ? 'page' : undefined}>
+          <ModelIcon name="tools" />
+          By tool
         </a>
         <a href={libraryHref} aria-current={library ? 'page' : undefined}>
           <ModelIcon name="layers" />
@@ -123,6 +131,8 @@ export function ModelsPane({
               onClose={close}
               onSaved={saved}
             />
+          ) : view === 'tools' ? (
+            <ToolAssignmentsPane data={data} profiles={profiles} editing={tool} onClose={close} onSaved={saved} />
           ) : (
             <Assignments data={data} profiles={profiles} />
           )}
@@ -134,27 +144,34 @@ export function ModelsPane({
               key={role.role}
               role={role}
               profiles={profiles}
-              following={SUMMARY_TASKS.filter((t) => {
-                const choice = assignmentFor(t, data.taskAssignments)
-                return choice.kind === 'role' && choice.value === role.role
-              }).map((t) => t.label)}
+              following={[
+                ...SUMMARY_TASKS.filter((t) => {
+                  const choice = assignmentFor(t, data.taskAssignments)
+                  return choice.kind === 'role' && choice.value === role.role
+                }),
+                ...MODEL_TOOLS.filter((t) => {
+                  const choice = toolAssignmentFor(t, data.toolAssignments)
+                  return choice.kind === 'role' && choice.value === role.role
+                }),
+              ].map((t) => t.label)}
               onClose={close}
               onSaved={saved}
             />
           )}
           {((detail?.kind === 'preset' && !preset) ||
             (detail?.kind === 'role' && !role) ||
+            (detail?.kind === 'tool' && !tool) ||
             (detail?.kind === 'task' && !task)) && (
             <Modal
               opened
               centered
-              title={`${detail.kind === 'role' ? 'Role' : detail.kind === 'task' ? 'Task' : 'Preset'} unavailable`}
+              title={`${{ role: 'Role', task: 'Task', tool: 'Tool', preset: 'Preset' }[detail.kind]} unavailable`}
               onClose={close}
             >
               <p className="sky-model-intro">“{detail.name}” is no longer available in these model settings.</p>
               <div className="sky-dialog-actions">
                 <Button size="sm" onClick={close}>
-                  Back to {library ? 'preset library' : view === 'tasks' ? 'tasks' : 'assignments'}
+                  Back to {library ? 'preset library' : view}
                 </Button>
               </div>
             </Modal>

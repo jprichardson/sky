@@ -1,6 +1,7 @@
 import { effectiveEffort, effortLabel, effortLevels, hasCustomEffort, presetEffort } from '#universal/ai/effort.ts'
 import { prettyModel } from '#universal/ai/modelName.ts'
 import type { TaskId } from '#universal/ai/tasks.ts'
+import type { ToolAssignment, ToolRole } from '#universal/ai/toolAssignments.ts'
 import type { ProfileRow } from '../settings.tsx'
 import type { ModelIconName } from './ModelIcon.tsx'
 
@@ -8,6 +9,30 @@ export const taskIcon: Record<TaskId, ModelIconName> = {
   'daily-summary': 'sun',
   'meeting-summary': 'notes',
   'weekly-summary': 'calendar',
+}
+
+export const toolMethods = {
+  parent: {
+    label: 'Use chat model',
+    icon: 'chat',
+    hint: 'Match the current chat’s model and effort, even when you switch models.',
+  },
+  role: {
+    label: 'Follow a role',
+    icon: 'assignments',
+    hint: 'Follow changes to this role’s model and effort in Assignments.',
+  },
+  preset: { label: 'Custom', icon: 'pin', hint: 'Choose a preset and adjust effort for this tool only.' },
+} as const
+
+export function toolPreset(
+  choice: ToolAssignment,
+  roles: Partial<Record<ToolRole, string>>,
+  profiles: Map<string, ProfileRow>,
+) {
+  if (choice.kind === 'parent') return
+  const name = choice.kind === 'role' ? roles[choice.value] : choice.value
+  return name ? profiles.get(name) : undefined
 }
 
 const roles: Record<string, { icon: ModelIconName; example: string }> = {
@@ -21,6 +46,14 @@ const roles: Record<string, { icon: ModelIconName; example: string }> = {
 
 export const roleInfo = (role: string) => roles[role] ?? { icon: 'layers' as const, example: '' }
 export const roleLabel = (label: string) => (label === 'Chat' ? 'New chats' : label)
+
+export function presetUses(profile: ProfileRow, exceptRole?: string): string[] {
+  return [
+    ...profile.roles.filter((role) => role !== exceptRole).map(roleLabel),
+    ...(profile.tasks ?? []),
+    ...(profile.tools ?? []),
+  ]
+}
 
 export function serviceTier(profile: ProfileRow): string {
   const tier = profile.options?.serviceTier

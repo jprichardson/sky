@@ -1,6 +1,5 @@
 import { Button, Modal, SegmentedControl, Select } from '@mantine/core'
 import { useEffect, useState } from 'react'
-import { prettyModel, PROVIDER_LABEL } from '#universal/ai/modelName.ts'
 import {
   assignedPreset,
   TASK_ROLES,
@@ -12,7 +11,7 @@ import {
 import type { ProfileRow } from '../settings.tsx'
 import { refusalOf } from '../settingsBlocks.tsx'
 import { promptHref } from '../settingsRoutes.ts'
-import { EffortSummary } from './EffortSummary.tsx'
+import { EffectiveModel } from './EffectiveModel.tsx'
 import { ModelIcon } from './ModelIcon.tsx'
 import { ModelPresetSelect } from './ModelPresetSelect.tsx'
 import { presetTitle } from './presets.ts'
@@ -134,20 +133,7 @@ export function TaskAssignmentDialog({
             ? 'This task follows future changes to the role.'
             : 'This task keeps this preset when a role changes.'}
         </p>
-        <div className="sky-task-effective">
-          <small>Effective model</small>
-          <strong>{preset ? prettyModel(preset.model) : 'Preset unavailable'}</strong>
-          {preset ? (
-            <>
-              <span>
-                {PROVIDER_LABEL[preset.provider] ?? preset.provider} · {preset.name}
-              </span>
-              <EffortSummary profile={preset} full />
-            </>
-          ) : (
-            <span>Choose an available role or preset to save.</span>
-          )}
-        </div>
+        <EffectiveModel preset={preset} unavailable="Choose an available role or preset to save." />
         <div className="sky-task-links">
           <Button
             variant="subtle"

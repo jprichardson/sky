@@ -1,6 +1,6 @@
 ---
 created: 2026-08-30
-updated: 2026-12-15
+updated: 2026-12-16
 ---
 
 # Settings — the web's settings section
@@ -59,7 +59,7 @@ Pages:
 - **Me → Writing style** — `/settings/me/writing-style`: model configuration picker, shared writing rules, draft
   practice, revision questions, and example compaction. Storage and learning
   belong to [writing voice](../../../../lib/writingVoice/docs/README.md).
-  The selection saves to `ai.writingVoiceProfile` and applies on the next call.
+  The selection saves to `ai.writingVoiceProfile` for writing outside the Ghostwriter chat tool.
 - **Me → Spelling & grammar** — `/settings/me/spelling-grammar`: a switch for each check, saved as
   `proofread.spelling` and `proofread.grammar`.
   The page asks whether a Cerebras key is saved and says so when grammar is on without one.
@@ -71,7 +71,10 @@ Pages:
   Other roles edit the preset’s shared effort.
   The preset library manages `ai.profiles`, including built-in overrides, restoration and advanced provider options.
   By task lets daily, meeting, and weekly summaries follow a model role or use a particular language preset.
-  Each task links to its instructions. Reassign roles and directly pinned tasks before deleting their preset.
+  Each task links to its instructions.
+  By tool lets Ghostwriter and Read Image use the current chat model, follow a role, or pick a preset.
+  A custom assignment can override effort for that tool without changing the shared preset.
+  Reassign roles and directly pinned tasks and tools before deleting their preset.
   The decision model shows its pinned release and links to its API key under Connections.
   Its preset belongs to the decision registry and can only be used for structured judgments.
   Both `/settings/ai/decisions` and `/settings/decisions` open its details within Models.

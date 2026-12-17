@@ -348,6 +348,19 @@
   display: grid;
   gap: 16px;
 }
+.sky-tool-assignment-title {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+}
+.sky-tool-assignment-title > span {
+  color: var(--sky-text-2);
+  font-size: 14px;
+  font-weight: 450;
+  letter-spacing: normal;
+  overflow-wrap: anywhere;
+}
 .sky-model-intro,
 .sky-model-caption,
 .sky-model-impact {
@@ -493,6 +506,7 @@
   }
   .sky-model-notice:not(:empty) {
     left: 50%;
+    bottom: calc(var(--sky-bar-height) + var(--sky-bar-bottom) + 10px);
   }
 }
 @media (max-width: 650px) {
@@ -628,6 +642,15 @@
   background: var(--sky-side);
   overflow-wrap: anywhere;
 }
+.sky-tool-method .mantine-SegmentedControl-control {
+  flex: 1 0 auto;
+}
+@media (max-width: 410px) {
+  .sky-tool-method .mantine-SegmentedControl-label {
+    font-size: 14px;
+    padding-inline: 6px;
+  }
+}
 .sky-task-effective strong {
   font-size: 19px;
 }
@@ -735,8 +758,13 @@
     grid-row: 1 / 4;
   }
 }
-@media (max-width: 365px) {
-  .sky-model-views .sky-model-icon {
+@media (max-width: 480px) {
+  .sky-models .sky-model-views .sky-model-icon {
     display: none;
+  }
+  .sky-models .sky-model-views {
+    gap: 6px;
+    justify-content: space-between;
+    overflow-x: auto;
   }
 }

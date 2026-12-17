@@ -118,6 +118,11 @@ export function createSettingsHost(): SettingsRoutesOptions {
       if (assignment) setConfigValue(path, assignment)
       else if (readSkyConfigFile()?.parsed.ai?.taskAssignments?.[id] !== undefined) removeConfigValue(path)
     },
+    writeToolAssignment: async (id, assignment) => {
+      const path = ['ai', 'toolAssignments', id]
+      if (assignment) setConfigValue(path, assignment)
+      else if (readSkyConfigFile()?.parsed.ai?.toolAssignments?.[id] !== undefined) removeConfigValue(path)
+    },
     editors: async () => {
       const present = await Promise.all(EDITOR_CANDIDATES.map(async (c) => ((await isCommandAvailable(c)) ? c : null)))
       const editors = present.filter((c): c is string => c !== null)

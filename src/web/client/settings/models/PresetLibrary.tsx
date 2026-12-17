@@ -5,7 +5,7 @@ import type { ProfileRow, SettingsData } from '../settings.tsx'
 import { EffortSummary } from './EffortSummary.tsx'
 import { ModelIcon } from './ModelIcon.tsx'
 import { PresetDialog } from './PresetDialog.tsx'
-import { effortText, presetTitle, roleLabel } from './presets.ts'
+import { effortText, presetTitle, presetUses } from './presets.ts'
 import { libraryHref, presetHref } from './routes.ts'
 
 interface LibraryRow {
@@ -44,7 +44,7 @@ export function PresetLibrary({
       {
         title: presetTitle(p),
         meta: `${provider} · ${p.builtin || p.overrides ? name : prettyModel(p.model)}`,
-        roles: [...p.roles.map(roleLabel), ...(p.tasks ?? [])],
+        roles: presetUses(p),
         profile: p,
         href: presetHref(name),
         keywords: [p.name, p.model, p.provider, effortText(p)],
@@ -74,7 +74,7 @@ export function PresetLibrary({
       <header>
         <div>
           <h2>Preset library</h2>
-          <p>Model and provider settings shared by the roles and tasks that use them.</p>
+          <p>Model and provider settings shared by the roles, tasks, and tools that use them.</p>
         </div>
         <Button
           component="a"

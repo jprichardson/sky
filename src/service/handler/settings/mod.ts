@@ -30,7 +30,7 @@ import {
   type DecisionProvider,
 } from '#shared/ai/decisions.ts'
 import { GEMINI_SECRET } from '#shared/ai/llm/geminiProvider.ts'
-import { currentProfileName, getTaskAssignments, type ModelProfile } from '#shared/ai/models.ts'
+import { currentProfileName, getTaskAssignments, getToolAssignments, type ModelProfile } from '#shared/ai/models.ts'
 import {
   dayReviewConfig,
   ENV_OVERRIDES,
@@ -68,11 +68,19 @@ import {
   assignmentFor,
   isTaskAssignment,
   SUMMARY_TASKS,
-  TASK_ROLES,
   type TaskAssignment,
   type TaskAssignments,
   type TaskId,
 } from '#universal/ai/tasks.ts'
+import {
+  isDefaultToolAssignment,
+  MODEL_TOOLS,
+  parseToolAssignment,
+  TOOL_ROLES,
+  type ModelToolId,
+  type ToolAssignment,
+  type ToolAssignments,
+} from '#universal/ai/toolAssignments.ts'
 import { createAboutMeRoutes, type AboutMeHost } from './aboutMe.ts'
 import type { BrowserAutomationHost } from './browserAutomation/host.ts'
 import { createBrowserAutomationRoutes } from './browserAutomation/routes.ts'
@@ -170,6 +178,7 @@ const SECTIONS: ReadonlyArray<{ id: string; title: string; keys: string[]; group
       'ai.roles',
       'ai.chatEffort',
       'ai.taskAssignments',
+      'ai.toolAssignments',
       'ai.decisionProfiles',
       'ai.decisionRoles',
     ],
@@ -311,6 +320,7 @@ export interface ProfileRow {
   roles: string[]
   /** Tasks pinned directly to this preset. */
   tasks?: string[]
+  tools?: string[]
   /** A configuration of yours that takes over a built-in name */
   overrides?: boolean
 }
@@ -362,6 +372,7 @@ export interface SettingsData {
   voice: { current: string; groups: Record<'male' | 'female', readonly string[]> }
   models: ModelRow[]
   taskAssignments?: TaskAssignments
+  toolAssignments?: ToolAssignments
   /** Every model configuration: yours first, then the built-ins */
   profiles: ProfileRow[]
   writingVoice: { profile: string; choices: Array<{ value: string; label: string }> }
@@ -411,6 +422,7 @@ export interface SettingsHost {
   /** Removes ai.profiles.<name> from the file */
   deleteProfile: (name: string) => Promise<void>
   writeTaskAssignment: (id: TaskId, assignment: TaskAssignment | null) => Promise<void>
+  writeToolAssignment: (id: ModelToolId, assignment: ToolAssignment | null) => Promise<void>
   /** Editor commands present on this machine */
   editors: () => Promise<string[]>
   /** How many notes ai/memory holds */
@@ -648,6 +660,7 @@ async function settingsData(host: SettingsHost): Promise<SettingsData> {
     voice: host.voices(),
     models: modelRows(host, config),
     taskAssignments: getTaskAssignments(config.ai),
+    toolAssignments: getToolAssignments(config.ai),
     profiles: profileRows(host, config),
     writingVoice: writingVoiceSettings(host, config),
     providers: host.providers(),
@@ -765,6 +778,35 @@ export function createSettingsRoutes(options: SettingsRoutesOptions): Hono {
             ? null
             : { kind: 'role', value: choice.value }
       await options.writeTaskAssignment(task.id, assignment)
+      return c.json({ ok: true })
+    } catch (error) {
+      return c.json({ message: error instanceof Error ? error.message : String(error) }, 500)
+    }
+  })
+
+  app.put('/tools/:id', async (c) => {
+    const tool = MODEL_TOOLS.find((entry) => entry.id === c.req.param('id'))
+    if (!tool) return c.json({ message: 'Choose a tool from Models → By tool.' }, 404)
+    const choice = parseToolAssignment(await c.req.json().catch(() => undefined))
+    if (!choice)
+      return c.json(
+        { message: 'Use the chat model, follow a model role, or choose a custom preset and supported effort.' },
+        400,
+      )
+    if (choice.kind === 'preset') {
+      const profiles = availableLanguageProfiles(options, settingsProfiles(options, options.load().config))
+      if (!Object.hasOwn(profiles, choice.value))
+        return c.json({ message: 'This language preset is unavailable. Choose one from the preset library.' }, 409)
+      if (choice.effort) {
+        try {
+          validateEffort(profiles[choice.value]!, choice.effort)
+        } catch (error) {
+          return c.json({ message: (error as Error).message }, 400)
+        }
+      }
+    }
+    try {
+      await options.writeToolAssignment(tool.id, isDefaultToolAssignment(tool, choice) ? null : choice)
       return c.json({ ok: true })
     } catch (error) {
       return c.json({ message: error instanceof Error ? error.message : String(error) }, 500)
@@ -954,6 +996,7 @@ export function createSettingsRoutes(options: SettingsRoutesOptions): Hono {
         .filter((role) => role.profile === name)
         .map((role) => role.label),
       ...pinnedTasks(config, name),
+      ...pinnedTools(config, name),
     ]
     if (using.length && !options.builtinProfiles().some((profile) => profile.name === name)) {
       return c.json(
@@ -1022,15 +1065,19 @@ function settingsProfiles(host: SettingsHost, config: SkyConfig): Record<string,
   return all as Record<string, ModelProfile>
 }
 
-function writingVoiceSettings(host: SettingsHost, config: SkyConfig): SettingsData['writingVoice'] {
-  const candidates = settingsProfiles(host, config)
+function availableLanguageProfiles(host: SettingsHost, candidates: Record<string, ModelProfile>) {
   const providers = host.providers()
-  const all = Object.fromEntries(
+  return Object.fromEntries(
     Object.entries(candidates).filter(
       ([, profile]) =>
         profile && providers.includes(profile.provider) && typeof profile.model === 'string' && profile.model.trim(),
     ),
   )
+}
+
+function writingVoiceSettings(host: SettingsHost, config: SkyConfig): SettingsData['writingVoice'] {
+  const candidates = settingsProfiles(host, config)
+  const all = availableLanguageProfiles(host, candidates)
   return {
     // A choice saved on a retired built-in shows as the preset the writer runs in its place.
     profile: currentProfileName(config.ai.writingVoiceProfile ?? DEFAULT_WRITING_VOICE_PROFILE, candidates),
@@ -1047,6 +1094,14 @@ function pinnedTasks(config: SkyConfig, name: string): string[] {
     const choice = assignmentFor(task, assignments)
     return choice.kind === 'preset' && choice.value === name
   }).map((task) => task.label)
+}
+
+function pinnedTools(config: SkyConfig, name: string): string[] {
+  const assignments = getToolAssignments(config.ai)
+  return MODEL_TOOLS.filter(({ id }) => {
+    const choice = assignments[id]
+    return choice?.kind === 'preset' && choice.value === name
+  }).map((tool) => tool.label)
 }
 
 /** Yours first, then the built-ins; each row carries its uses. */
@@ -1075,7 +1130,8 @@ function profileRows(host: SettingsHost, config: SkyConfig): ProfileRow[] {
   )
   return [...yours, ...shipped].map((row) => {
     const tasks = pinnedTasks(config, row.name)
-    return tasks.length ? { ...row, tasks } : row
+    const tools = pinnedTools(config, row.name)
+    return { ...row, ...(tasks.length ? { tasks } : {}), ...(tools.length ? { tools } : {}) }
   })
 }
 
@@ -1130,6 +1186,5 @@ export { PROVIDER_LABEL }
 
 export const ROLE_LABEL: Record<string, string> = {
   chat: 'Chat',
-  ...TASK_ROLES,
-  vision: 'Vision',
+  ...TOOL_ROLES,
 }

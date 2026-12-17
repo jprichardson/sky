@@ -17,6 +17,7 @@ import type { TranscriptionSettings } from '#commands/all/audio/transcript/lib/m
 import type { Effort } from '#universal/ai/effort.ts'
 import type { PodcastSettings } from '#universal/ai/podcastVoices.ts'
 import type { TaskAssignments } from '#universal/ai/tasks.ts'
+import type { ToolAssignments } from '#universal/ai/toolAssignments.ts'
 import { ExtensionsPane, extensionSettingsTitle } from '../extensions/extensions.tsx'
 import { WritingVoicePane } from '../writing/writingVoice.tsx'
 import { AboutPane } from './AboutPane.tsx'
@@ -66,6 +67,7 @@ export interface ProfileRow {
   options?: Record<string, unknown>
   roles: string[]
   tasks?: string[]
+  tools?: string[]
   overrides?: boolean
 }
 
@@ -124,6 +126,7 @@ export interface SettingsData {
   voice: { current: string; groups: { male: string[]; female: string[] } }
   models: ModelRow[]
   taskAssignments?: TaskAssignments
+  toolAssignments?: ToolAssignments
   profiles: ProfileRow[]
   writingVoice: { profile: string; choices: Array<{ value: string; label: string }> }
   providers: string[]

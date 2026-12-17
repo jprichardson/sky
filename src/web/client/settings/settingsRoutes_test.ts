@@ -1,6 +1,6 @@
 import { assert, test } from '#test'
 import { editableEffort, effortText, presetTitle } from './models/presets.ts'
-import { modelsRoute, presetHref, roleHref, taskHref } from './models/routes.ts'
+import { modelsRoute, presetHref, roleHref, taskHref, toolHref, toolsHref } from './models/routes.ts'
 import type { ProfileRow } from './settings.tsx'
 import {
   connectionHref,
@@ -111,6 +111,8 @@ test('models routes and preset helpers resolve roles, tasks, library edits, and 
         modelsRoute(presetHref('default-sonnet-5.5')),
         modelsRoute(roleHref('reasoning')),
         modelsRoute(taskHref('meeting-summary')),
+        modelsRoute(toolsHref),
+        modelsRoute(toolHref('read_image')),
         modelsRoute('/settings/ai/models/presets/edit/%E0%A4%A'),
       ],
       titles: [presetTitle(builtin), presetTitle(customEffort), presetTitle(fastTier)],
@@ -128,6 +130,8 @@ test('models routes and preset helpers resolve roles, tasks, library edits, and 
         { view: 'library', detail: { kind: 'preset', name: 'default-sonnet-5.5' } },
         { view: 'assignments', detail: { kind: 'role', name: 'reasoning' } },
         { view: 'tasks', detail: { kind: 'task', name: 'meeting-summary' } },
+        { view: 'tools', detail: null },
+        { view: 'tools', detail: { kind: 'tool', name: 'read_image' } },
         { view: 'library', detail: null },
       ],
       titles: ['Claude Opus 5.5', 'custom-effort', 'GPT 6.3 Astra · Fast'],
