@@ -1,6 +1,6 @@
 ---
 created: 2026-09-23
-updated: 2026-12-08
+updated: 2026-12-17
 ---
 
 # People & Orgs
@@ -56,12 +56,18 @@ New profiles come from the same code as `person:new` and `org:new`
 (`commands/all/person/lib/create.ts`, `commands/all/org/lib/`). A person goes under
 `people/<year>/<first two letters>/Name.md` with the command's fields and headings.
 The year is the one in Met; a blank Met or `Never` uses the year the person was added.
-An organization is looked up as `org:new` looks it up: its website, Wikipedia, and a
-model. It is filed under `orgs/<sector>/<subcategory>/Name.md` with its overview.
-That lookup takes a few seconds; a failure refuses the save with the reason.
-Namesakes get `-2`, `-3`, compared case-insensitively. No operation overwrites
-another profile. Organization records created during a person save can survive a
-later failure saving that person; a retry matches and reuses them.
+Namesakes get `-2`, `-3`, compared case-insensitively. No operation overwrites another profile.
+Adding an organization directly waits for the `org:new` lookup so the new profile can open.
+The lookup uses the website, Wikipedia and a model to prepare the overview and choose
+`orgs/<sector>/<subcategory>/Name.md`.
+
+Saving a person resolves existing organizations and writes current and past affiliations by name.
+Missing organizations go into a notebook-specific queue under local People state, including any imported company URL.
+Only saved requests resume on startup. Other unlinked names in the notebook never trigger research on their own.
+Research runs outside the People write lock.
+Before publishing a file, Sky takes the lock again and checks for a matching organization and a remaining affiliation.
+The link resolves by name, so completion never rewrites a person or invalidates an open editor's revision.
+A failed lookup stays on the profile for an explicit retry.
 
 ## Updating references
 
@@ -114,9 +120,9 @@ links, then asks the configured balanced model for an editable suggestion. Sourc
 text is untrusted evidence; unsupported fields and invented company URLs are
 discarded. Missing or ambiguous employment stays incomplete. Browser failures
 leave manual entry available; model failures return the name and source URL.
-Neither a completed import nor opening its review writes notebook files. Only
-Save publishes a person and any missing organizations. Importing never follows
-connections, crawls other people, or creates additional records in the background.
+Neither a completed import nor opening its review writes notebook files.
+Only Save publishes a person and queues any missing organizations.
+Importing never follows connections or crawls other people.
 
 The profile reader uses `RenderedHtml`, with raw HTML and unsafe URL schemes
 removed at rendering. Unchanged HTML keeps its nodes through refreshes, preserving

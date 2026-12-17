@@ -1,7 +1,10 @@
 import { mkdir, mkdtemp, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import * as path from 'node:path'
+import { setTimeout as delay } from 'node:timers/promises'
 import type { OrganizationRequest } from '#commands/all/org/lib/document.ts'
+import { writeJson } from '#lib/jobs/files.ts'
+import { hash } from '#lib/outbox/files.ts'
 import MarkdownStore from '#shared/models/Markdown/Store/mod.ts'
 import { assert, test } from '#test'
 import { ZonedDateTime } from '#universal/dates/nbdt/mod.ts'
@@ -9,7 +12,15 @@ import { createTestHttpApp } from '../httpTestHelpers.ts'
 import { createPeopleStore } from './store.ts'
 import { blankProfile, profileHref, type PeopleOptions, type ProfileDetail } from './types.ts'
 
-async function fixture() {
+async function waitForLookups(profiles: ReturnType<typeof createPeopleStore>) {
+  for (let attempt = 0; attempt < 300; attempt++) {
+    if (!(await profiles.pendingOrganizations()).length) return
+    await delay(10)
+  }
+  throw new Error('Organization lookups did not settle.')
+}
+
+async function fixture(beforeDraft?: (request: OrganizationRequest) => Promise<void>) {
   const root = await mkdtemp(path.join(tmpdir(), 'sky-people-test-'))
   const peopleDir = path.join(root, 'people')
   const orgsDir = path.join(root, 'orgs')
@@ -26,6 +37,7 @@ async function fixture() {
     // Stands in for org:new's website, Wikipedia and model lookup
     draftOrganization: async (request) => {
       drafted.push(request)
+      await beforeDraft?.(request)
       return {
         name: request.name,
         sector: request.sector ?? 'research',
@@ -70,6 +82,7 @@ test('People save into notebook stores, link current and past organizations, and
       past: [{ name: 'Cedar Foundation' }],
       notes: 'Met at the design workshop.',
     })
+    await waitForLookups(f.profiles)
     const raw = await readFile(path.join(f.root, saved.id), 'utf8')
     const org = await f.profiles.detail('org', 'orgs/Atlas.md')
     assert({
@@ -123,6 +136,189 @@ test('People save into notebook stores, link current and past organizations, and
       expected: ['people/Sam.md', true, '/people/sam-rivera'],
     })
   } finally {
+    await f.close()
+  }
+})
+
+test('Saving people and moving an affiliation never wait for organization research or repeat the same lookup', async () => {
+  const started = Promise.withResolvers<void>()
+  const finish = Promise.withResolvers<void>()
+  const f = await fixture(async () => {
+    started.resolve()
+    await finish.promise
+  })
+  try {
+    await f.seed('orgs/Atlas.md', '---\nname: Atlas\nalt: Atlas Labs\n---\n')
+    const saved = await f.profiles.save({
+      ...blankProfile('person'),
+      name: 'Jane Doe',
+      current: [{ name: 'Cedar', linkedin: 'https://www.linkedin.com/company/cedar-example/' }],
+    })
+    await started.promise
+    const edited = await f.profiles.save({
+      ...saved,
+      current: [{ name: 'Atlas Labs' }],
+      past: saved.current,
+      emailBusiness: ['jane@atlas.example'],
+    })
+    const second = await f.profiles.save({
+      ...blankProfile('person'),
+      name: 'Sam Rivera',
+      current: [{ name: 'CEDAR' }],
+    })
+    const raw = await readFile(path.join(f.root, edited.id), 'utf8')
+    assert({
+      given: 'a lookup held open while two people save the same organization',
+      should: 'immediately write the names, link the existing alias, and share the pending lookup',
+      actual: [
+        saved.organizationLookups?.map((item) => item.name),
+        edited.current[0].id,
+        edited.past[0].name,
+        second.current[0].name,
+        raw.includes('jane@atlas.example'),
+        f.store.orgs.size,
+      ],
+      expected: [['Cedar'], 'orgs/Atlas.md', 'Cedar', 'Cedar', true, 1],
+    })
+    finish.resolve()
+    await waitForLookups(f.profiles)
+    const refreshed = await f.profiles.detail('person', edited.id)
+    const org = await f.profiles.detail('org', refreshed.past[0].id!)
+    assert({
+      given: 'the finished lookup',
+      should: 'publish one categorized organization with its source, leaving the edited person untouched',
+      actual: [
+        f.drafted.map((request) => request.name),
+        refreshed.organizationLookups,
+        refreshed.revision,
+        await readFile(path.join(f.root, saved.id), 'utf8'),
+        org.id,
+        org.sites,
+        org.people.map((person) => person.id),
+      ],
+      expected: [
+        ['Cedar'],
+        undefined,
+        edited.revision,
+        raw,
+        'orgs/research/labs/Cedar.md',
+        ['https://www.linkedin.com/company/cedar-example/'],
+        [second.id],
+      ],
+    })
+  } finally {
+    finish.resolve()
+    await f.close()
+  }
+})
+
+test('An organization lookup failure leaves the affiliation intact and can be retried independently', async () => {
+  let fail = true
+  const f = await fixture(async ({ name }) => {
+    if (name === 'Cedar' && fail) throw new Error('Lookup unavailable')
+  })
+  try {
+    const saved = await f.profiles.save({
+      ...blankProfile('person'),
+      name: 'Jane Doe',
+      current: [{ name: 'Cedar' }],
+      past: [{ name: 'Atlas' }],
+    })
+    await waitForLookups(f.profiles)
+    const after = await f.profiles.detail('person', saved.id)
+    assert({
+      given: 'only the current organization lookup failed',
+      should: 'keep both affiliations and finish the other organization',
+      actual: [
+        after.current[0].name,
+        after.past[0].slug,
+        after.organizationLookups?.map((job) => [job.name, Boolean(job.error)]),
+      ],
+      expected: ['Cedar', 'atlas', [['Cedar', true]]],
+    })
+    fail = false
+    await f.profiles.retryOrganization('Cedar')
+    await waitForLookups(f.profiles)
+    const retried = await f.profiles.detail('person', saved.id)
+    assert({
+      given: 'a retry',
+      should: 'link the new organization without resaving the person or repeating successful research',
+      actual: [
+        retried.current[0].slug,
+        retried.revision,
+        retried.organizationLookups,
+        f.drafted.map((job) => job.name).sort(),
+      ],
+      expected: ['cedar', saved.revision, undefined, ['Atlas', 'Cedar', 'Cedar']],
+    })
+  } finally {
+    await f.close()
+  }
+})
+
+test('People resumes only unfinished organization requests after a restart', async () => {
+  const f = await fixture()
+  try {
+    await f.seed(
+      'people/Jane.md',
+      '---\nname: Jane Doe\norgs:\n  current: [Cedar, Atlas]\n  past: [Example Foundation]\n---\n',
+    )
+    const stateDir = path.join(f.options.stateDir, 'people', hash(f.root).slice(0, 16))
+    await writeJson(path.join(stateDir, 'organization-lookups.json'), [
+      { name: 'Cedar', created: '2026-02-11', linkedin: 'https://www.linkedin.com/company/cedar-example/' },
+      { name: 'Atlas', created: '2026-02-11', error: 'Lookup unavailable' },
+      { name: 'Removed Studio', created: '2026-02-11' },
+    ])
+    const resumed = createPeopleStore(f.store, f.root, [f.options.peopleDir, f.options.orgsDir], f.options)
+    await waitForLookups(resumed)
+    const person = await resumed.detail('person', 'people/Jane.md')
+    const org = await resumed.detail('org', person.current[0].id!)
+    const raw = await readFile(path.join(f.root, org.id), 'utf8')
+    assert({
+      given: 'one interrupted lookup, a failure, a removed affiliation and a name that was never queued',
+      should: 'resume only the interrupted lookup with its original date and source',
+      actual: [
+        f.drafted.map((request) => request.name),
+        org.sites,
+        raw.includes('created: 2026-02-11'),
+        person.organizationLookups?.map((item) => item.name),
+      ],
+      expected: [['Cedar'], ['https://www.linkedin.com/company/cedar-example/'], true, ['Atlas']],
+    })
+  } finally {
+    await f.close()
+  }
+})
+
+test('Organization research rechecks current files before publishing a result', async () => {
+  const started = Promise.withResolvers<void>()
+  const finish = Promise.withResolvers<void>()
+  let count = 0
+  const f = await fixture(async () => {
+    if (++count === 2) started.resolve()
+    await finish.promise
+  })
+  try {
+    const saved = await f.profiles.save({
+      ...blankProfile('person'),
+      name: 'Jane Doe',
+      current: [{ name: 'Cedar' }],
+      past: [{ name: 'Atlas Labs' }],
+    })
+    await started.promise
+    await f.profiles.save({ ...saved, current: [] })
+    await f.seed('orgs/Atlas.md', '---\nname: Atlas\nalt: Atlas Labs\n---\nKeep this description.\n')
+    finish.resolve()
+    await waitForLookups(f.profiles)
+    const person = await f.profiles.detail('person', saved.id)
+    assert({
+      given: 'a removed employer and a matching organization created while research was running',
+      should: 'discard both drafts and use the existing file',
+      actual: [person.current, person.past[0].id, f.store.orgs.size, person.organizationLookups],
+      expected: [[], 'orgs/Atlas.md', 1, undefined],
+    })
+  } finally {
+    finish.resolve()
     await f.close()
   }
 })
@@ -323,7 +519,9 @@ test('A unique organization name resolves despite a different LinkedIn URL', asy
       ...separateInput,
       current: separateInput.current.map((org) => ({ ...org, name: 'Atlas Labs', create: true })),
     })
-    const linked = await f.profiles.detail('org', other.current[0].id!)
+    await waitForLookups(f.profiles)
+    const person = await f.profiles.detail('person', other.id)
+    const linked = await f.profiles.detail('org', person.current[0].id!)
     assert({
       given: 'a choice to create the separate organization, first under the same name, then under its own',
       should: 'refuse the same name, then create it and link the intended company',
@@ -1410,7 +1608,9 @@ test('People save and add notes before any notebook day has been started', async
     const after = new ZonedDateTime().plainDateTime.toString().slice(0, 10)
     const allowedDates = new Set([before, after])
     const raw = await readFile(path.join(root, noted.id), 'utf8')
-    const orgRaw = await readFile(path.join(root, edited.current[0]!.id!), 'utf8')
+    await waitForLookups(profiles)
+    const person = await profiles.detail('person', edited.id)
+    const orgRaw = await readFile(path.join(root, person.current[0]!.id!), 'utf8')
     const createdMatch = raw.match(/^created: (\d{4}-\d{2}-\d{2})$/m)?.[1]
     const updatedMatch = raw.match(/^updated: (\d{4}-\d{2}-\d{2})$/m)?.[1]
     const noteMatch = raw.match(/^### (\d{4}-\d{2}-\d{2})$/m)?.[1]

@@ -67,6 +67,8 @@ export interface ProfileCardAttachment {
 
 export interface ProfileDetail extends ProfileSummary {
   revision: string
+  /** Unlinked affiliations whose organization files are being prepared or need a retry. */
+  organizationLookups?: { name: string; error?: string }[]
   html: string
   tags: string[]
   activity: ProfileActivity[]

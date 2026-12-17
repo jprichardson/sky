@@ -99,6 +99,12 @@ export function createPeopleRoutes(
     return c.json(await profiles!.detail(kind, id))
   })
   app.post('/profile', async (c) => c.json(await profiles!.save(SaveProfileSchema.parse(await c.req.json()))))
+  app.get('/organization/pending', async (c) => c.json(await profiles!.pendingOrganizations()))
+  app.post('/organization/retry', async (c) => {
+    const { name } = z.object({ name: z.string().trim().min(1).max(300) }).parse(await c.req.json())
+    await profiles!.retryOrganization(name)
+    return c.json({ ok: true })
+  })
   app.post('/note', async (c) => {
     const input = z
       .object({

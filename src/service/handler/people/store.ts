@@ -43,6 +43,7 @@ import { MarkdownSaveConflictError, readMarkdownContent, saveMarkdownContent } f
 import { isPathWithinRoot, isPathWithinRoots } from '../markdown-preview/request.ts'
 import { backlinksOf } from '../vocabulary/mod.ts'
 import { renderProfileNotes } from './notes.ts'
+import { createOrganizationLookups } from './organizationLookups.ts'
 import { applyRename, plannedFile, previewRename, spellingUses, type RenameProfile } from './references.ts'
 import { moveProfileRoute, profileRoutes } from './routes.ts'
 import {
@@ -374,8 +375,10 @@ export function createPeopleStore(store: MarkdownStore, baseDir: string, dirs: s
       .filter((item) => allowed(path.resolve(base, item.path)))
       .sort((a, b) => (b.date ?? '').localeCompare(a.date ?? ''))
     const renameFile = await plannedFile(base, { type, id, name: summary.name })
+    const organizationLookups = await lookups.status([...summary.current, ...summary.past])
     return {
       ...summary,
+      ...(organizationLookups.length ? { organizationLookups } : {}),
       revision: current.revision,
       html: renderProfileNotes(current.body),
       tags: [...current.doc.tags],
@@ -552,19 +555,8 @@ export function createPeopleStore(store: MarkdownStore, baseDir: string, dirs: s
     return createdId
   }
 
-  /** A new organization, looked up and filed as org:new does, holding what the form holds. */
-  async function createOrganization(
-    org: {
-      name: string
-      sites: string[]
-      sector?: string
-      kind?: ProfileFields['kind']
-      aliases?: string[]
-      location?: string
-      notes?: string
-    },
-    date: string,
-  ): Promise<string> {
+  /** Adding an organization directly needs the research result to open its new profile. */
+  async function createOrganization(org: SaveProfile, date: string): Promise<string> {
     const website = org.sites.find((site) => companyLink(site) === null)
     let draft: OrganizationDraft
     try {
@@ -572,9 +564,17 @@ export function createPeopleStore(store: MarkdownStore, baseDir: string, dirs: s
     } catch (error) {
       throw new ProfileError(`${org.name} could not be looked up: ${(error as Error).message}`, 503)
     }
+    return publishOrganization(draft, date, { ...org, sites: org.sites.filter((site) => site !== website) })
+  }
+
+  async function publishOrganization(
+    draft: OrganizationDraft,
+    date: string,
+    org: Pick<SaveProfile, 'sites'> & Partial<Pick<SaveProfile, 'kind' | 'aliases' | 'location' | 'notes'>>,
+  ): Promise<string> {
     const hostile = pathHostileCategory(draft)
     if (hostile) throw new ProfileError(`Use letters, digits, and hyphens for the ${hostile.label}: ${hostile.value}.`)
-    let doc = organizationDocument(draft, { sites: org.sites.filter((site) => site !== website), created: date })
+    let doc = organizationDocument(draft, { sites: org.sites, created: date })
     // A kind chosen in the form wins over the lookup's
     if (org.kind && org.kind !== 'unknown') doc = doc.setKind(org.kind)
     const split = splitYamlMarkdown(doc.toMarkdown())
@@ -586,11 +586,36 @@ export function createPeopleStore(store: MarkdownStore, baseDir: string, dirs: s
       frontmatter = yaml.toString()
     }
     const contents = `---\n${frontmatter}---\n\n${withNotes(split.markdown, org.notes)}`
-    return createFile(organizationDir(options.orgsDir, draft), nameToFileStem(org.name), contents)
+    return createFile(organizationDir(options.orgsDir, draft), nameToFileStem(draft.name), contents)
   }
 
+  const lookups = createOrganizationLookups({
+    stateDir,
+    lock,
+    draft: draftOrganization,
+    needed(choice) {
+      const orgs = entries('org')
+        .filter((entry) => allowed(entry.path))
+        .map(({ doc, path: file }) => ({ ...fields('org', doc), id: relative(file) }))
+      if (organizationMatches(choice, orgs).length) return false
+      const key = orgNameKey(choice.name)
+      return store.people
+        .getAll()
+        .toArray()
+        .some(
+          ({ doc, path: file }) =>
+            allowed(file) &&
+            [doc.org, ...doc.orgs.current, ...doc.orgs.past].some((name) => name && orgNameKey(name) === key),
+        )
+    },
+    async publish({ linkedin, created }, draft) {
+      await publishOrganization(draft, created, { sites: linkedin ? [linkedin] : [] })
+    },
+  })
+  lookups.start()
+
   async function save(input: SaveProfile): Promise<ProfileDetail> {
-    return withProcessLock(lock, async () => {
+    const saved = await withProcessLock(lock, async () => {
       const current = input.id ? await snapshot(input.type, input.id) : null
       if (current && input.revision !== current.revision)
         throw new ProfileError(
@@ -650,10 +675,11 @@ export function createPeopleStore(store: MarkdownStore, baseDir: string, dirs: s
         )
 
       // Validate every match before creating any files. An ambiguous organization never wins by index order.
-      for (const choice of [...input.current, ...input.past]) {
+      const resolve = (choice: OrganizationChoice): OrganizationChoice => {
+        let linkedin: string | undefined
         if (choice.linkedin) {
           try {
-            linkedInUrl(choice.linkedin, 'org')
+            linkedin = linkedInUrl(choice.linkedin, 'org')
           } catch (error) {
             throw new ProfileError((error as Error).message)
           }
@@ -679,23 +705,19 @@ export function createPeopleStore(store: MarkdownStore, baseDir: string, dirs: s
             `More than one organization matches ${choice.name}. Remove it to save, or add the intended organization by its unique name.`,
             409,
           )
+        const [match] = matches
+        return match ? { name: match.name, id: match.id } : { name: choice.name, linkedin }
       }
+      const organizations = { current: input.current.map(resolve), past: input.past.map(resolve) }
       const previous = current ? fields(input.type, current.doc) : blankProfile(input.type)
       const location = await savedLocation(input.location, previous.location)
       const date = today()
-      const resolve = async (choices: OrganizationChoice[]): Promise<OrganizationChoice[]> => {
-        const resolved: OrganizationChoice[] = []
-        for (const choice of choices) {
-          const matches = organizationMatches(choice, summaries('org'))
-          if (matches.length === 1) resolved.push({ name: matches[0].name, id: matches[0].id })
-          else {
-            const sites = choice.linkedin ? [linkedInUrl(choice.linkedin, 'org')] : []
-            resolved.push({ name: choice.name, id: await createOrganization({ name: choice.name, sites }, date) })
-          }
-        }
-        return resolved
+      const plan = input.type === 'person' ? await lookups.plan(organizations, date) : undefined
+      const next = { ...input, location, ...plan?.organizations }
+      const finish = async (id: string) => {
+        await plan?.commit?.()
+        return detail(input.type, id)
       }
-      const next = { ...input, location, current: await resolve(input.current), past: await resolve(input.past) }
       const aliases = unique([
         ...input.aliases,
         ...(current && previous.name !== input.name ? [previous.name] : []),
@@ -705,19 +727,8 @@ export function createPeopleStore(store: MarkdownStore, baseDir: string, dirs: s
         const id =
           input.type === 'person'
             ? await createPerson(next, next, aliases, date)
-            : await createOrganization(
-                {
-                  name: input.name,
-                  sites: input.sites,
-                  sector: input.sector,
-                  kind: input.kind,
-                  aliases,
-                  location,
-                  notes: input.notes,
-                },
-                date,
-              )
-        return detail(input.type, id)
+            : await createOrganization({ ...next, aliases }, date)
+        return finish(id)
       }
 
       const yaml = current.yaml
@@ -807,13 +818,15 @@ export function createPeopleStore(store: MarkdownStore, baseDir: string, dirs: s
       }
       set('updated', date)
       const contents = `---\n${yaml.toString()}---${current.gap}${current.body}`
-      // Catch an external editor saving while related organization files were being created.
+      // Recheck the file in case it changed during the save.
       if (hash(await readFile(current.file, 'utf8')) !== current.revision)
         throw new ProfileError('This profile changed while saving. Reload it before trying again.', 409)
       await atomicWrite(current.file, contents)
       store.set(current.file, contents)
-      return detail(input.type, input.id!)
+      return finish(input.id!)
     })
+    if (saved.organizationLookups?.some((job) => !job.error)) lookups.start()
+    return saved
   }
 
   async function addNote(type: ProfileType, id: string, revision: string, text: string): Promise<ProfileDetail> {
@@ -829,5 +842,16 @@ export function createPeopleStore(store: MarkdownStore, baseDir: string, dirs: s
       return detail(type, id)
     })
   }
-  return { index, detail, resolveRoute, save, addNote, unlinkActivity, previewReferences, updateReferences }
+  return {
+    index,
+    detail,
+    resolveRoute,
+    save,
+    pendingOrganizations: lookups.pending,
+    retryOrganization: lookups.retry,
+    addNote,
+    unlinkActivity,
+    previewReferences,
+    updateReferences,
+  }
 }
