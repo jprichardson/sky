@@ -13,6 +13,24 @@ test('chat notebook links open the file page instead of a path under the thread'
       '/explorer/projects/Atlas/Launch%20plan.md?view=read#next',
     ],
     ['[the plan][plan]\n\n[plan]: projects/Atlas/Plan.md "Review"', '/explorer/projects/Atlas/Plan.md'],
+    [
+      '[the video](/time/2030/W14/04-01/actions/videos/Video_Demo.md)',
+      '/explorer/time/2030/W14/04-01/actions/videos/Video_Demo.md',
+    ],
+    ['[the brief](/projects/Atlas/Brief.md?view=read#next)', '/explorer/projects/Atlas/Brief.md?view=read#next'],
+    ['[the note](</notes/Atlas Launch.md>)', '/explorer/notes/Atlas%20Launch.md'],
+    ['[the memory](/ai/memory/use-metric-units.md)', '/explorer/ai/memory/use-metric-units.md'],
+    ['[the profile](/people/2030/ja/Jane-Doe.md)', '/explorer/people/2030/ja/Jane-Doe.md'],
+    [
+      '[the video](/Users/jane/Sky/time/2030/W14/04-01/actions/videos/Video_Demo.md)',
+      '/explorer/time/2030/W14/04-01/actions/videos/Video_Demo.md',
+    ],
+    ['[the day](/Users/jane/projects/Sky/time/2030/W14/04-01/day.md)', '/explorer/time/2030/W14/04-01/day.md'],
+    [
+      '[the brief](/Users/jane/Library/CloudStorage/Sky/projects/Atlas/Brief.md#summary)',
+      '/explorer/projects/Atlas/Brief.md#summary',
+    ],
+    ['[the brief](/Users/me/Sky/projects/Atlas/Brief.md)', '/explorer/projects/Atlas/Brief.md'],
   ]) {
     const finished = renderChatMarkdown(source!)
     assert({
@@ -43,6 +61,7 @@ test("chat links to a day's file by its full path open the file the day serves",
       '[the rows](</Users/jane/Media/attachments/2030/04/01/2030-04-01_slack_Atlas/rows.csv>)',
       '/day/2030-04-01/files/2030-04-01_slack_Atlas/rows.csv',
     ],
+    ['[the notes](/Users/jane/Media/attachments/2030/04/01/Notes.md)', '/day/2030-04-01/files/Notes.md'],
   ]) {
     assert({
       given: "a chat link to a file in a day's attachments folder, by its full path on the Mac",
@@ -59,8 +78,16 @@ test('chat notebook links leave web addresses, app routes, and in-page jumps int
     'https://example.com/attachments/2030/04/01/Brief.pdf',
     '//example.com/Guide.md',
     '/explorer/projects/Atlas/Brief.md',
+    '/docs/projects/Atlas/Brief.md',
+    '/day/2030-04-01/files/Notes.md',
+    '/2030-04-01/files/Notes.md',
     '/thread/atlas',
+    '/projects/atlas',
+    '/people/jane-doe',
+    '/projects/_api/example.md',
     '/chat/attachments/example/Plan.md',
+    '/Users/jane/Desktop/Notes.md',
+    '/tmp/Plan.md',
     '#checklist',
     '?view=read',
     'mailto:jane@example.com',
