@@ -15,7 +15,7 @@ At any point that person can open Sky's notebook and see what it has promised, d
 Run an ordinary installation in a persistent Linux guest with its own notebook, email address, Slack account and
 browser sessions.
 Use [one press release in SmolVM](#first-trial-in-smolvm) as the first test.
-Defer managing multiple agents, changing notebook ownership and packaging a VM until we know what one agent needs.
+Keep coordination between agents, changes to notebook ownership and packaging a VM separate from this trial.
 
 ## What a role gives an agent
 
@@ -206,12 +206,9 @@ Expose the web app to the owner through a loopback-only connection.
 Verify the guest can reach only the directories explicitly shared with that agent.
 Keep the owner's services, browser sessions and other agents' directories out of reach.
 
-The trial can run entirely inside the guest.
-For a host-managed installation, `agentRoots(key)` resolves the agent's [three directories](../nbfs.md#agent-directories).
-Give the guest read/write access to just its notebook and data directories.
-Keep the VM disk and runtime in the agent's machine-local directory, outside synchronized storage.
-The guest runs an ordinary Sky with its own `~/.sky/`, browser profile and accounts.
-The path helper creates no VM, mounts or permissions.
+The host can now [create and start a separate Sky](../../src/lib/agents/docs/README.md) with a press relations brief.
+Use the guest's notebook for the trial.
+The owner still needs to configure dedicated provider access and assign the work inside that Sky.
 
 Keep the guest's notebook path stable and preserve [project state](../../src/lib/workstreams/storagePaths.ts).
 Sky stores project records, run history and the project automation outside the notebook, keyed by its path.

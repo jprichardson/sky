@@ -18,7 +18,10 @@ line of what does that.
 
 ## Headless Linux
 
-Use a dedicated Linux user or VM to give Sky its own notebook, accounts and settings.
+To provision a separate Sky from an existing installation, install SmolVM on the host and open **Agents → New agent**.
+[Agent setup](../src/lib/agents/docs/README.md) covers the private workspace and its lifecycle.
+
+For manual installation, use a dedicated Linux user or VM to give Sky its own notebook, accounts and settings.
 The CLI, web app, file watcher and scheduled commands run without a desktop session.
 Commands that depend on Apple apps, Mac idle detection or interactive editing still need a desktop.
 

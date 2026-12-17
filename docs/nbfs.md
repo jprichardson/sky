@@ -121,7 +121,7 @@ Keep `~/.sky/` local and protect its settings and signed-in profiles separately.
 
 `agentRoots(key)` in `#config` appends `agents/<key>/` to each of the three resolved roots.
 It returns host paths only.
-For example, with the defaults the [agent proposal](todo/roles-and-agents.md#first-trial-in-smolvm) uses
+For example, with the defaults [agent setup](../src/lib/agents/docs/README.md) uses
 `~/Sky/agents/atlas/` for the agent's notebook, `~/Sky-Data/agents/atlas/` for its attachments, files and state,
 and `~/.sky/agents/atlas/` for its local runtime, including the VM disk.
 
