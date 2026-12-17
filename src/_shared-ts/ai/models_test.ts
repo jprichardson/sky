@@ -20,6 +20,7 @@ import {
   resolveProfile,
   roleProfile,
   taskProfile,
+  toolModel,
   type ResolvedModel,
 } from './models.ts'
 
@@ -381,6 +382,92 @@ test('a Fable 5.2 request carries the beta header its stale-reasoning setting ne
     should: 'send the setting together with the beta header the API rejects it without',
     actual: sent,
     expected: [[STALE_REASONING_SET_ASIDE, true]],
+  })
+})
+
+test('tool selection uses the active caller, a live model role, or a pinned language preset', () => {
+  const config: SkyConfig['ai'] = {
+    models: { strong: '', fast: '', transcription: '' },
+    roles: { chat: 'default-opus-5.5', vision: 'atlas', balanced: 'atlas' },
+    profiles: { atlas: { provider: 'ollama', model: 'sample-image' } },
+    writingVoiceProfile: 'default-fable-5.2-high',
+  }
+  const parent = aiModelByProfile('default-gpt-6.3-astra', { effort: 'low' })
+  const second = aiModelByProfile('default-gpt-6.3-astra', { effort: 'high' })
+  const defaults = [
+    toolModel('me_voice', parent, config) === parent,
+    modelId(toolModel('read_image', parent, config).model),
+  ]
+  config.toolAssignments = { read_image: { kind: 'parent' }, me_voice: { kind: 'role', value: 'balanced' } }
+  const swaps = [
+    toolModel('read_image', second, config) === second,
+    modelId(toolModel('me_voice', parent, config).model),
+  ]
+  config.roles = { ...config.roles, balanced: 'default-sonnet-5.5' }
+  config.toolAssignments.read_image = { kind: 'preset', value: 'atlas' }
+  const pinned = modelId(toolModel('read_image', parent, config).model)
+  config.profiles = { atlas: { provider: 'ollama', model: 'sample-revised' } }
+  assert({
+    given: 'a chat override, a separate writing preset, changes to Balanced and an edited custom preset',
+    should: 'inherit the exact chat options, follow role changes, and pick up edits to pinned presets',
+    actual: [
+      defaults,
+      swaps,
+      modelId(toolModel('me_voice', parent, config).model),
+      pinned,
+      modelId(toolModel('read_image', second, config).model),
+    ],
+    expected: [[true, 'sample-image'], [true, 'sample-image'], 'claude-sonnet-5-5', 'sample-image', 'sample-revised'],
+  })
+  config.toolAssignments.me_voice = { kind: 'preset', value: 'missing' }
+  let message = ''
+  try {
+    toolModel('me_voice', parent, config)
+  } catch (error) {
+    message = String(error)
+  }
+  assert({
+    given: 'a tool preset removed by hand',
+    should: 'identify the tool and direct the user to its settings',
+    actual: /Ghostwriter.*missing.*By tool/.test(message),
+    expected: true,
+  })
+})
+
+test('custom tool effort stays local to the tool and follows provider-specific options', () => {
+  const config: SkyConfig['ai'] = {
+    models: { strong: '', fast: '', transcription: '' },
+    roles: { vision: 'atlas' },
+    profiles: {
+      atlas: {
+        provider: 'gemini',
+        model: 'gemini-4-neon',
+        options: { thinkingConfig: { thinkingLevel: 'high', includeThoughts: true } },
+      },
+    },
+    toolAssignments: { me_voice: { kind: 'preset', value: 'atlas', effort: 'low' } },
+  }
+  const chat = aiModelByProfile('default-opus-5.5')
+  const writer = () => toolModel('me_voice', chat, config).providerOptions
+  const low = writer()
+  const vision = toolModel('read_image', chat, config).providerOptions
+  config.toolAssignments = { me_voice: { kind: 'preset', value: 'atlas' } }
+  const reset = writer()
+  config.toolAssignments = { me_voice: { kind: 'preset', value: 'atlas', effort: 'xhigh' } }
+  config.profiles = {
+    atlas: { provider: 'gemini', model: 'gemini-4-carbon', options: { thinkingConfig: { thinkingLevel: 'medium' } } },
+  }
+  const high = { google: { thinkingConfig: { thinkingLevel: 'high', includeThoughts: true } } }
+  assert({
+    given: 'two tools sharing one preset, an effort reset, then a model change that removes X-high',
+    should: 'apply Low only to the writer, retain other provider settings and fall back to the new preset effort',
+    actual: [low, vision, reset, writer()],
+    expected: [
+      { google: { thinkingConfig: { thinkingLevel: 'low', includeThoughts: true } } },
+      high,
+      high,
+      { google: { thinkingConfig: { thinkingLevel: 'medium' } } },
+    ],
   })
 })
 

@@ -1,6 +1,7 @@
 import type { Effort } from '#universal/ai/effort.ts'
 import type { PodcastHost, PodcastVoice } from '#universal/ai/podcastVoices.ts'
 import type { TaskAssignments } from '#universal/ai/tasks.ts'
+import type { ToolAssignments } from '#universal/ai/toolAssignments.ts'
 
 /** The side of the day file a Google account's saved mail is filed under. */
 export type GoogleAccountCategory = 'Professional' | 'Personal'
@@ -131,11 +132,12 @@ export interface SkyConfig {
     /** Starting override for new chats. Absent means follow the shared preset. */
     chatEffort?: Effort
     taskAssignments?: TaskAssignments
+    toolAssignments?: ToolAssignments
     /** Decision model configurations (provider + model) for structured decision calls. */
     decisionProfiles?: Record<string, AiProfileConfig>
     /** Each decision role chooses a named preset from ai.decisionProfiles or the built-in catalog. */
     decisionRoles?: Partial<Record<'default', string>>
-    /** Model configuration used for writing voice drafting, learning, and compaction. */
+    /** Writing outside the Ghostwriter chat tool, including Outbox and background learning. */
     writingVoiceProfile?: string
   }
   server: {

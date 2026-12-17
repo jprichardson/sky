@@ -1,6 +1,6 @@
 ---
 created: 2026-09-01
-updated: 2026-12-15
+updated: 2026-12-16
 ---
 
 # Model registry — roles, profiles, providers
@@ -33,6 +33,15 @@ A role assignment follows later role edits. A preset assignment follows changes 
 An explicit command-line model or effort applies to that run.
 Meeting imports pass the resolved preset only to the write-up. Transcription, name checks and extraction keep
 their own settings.
+
+Chat tools use `toolModel` to resolve `ai.toolAssignments` by callable ID.
+Ghostwriter (`me_voice`) defaults to `{ "kind": "parent" }`.
+Use chat model passes through the calling chat’s resolved model, including its effort and any per-chat profile edits.
+Looking up the Chat role instead would silently use the defaults for a new conversation.
+Follow a role tracks changes to the role’s preset and effort.
+Read Image (`read_image`) defaults to `{ "kind": "role", "value": "vision" }`.
+Custom stores a preset name and optional effort, for example `{ "kind": "preset", "value": "atlas", "effort": "low" }`.
+The override applies only to this tool. If an edited preset no longer supports that effort, its own default applies.
 
 `aiModel(role, { effort })`, `aiModelByProfile(name, { effort })`, and
 `resolveProfile(profile, { effort })` override effort for that call only.

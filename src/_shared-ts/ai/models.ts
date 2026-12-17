@@ -29,6 +29,14 @@ import {
   type EffortOverride,
 } from '#universal/ai/effort.ts'
 import { assignmentFor, SUMMARY_TASKS, type TaskAssignments, type TaskId } from '#universal/ai/tasks.ts'
+import {
+  isDefaultToolAssignment,
+  MODEL_TOOLS,
+  toolAssignmentFor,
+  toolEffort,
+  type ModelToolId,
+  type ToolAssignments,
+} from '#universal/ai/toolAssignments.ts'
 import { currentProfileName, PROFILES } from './defaultProfiles.ts'
 
 /**
@@ -421,6 +429,37 @@ export function taskProfile(id: TaskId, config = readSkyConfigFile()?.parsed.ai)
     getTaskAssignments(config),
   )
   return choice.kind === 'preset' ? choice.value : roleProfile(choice.value, config)
+}
+
+export function getToolAssignments(config: SkyConfig['ai'] | undefined): ToolAssignments {
+  const assignments: ToolAssignments = {}
+  for (const tool of MODEL_TOOLS) {
+    const choice = toolAssignmentFor(tool, config?.toolAssignments)
+    if (isDefaultToolAssignment(tool, choice)) continue
+    assignments[tool.id] =
+      choice.kind === 'preset' ? { ...choice, value: currentProfileName(choice.value, config?.profiles ?? {}) } : choice
+  }
+  return assignments
+}
+
+/** Inherit the actual caller, including its effort and any chat-specific model definition. */
+export function toolModel(
+  id: ModelToolId,
+  parent: ResolvedModel,
+  config = readSkyConfigFile()?.parsed.ai,
+): ResolvedModel {
+  const tool = MODEL_TOOLS.find((entry) => entry.id === id)!
+  const choice = toolAssignmentFor(tool, getToolAssignments(config))
+  if (choice.kind === 'parent') return parent
+  const name = choice.kind === 'role' ? roleProfile(choice.value, config) : choice.value
+  const profiles = getAllProfiles(config)
+  if (!Object.hasOwn(profiles, name))
+    throw new Error(
+      `${tool.label} cannot use the missing preset “${name}”. Choose a model in Settings → AI → Models → By tool.`,
+    )
+  const profile = profiles[name]!
+  const effort = choice.kind === 'preset' ? toolEffort(profile, choice.effort) : undefined
+  return resolveProfile(profile, { effort })
 }
 
 /** All profiles: the built-in defaults plus user profiles from config (config wins on a name clash). */

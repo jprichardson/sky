@@ -322,6 +322,7 @@ export function loadSkyConfig(configPath = SKY_CONFIG_PATH): SkyConfig {
     if (parsed.ai?.roles) config.ai.roles = parsed.ai.roles
     if (isEffort(parsed.ai?.chatEffort)) config.ai.chatEffort = parsed.ai.chatEffort
     if (parsed.ai?.taskAssignments) config.ai.taskAssignments = parsed.ai.taskAssignments
+    if (parsed.ai?.toolAssignments) config.ai.toolAssignments = parsed.ai.toolAssignments
     if (parsed.ai?.decisionProfiles) config.ai.decisionProfiles = parsed.ai.decisionProfiles
     if (parsed.ai?.decisionRoles) config.ai.decisionRoles = parsed.ai.decisionRoles
     if (typeof parsed.ai?.writingVoiceProfile === 'string')

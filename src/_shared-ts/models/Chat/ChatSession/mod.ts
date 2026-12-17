@@ -838,6 +838,11 @@ export default class ChatSession {
     return this.profile
   }
 
+  /** Tools inherit this turn's resolved options, including effort overrides. */
+  get resolvedModel(): ResolvedModel {
+    return this.engine.resolvedModel
+  }
+
   /**
    * Think with another model from the next turn on. The frontmatter records
    * one model — the one set when the transcript is saved; each turn's log
