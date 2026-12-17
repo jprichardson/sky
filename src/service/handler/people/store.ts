@@ -35,6 +35,7 @@ import splitYamlMarkdown from '#shared/models/Markdown/util/splitYamlMarkdown.ts
 import OrganizationDocument from '#shared/models/Organization/mod.ts'
 import PersonDocument from '#shared/models/Person/mod.ts'
 import { normalizePlaceRef } from '#shared/models/Place/mod.ts'
+import TagSet from '#shared/models/TagSet/mod.ts'
 import { fetchNowSync } from '#shared/nbfs/mod.ts'
 import { changeLinks } from '../links/content.ts'
 import { MarkdownSaveConflictError, readMarkdownContent, saveMarkdownContent } from '../markdown-preview/content.ts'
@@ -500,6 +501,7 @@ export function createPeopleStore(store: MarkdownStore, baseDir: string, dirs: s
       email: { personal: input.emailPersonal, business: input.emailBusiness },
       phone: { personal: input.phonePersonal, business: input.phoneBusiness },
       sites: input.sites,
+      tags: input.tags,
       notes: input.notes,
     }
     // Filed under the year they met; `Never` files under the year they were added
@@ -728,6 +730,10 @@ export function createPeopleStore(store: MarkdownStore, baseDir: string, dirs: s
       }
       for (const key of ['title', 'location', 'sector'] as const) if (next[key] !== previous[key]) set(key, next[key])
       if (input.met !== previous.met) set('met', input.met ? metValue(input.met) : undefined)
+      if (input.type === 'person' && input.tags !== undefined) {
+        const tags = TagSet.fromArray(input.tags)
+        if (!same([...tags], [...current.doc.tags])) set('tags', tags.toString())
+      }
       for (const [field, personal, business, oldPersonal, oldBusiness] of [
         ['email', input.emailPersonal, input.emailBusiness, previous.emailPersonal, previous.emailBusiness],
         ['phone', input.phonePersonal, input.phoneBusiness, previous.phonePersonal, previous.phoneBusiness],

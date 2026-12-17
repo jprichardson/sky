@@ -12,7 +12,7 @@ import { useDialogTitle } from '../lib/useDialogTitle.ts'
 import { useNarrowLayout } from '../shell/useNarrowLayout.ts'
 import { AddPersonWizard } from './AddPersonWizard.tsx'
 import { OrganizationUndo } from './OrganizationUndo.tsx'
-import { peopleApi } from './peopleApi.ts'
+import { saveProfile } from './peopleApi.ts'
 import { ProfileFormFields } from './ProfileFormFields.tsx'
 import { useOrganizationEditor } from './useOrganizationEditor.ts'
 
@@ -81,7 +81,7 @@ function DirectProfileEditor({
     setBusy(true)
     setError('')
     try {
-      const saved = await peopleApi<ProfileDetail>('/profile', {
+      const saved = await saveProfile({
         ...draft,
         id: profile?.id,
         revision: profile?.revision,

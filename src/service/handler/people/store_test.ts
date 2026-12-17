@@ -1332,3 +1332,49 @@ test('Adding work contacts keeps legacy personal emails and phone numbers', asyn
     await f.close()
   }
 })
+
+test('People can add, edit and clear tags while omitted or unchanged tags retain their original YAML', async () => {
+  const f = await fixture()
+  try {
+    const person = await f.profiles.save({
+      ...blankProfile('person'),
+      name: 'Jane Doe',
+      tags: ['Circle/Research', 'Book club', 'Circle/Research'],
+    })
+    const id = 'people/Sam-Rivera.md'
+    const tags = 'tags: [ Book club, Circle/Research ] # Keep this format'
+    await f.seed(id, `---\nname: Sam Rivera\n${tags}\ncustom: kept\n---\n\n# Notes\n`)
+    const original = await f.profiles.detail('person', id)
+    const read = () => readFile(path.join(f.root, id), 'utf8')
+    const oldClient = await f.profiles.save({ ...original, title: 'Researcher', tags: undefined })
+    const unchanged = await f.profiles.save({ ...oldClient, emailPersonal: ['sam@example.com'] })
+    assert({
+      given: 'new tags, an older save request without tags and an unrelated email change',
+      should: 'preserve tag order and leave untouched tag lists and comments alone',
+      actual: [person.tags, oldClient.tags, unchanged.tags, (await read()).includes(tags)],
+      expected: [
+        ['Circle/Research', 'Book club'],
+        ['Book club', 'Circle/Research'],
+        ['Book club', 'Circle/Research'],
+        true,
+      ],
+    })
+    const edited = await f.profiles.save({ ...unchanged, tags: ['Circle/Events', 'C++'] })
+    const cleared = await f.profiles.save({ ...edited, tags: [] })
+    const text = await read()
+    assert({
+      given: 'changed tags followed by removal of the last tag',
+      should: 'edit only the selected person and omit the cleared field without touching other metadata or notes',
+      actual: [
+        edited.tags,
+        cleared.tags,
+        text.includes('tags:'),
+        text.includes('custom: kept'),
+        text.endsWith('# Notes\n'),
+      ],
+      expected: [['Circle/Events', 'C++'], [], false, true, true],
+    })
+  } finally {
+    await f.close()
+  }
+})

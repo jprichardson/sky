@@ -860,6 +860,56 @@
   flex-direction: column;
   gap: 18px;
 }
+.sky-people-emails-label {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 2px;
+}
+.sky-people-emails-label button,
+.sky-people-tag .mantine-Pill-label button {
+  color: var(--sky-accent);
+  background: none;
+  padding: 0;
+  border: 0;
+  cursor: pointer;
+  font-size: 14px;
+}
+.sky-people-emails-label button:hover,
+.sky-people-tag .mantine-Pill-label button:hover {
+  text-decoration: underline;
+}
+.sky-people-emails .mantine-TextInput-root + .mantine-TextInput-root {
+  margin-top: 7px;
+}
+.sky-people-tag-hint {
+  font-size: 14px;
+  font-weight: 400;
+  color: var(--sky-text-2);
+  margin-left: 12px;
+}
+.sky-people-tag {
+  max-width: 100%;
+}
+.sky-people-tag .mantine-Pill-label button {
+  color: inherit;
+  font: inherit;
+  max-width: 100%;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  vertical-align: top;
+}
+.sky-people-tag-edit {
+  min-width: 8ch;
+  max-width: 100%;
+  field-sizing: content;
+  color: var(--sky-text);
+  background: var(--sky-accent-soft);
+  border: 0;
+  border-radius: var(--mantine-radius-sm);
+  padding: 2px 8px;
+  outline: 1px solid var(--sky-accent);
+}
 .sky-people-contact-review {
   display: flex;
   align-items: center;

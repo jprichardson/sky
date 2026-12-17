@@ -1,3 +1,15 @@
+import type { ProfileDetail, SaveProfile } from '../../../service/handler/people/types.ts'
+
+export function saveProfile(draft: SaveProfile) {
+  // The editor keeps empty email rows while typing so clearing a row never moves the next address under the caret.
+  const addresses = (rows: string[]) => [...new Set(rows.map((row) => row.trim()).filter(Boolean))]
+  return peopleApi<ProfileDetail>('/profile', {
+    ...draft,
+    emailBusiness: addresses(draft.emailBusiness),
+    emailPersonal: addresses(draft.emailPersonal),
+  })
+}
+
 export async function peopleApi<T>(path = '', body?: unknown, signal?: AbortSignal): Promise<T> {
   const response = await fetch(`/people/_api${path}`, {
     ...(body === undefined

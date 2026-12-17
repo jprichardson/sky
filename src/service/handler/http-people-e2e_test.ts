@@ -1015,10 +1015,10 @@ test(
           expected: [['Cedar Legal'], ['Atlas Law'], 'sky · Edit Jane Doe', original, 2],
         })
         await button('Review').click()
-        await dialog.getByText('jane@atlaslaw.example', { exact: true }).waitFor()
+        const personal = dialog.getByRole('textbox', { name: 'Personal email', exact: true })
+        const email = dialog.getByRole('textbox', { name: 'Work email', exact: true })
         await dialog.getByText('https://www.atlaslaw.example/jane', { exact: true }).waitFor()
         await capture('job-03b-contact-fields')
-        const email = dialog.getByRole('combobox', { name: 'Email', exact: true })
         await email.fill('jane@cedar.example')
         await email.press('Enter')
         await button('Undo').click()
@@ -1026,10 +1026,11 @@ test(
           given: 'an undo during contact review',
           should: 'close the review and leave the new email in the draft',
           actual: [
-            await dialog.getByText('jane@atlaslaw.example', { exact: true }).count(),
-            await dialog.getByText('jane@cedar.example', { exact: true }).count(),
+            await dialog.getByText('https://www.atlaslaw.example/jane', { exact: true }).count(),
+            await personal.inputValue(),
+            await email.inputValue(),
           ],
-          expected: [0, 1],
+          expected: [0, 'jane@atlaslaw.example', 'jane@cedar.example'],
         })
         await button('Move to past').click()
         await button('Review').click()
@@ -1038,12 +1039,8 @@ test(
         assert({
           given: 'undo and the two one-way moves',
           should: 'keep contact edits and return to a single current organization',
-          actual: [
-            await names('Current'),
-            await names('Past'),
-            await dialog.getByText('jane@cedar.example', { exact: true }).count(),
-          ],
-          expected: [['Atlas Law'], [], 1],
+          actual: [await names('Current'), await names('Past'), await email.inputValue()],
+          expected: [['Atlas Law'], [], 'jane@cedar.example'],
         })
         await page.setViewportSize({ width: 390, height: 844 })
         await button('Change job').click()
@@ -1091,6 +1088,9 @@ test(
         await dialog.getByRole('button', { name: /Enter details manually/ }).click()
         await dialog.getByRole('textbox', { name: 'Name', exact: true }).fill('Sam Rivera')
         await capture('job-06-empty')
+        const tags = dialog.getByRole('combobox', { name: 'Tags', exact: true })
+        await tags.fill('Advisors')
+        await tags.press('Enter')
         await button('Add past organization').click()
         await input.fill('Atlas')
         await page.getByRole('option', { name: /Atlas Law/ }).click()
@@ -1113,10 +1113,144 @@ test(
             removed,
             await page.locator('.sky-people-details section li').allTextContents(),
             await page.locator('.sky-people-inline-orgs').count(),
+            await page.locator('.sky-people-tags span').allTextContents(),
             store.orgs.size,
             errors,
           ],
-          expected: [[['Atlas Law'], []], [[], []], ['Atlas Law'], 0, 4, []],
+          expected: [[['Atlas Law'], []], [[], []], ['Atlas Law'], 0, ['Advisors'], 4, []],
+        })
+      })
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  },
+)
+
+test(
+  {
+    name: 'People contacts: edit addresses and profile tags in place, cancel or save, and reload',
+    timeout: 60_000,
+  },
+  async (t) => {
+    const root = await mkdtemp(path.join(tmpdir(), 'sky-people-contacts-'))
+    try {
+      const peopleDir = path.join(root, 'people')
+      const orgsDir = path.join(root, 'orgs')
+      await Promise.all([mkdir(peopleDir), mkdir(orgsDir)])
+      const file = path.join(peopleDir, 'Jane-Doe.md')
+      const original =
+        '---\nname: Jane Doe\ntitle: Researcher\nemail:\n  business: [work@atlas.example, team@atlas.example]\n  personal: home@example.com\n  assistant: office@example.com\ntags: Circle/Research; Book club; Music\n---\n\n# Jane Doe\n\nKeep this note.\n'
+      await writeFile(file, original)
+      const other = path.join(peopleDir, 'Sam-Rivera.md')
+      const otherText = '---\nname: Sam Rivera\ntags: Circle/Research; Outdoors/Hiking\n---\n'
+      await writeFile(other, otherText)
+      const store = await MarkdownStore.build({ peopleDirs: [peopleDir], orgDirs: [orgsDir] })
+      const app = createTestHttpApp([peopleDir, orgsDir], {
+        markdownStore: store,
+        people: { peopleDir, orgsDir, stateDir: path.join(root, '.state') },
+      })
+      await withPeopleServer(t, app, { width: 1280, height: 960 }, async ({ base, page, errors, capture }) => {
+        const dialog = page.getByRole('dialog')
+        const button = (name: string) => dialog.getByRole('button', { name, exact: true })
+        const field = (name: string) => dialog.getByRole('textbox', { name, exact: true })
+        const edit = page.getByRole('button', { name: 'Edit', exact: true })
+        const save = button('Save changes')
+        const work = field('Work email')
+        const personal = field('Personal email')
+        const tags = dialog.getByRole('combobox', { name: 'Tags', exact: true })
+        await page.goto(base + '/people/jane-doe')
+        await edit.click()
+        await personal.waitFor()
+        await capture('contacts-01-existing')
+        await work.fill('draft@example.com')
+        await button('Remove tag Music').click()
+        await button('Cancel').click()
+        await button('Discard').click()
+        await dialog.waitFor({ state: 'hidden' })
+        await edit.click()
+        assert({
+          given: 'a discarded edit',
+          should: 'show the original addresses and tags without opening more details',
+          actual: [
+            await work.inputValue(),
+            await personal.inputValue(),
+            await button('Edit tag Music').count(),
+            await readFile(file, 'utf8'),
+          ],
+          expected: ['work@atlas.example', 'home@example.com', 1, original],
+        })
+        await work.fill('jane@cedar.example')
+        await personal.fill('jane@incomplete')
+        await save.click()
+        assert({
+          given: 'a personal email with an incomplete domain',
+          should: 'focus the address that needs fixing and leave the draft and file intact',
+          actual: [
+            await personal.evaluate((input) => input.matches(':focus:invalid')),
+            await work.inputValue(),
+            await readFile(file, 'utf8'),
+          ],
+          expected: [true, 'jane@cedar.example', original],
+        })
+        await personal.fill('jane@example.com')
+        await button('Remove team@atlas.example').click()
+        await button('Add another work email').click()
+        await field('Work email 2').fill('office@cedar.example')
+        await button('Edit tag Book club').click()
+        await field('Edit tag Book club').fill('Do not keep')
+        await field('Edit tag Book club').press('Escape')
+        await button('Edit tag Circle/Research').click()
+        await field('Edit tag Circle/Research').fill('Circle/Advisors')
+        await field('Edit tag Circle/Research').press('Enter')
+        await button('Remove tag Music').click()
+        await tags.fill('Outdoors')
+        const option = page.getByRole('option', { name: 'Outdoors/Hiking' })
+        await option.waitFor({ timeout: 5000 })
+        await capture('contacts-02-tags')
+        await option.click()
+        await tags.fill('Mentors')
+        await save.click()
+        await dialog.waitFor({ state: 'hidden', timeout: 5000 })
+        await page.reload()
+        await edit.click()
+        const body = await readFile(file, 'utf8')
+        assert({
+          given:
+            'replacement emails, a removed and added address, edited and suggested tags, and a final tag typed before Save',
+          should: 'keep the new values in order and leave unrelated metadata, notes and other profiles alone',
+          actual: [
+            await work.inputValue(),
+            await field('Work email 2').inputValue(),
+            await personal.inputValue(),
+            await dialog.getByRole('button', { name: /^Edit tag / }).allTextContents(),
+            body.includes('assistant: office@example.com'),
+            body.endsWith('Keep this note.\n'),
+            await readFile(other, 'utf8'),
+          ],
+          expected: [
+            'jane@cedar.example',
+            'office@cedar.example',
+            'jane@example.com',
+            ['Circle/Advisors', 'Book club', 'Outdoors/Hiking', 'Mentors'],
+            true,
+            true,
+            otherText,
+          ],
+        })
+        await page.setViewportSize({ width: 390, height: 844 })
+        await button('Edit tag Mentors').click()
+        await field('Edit tag Mentors').fill('Mentors/Local')
+        await capture('contacts-03-phone')
+        const overflow = await dialog
+          .locator('.sky-people-dialog-body')
+          .evaluate((el) => el.scrollWidth > el.clientWidth)
+        await save.click()
+        await dialog.waitFor({ state: 'hidden', timeout: 5000 })
+        assert({
+          given: 'an inline tag edit on a phone',
+          should: 'save on the first click without horizontal overflow or browser errors',
+          actual: [await page.locator('.sky-people-tags span').allTextContents(), overflow, errors],
+          expected: [['Circle/Advisors', 'Book club', 'Outdoors/Hiking', 'Mentors/Local'], false, []],
         })
       })
     } finally {

@@ -9,8 +9,10 @@ import {
 } from '../../../service/handler/people/types.ts'
 import { LocationPicker } from '../places/LocationPicker.tsx'
 import type { LightboxImage } from './CardLightbox.tsx'
+import { EmailAddresses } from './EmailAddresses.tsx'
 import { OrganizationFields } from './OrganizationFields.tsx'
 import { contactReview } from './organizations.ts'
+import { PersonTags } from './PersonTags.tsx'
 import type { OrganizationEditor } from './useOrganizationEditor.ts'
 
 export interface AttachedCardPreview {
@@ -82,11 +84,15 @@ export function ProfileFormFields({
     reviewInput.current?.focus({ preventScroll: true })
   }, [reviewing])
 
-  const tags = (
-    key: 'emailBusiness' | 'emailPersonal' | 'phoneBusiness' | 'phonePersonal' | 'sites',
-    label: string,
-    placeholder: string,
-  ) => (
+  const emails = (key: 'emailBusiness' | 'emailPersonal', label: string) => (
+    <EmailAddresses
+      label={label}
+      ref={reviewing && key === reviewField ? reviewInput : undefined}
+      value={draft[key]}
+      onChange={(values) => onFieldChange(key, values)}
+    />
+  )
+  const list = (key: 'phoneBusiness' | 'phonePersonal' | 'sites', label: string, placeholder: string) => (
     <TagsInput
       label={label}
       ref={reviewing && key === reviewField ? reviewInput : undefined}
@@ -105,11 +111,17 @@ export function ProfileFormFields({
       splitChars={[';']}
     />
   )
-  const websites = tags('sites', 'Websites', 'https://linkedin.com/in/… or https://example.com')
+  const websites = list('sites', 'Websites', 'https://linkedin.com/in/… or https://example.com')
+  const showPersonal = Boolean(
+    profile?.emailPersonal.length ||
+    profile?.phonePersonal.length ||
+    reviewing?.personalEmail ||
+    (!more && (draft.emailPersonal.some(Boolean) || draft.phonePersonal.length)),
+  )
   const personal = (
     <div className="sky-people-form-row">
-      {tags('emailPersonal', 'Personal email', 'Personal email address')}
-      {tags('phonePersonal', 'Personal phone', 'Personal phone number')}
+      {emails('emailPersonal', 'Personal email')}
+      {list('phonePersonal', 'Personal phone', 'Personal phone number')}
     </div>
   )
   return (
@@ -189,16 +201,17 @@ export function ProfileFormFields({
               </div>
             )}
             <div className="sky-people-form-row">
-              {tags('emailBusiness', 'Email', 'Add an email address')}
-              {tags('phoneBusiness', 'Phone', 'Add a phone number')}
+              {emails('emailBusiness', 'Work email')}
+              {list('phoneBusiness', 'Work phone', 'Add a phone number')}
             </div>
-            {reviewing?.personalEmail && personal}
+            {showPersonal && personal}
             {reviewing?.website && websites}
           </div>
+          <PersonTags value={draft.tags ?? []} onChange={(value) => onFieldChange('tags', value)} />
         </>
       ) : (
         <div className="sky-people-form-row">
-          {tags('sites', 'Websites', 'https://example.com')}
+          {list('sites', 'Websites', 'https://example.com')}
           <Select
             label="Type"
             value={draft.kind}
@@ -285,7 +298,7 @@ export function ProfileFormFields({
           {type === 'person' ? (
             <>
               {!reviewing?.website && websites}
-              {!reviewing?.personalEmail && personal}
+              {!showPersonal && personal}
               <div className="sky-people-met-row">
                 <TextInput
                   label="First met"

@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import TagSet from '#shared/models/TagSet/mod.ts'
 import { PlainDate, PlainYearMonth } from '#universal/dates/nbdt/mod.ts'
 
 const text = z
@@ -39,8 +40,9 @@ export const SaveProfileSchema = z.object({
   aliases: texts,
   title: text,
   location: text,
-  emailPersonal: z.array(z.string().trim().email()).max(30),
-  emailBusiness: z.array(z.string().trim().email()).max(30),
+  emailPersonal: z.array(z.string().trim().email('Check the personal email addresses and try again.')).max(30),
+  emailBusiness: z.array(z.string().trim().email('Check the work email addresses and try again.')).max(30),
+  tags: z.array(text.refine(TagSet.isValidTag, 'Enter each tag separately.')).optional(),
   phonePersonal: texts.default([]),
   phoneBusiness: texts.default([]),
   sites: z.array(url).max(50),

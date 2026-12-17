@@ -21,7 +21,7 @@ import { placesApi } from '../places/placesApi.ts'
 import { useNarrowLayout } from '../shell/useNarrowLayout.ts'
 import { CardLightbox, type LightboxImage } from './CardLightbox.tsx'
 import { OrganizationUndo } from './OrganizationUndo.tsx'
-import { peopleApi, peopleUpload } from './peopleApi.ts'
+import { peopleApi, peopleUpload, saveProfile } from './peopleApi.ts'
 import { PeopleImportProgress } from './peopleImportProgress.tsx'
 import { type AttachedCardPreview, ProfileFormFields } from './ProfileFormFields.tsx'
 import { useOrganizationEditor } from './useOrganizationEditor.ts'
@@ -614,7 +614,7 @@ export function AddPersonWizard({
     setBusy(true)
     setError('')
     try {
-      const saved = await peopleApi<ProfileDetail>('/profile', {
+      const saved = await saveProfile({
         ...draft,
         notes,
         allowNamesake: namesake,

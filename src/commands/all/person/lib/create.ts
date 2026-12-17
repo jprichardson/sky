@@ -58,6 +58,7 @@ export interface NewPerson {
   email?: { personal?: string[]; business?: string[] }
   phone?: { personal?: string[]; business?: string[] }
   sites?: string[]
+  tags?: string[]
   attachments?: Attachment[]
   /** A first note, filed under `## Notes` with the created date */
   notes?: string
@@ -87,7 +88,7 @@ export function newPersonMarkdown(person: NewPerson): string {
   yaml.created = person.created
   yaml.updated = person.created
   yaml.met = metValue(person.met)
-  yaml.tags = null
+  yaml.tags = list(person.tags)
   if (person.attachments?.length) yaml.attachments = attachmentsToYaml(person.attachments)
   // The heading shows the preferred name, even when the name field lists several
   const template = PersonDocument.createTemplate({ name: Array.isArray(person.name) ? person.name[0] : person.name })

@@ -27,6 +27,8 @@ export interface ProfileFields {
   location: string
   emailPersonal: string[]
   emailBusiness: string[]
+  /** Only loaded with the full profile. Omit on save to leave existing tags untouched. */
+  tags?: string[]
   phonePersonal: string[]
   phoneBusiness: string[]
   sites: string[]
