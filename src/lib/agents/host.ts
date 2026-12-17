@@ -1,0 +1,253 @@
+import { constants } from 'node:fs'
+import { lstat, mkdir, open, readdir, writeFile } from 'node:fs/promises'
+import { createServer } from 'node:net'
+import * as path from 'node:path'
+import { z } from 'zod'
+import { missing, readJson, withProcessLock, writeJson } from '#lib/jobs/files.ts'
+import { createProcessJob } from '#lib/jobs/mod.ts'
+import { readSystemTimezone } from '#lib/sys/systemTimezone.ts'
+import { AGENTS_FOLDER } from '#shared/config/roots.ts'
+import { PlainDate } from '#universal/dates/nbdt/mod.ts'
+import {
+  checkFolder,
+  findSmolvm,
+  checkMachine,
+  health,
+  machine,
+  mountPaths,
+  stageFile,
+  type Operation,
+  type Roots,
+} from './runtime.ts'
+import {
+  agentKey,
+  agentName,
+  type AgentAction,
+  type AgentBrief,
+  type AgentsReport,
+  type AgentSummary,
+} from './types.ts'
+
+export const agentBrief = z.strictObject({
+  name: z.string().trim().min(1).max(40).regex(agentName),
+  role: z
+    .string()
+    .trim()
+    .min(1)
+    .max(80)
+    .regex(/^[^\r\n]+$/),
+  responsibilities: z.string().trim().min(1).max(5000),
+  success: z.string().trim().min(1).max(4000),
+  personality: z.string().trim().min(1).max(4000),
+})
+const keyPattern = /^[a-z0-9]+(?:-[a-z0-9]+)*$/
+const recordSchema = agentBrief.extend({
+  key: z.string().regex(keyPattern),
+  port: z.number().int().min(1024).max(65535),
+  timezone: z.string(),
+})
+type RecordData = z.infer<typeof recordSchema>
+interface HostConfig {
+  DIR_SKY_LOCAL: string
+  TIMEZONE?: string
+  agentRoots(key: string): Roots
+}
+export class AgentError extends Error {}
+
+// Keep the identity displayed by the host beside its registration, outside the guest's writable mounts.
+const portraitPath = (roots: Roots) => path.join(roots.DIR_SKY_LOCAL, 'portrait.png')
+const maxPortraitBytes = 8 * 1024 * 1024
+
+function choosePort(): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const server = createServer()
+    server.on('error', reject)
+    server.listen(0, '127.0.0.1', () => {
+      const address = server.address()
+      server.close(() => {
+        if (!address || typeof address === 'string') reject(new AgentError('No local port available. Try again.'))
+        else resolve(address.port)
+      })
+    })
+  })
+}
+
+export function profile(brief: AgentBrief) {
+  const today = PlainDate.today().ymd
+  return [
+    '---',
+    'name: ' + JSON.stringify(brief.name),
+    'created: ' + today,
+    'updated: ' + today,
+    '---',
+    '',
+    '## Role',
+    '',
+    brief.name + ' · ' + brief.role,
+    '',
+    brief.responsibilities,
+    '',
+    '## Success criteria',
+    '',
+    brief.success,
+    '',
+    '## Personality',
+    '',
+    brief.personality,
+    '',
+  ].join('\n')
+}
+
+const lifecycle = (roots: Roots) =>
+  createProcessJob<Operation, void>({
+    dir: path.join(roots.DIR_SKY_LOCAL, 'lifecycle'),
+    module: new URL('./provision.ts', import.meta.url),
+  })
+
+export function createAgentsHost(config: HostConfig, runtime = { findSmolvm, lifecycle, machine, health }) {
+  const directory = path.join(config.DIR_SKY_LOCAL, AGENTS_FOLDER)
+  const timezone = async () => config.TIMEZONE || (await readSystemTimezone()) || 'UTC'
+  const file = (roots: Roots) => path.join(roots.DIR_SKY_LOCAL, 'agent.json')
+  const read = async (key: string) => {
+    if (!keyPattern.test(key)) throw new AgentError('Invalid agent name.')
+    const roots = config.agentRoots(key)
+    await checkFolder(directory)
+    await checkFolder(roots.DIR_SKY_LOCAL)
+    const raw = await readJson<unknown>(file(roots))
+    if (!raw) return null
+    const record = recordSchema.parse(raw)
+    if (record.key !== key) throw new AgentError('The saved agent does not match its folder.')
+    return record
+  }
+  const start = async (record: RecordData, action: AgentAction) => {
+    const roots = config.agentRoots(record.key)
+    const job = runtime.lifecycle(roots)
+    const active = await job.start({ roots, port: record.port, timezone: record.timezone, action })
+    if (active.input.action !== action)
+      throw new AgentError('An operation is already in progress. Wait for it to finish.')
+  }
+  async function summary(record: RecordData, binary: string | null): Promise<AgentSummary> {
+    const roots = config.agentRoots(record.key)
+    const photo = await lstat(portraitPath(roots)).catch(() => null)
+    const portraitVersion = photo?.isFile() && photo.size <= maxPortraitBytes ? photo.mtimeMs : undefined
+    const result = (status: AgentSummary['status'], message: string) => ({
+      ...record,
+      portraitVersion,
+      status,
+      message,
+    })
+    if (!binary) return result('failed', 'Install SmolVM on this machine to manage this agent.')
+    const job = await runtime.lifecycle(roots).status()
+    if (job?.status === 'running') {
+      return job.input.action === 'stop'
+        ? result('stopping', 'Stopping the virtual machine')
+        : result('starting', (await readJson<string>(stageFile(roots))) || 'Preparing the virtual machine')
+    }
+    const vm = await runtime
+      .machine(binary, roots)
+      .inspect()
+      .catch(() => null)
+    if (vm?.state === 'running') {
+      try {
+        checkMachine(vm, record.port, await mountPaths(roots))
+      } catch {
+        return result(
+          'failed',
+          'The VM folders or port no longer match this agent. Stop it and restore the original configuration.',
+        )
+      }
+      const state = await runtime.health(record.port)
+      if (state)
+        return result(
+          state,
+          state === 'running' ? 'Sky is running' : 'Sky needs attention. Open the notebook to review the issue.',
+        )
+    }
+    if (job?.status === 'failed')
+      return result('failed', ((await readJson<string>(stageFile(roots))) || 'Setup') + ' failed. ' + job.error)
+    if (vm === null) return result('failed', 'Could not read the VM state. Check SmolVM and retry.')
+    if (vm?.state === 'running')
+      return result('failed', 'The VM is running but Sky did not answer. Stop and start the agent again.')
+    return result('stopped', 'The notebook is saved. Start this agent to reopen it.')
+  }
+  return {
+    async portrait(key: string) {
+      if (!(await read(key).catch(() => null))) return null
+      const file = await open(
+        portraitPath(config.agentRoots(key)),
+        constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
+      ).catch(() => null)
+      if (!file) return null
+      try {
+        const stat = await file.stat()
+        if (!stat.isFile() || stat.size > maxPortraitBytes) return null
+        const bytes = await file.readFile()
+        return bytes.subarray(0, 8).equals(Buffer.from('89504e470d0a1a0a', 'hex')) ? bytes : null
+      } finally {
+        await file.close()
+      }
+    },
+    async list(): Promise<AgentsReport> {
+      const binary = await runtime.findSmolvm()
+      const entries = await readdir(directory, { withFileTypes: true }).catch((error) => {
+        if (missing(error)) return []
+        throw error
+      })
+      const problems: string[] = []
+      const rows = await Promise.all(
+        entries
+          .filter((e) => e.isDirectory() && keyPattern.test(e.name))
+          .map(async ({ name }) => {
+            try {
+              const record = await read(name)
+              return record && (await summary(record, binary))
+            } catch {
+              problems.push('Could not load ' + name + '. Check its local agent.json and folder permissions.')
+              return null
+            }
+          }),
+      )
+      const agents = rows.filter((a): a is AgentSummary => a !== null)
+      return { agents, problems, available: !!binary, timezone: await timezone() }
+    },
+    async create(input: AgentBrief) {
+      const brief = agentBrief.parse(input)
+      const key = agentKey(brief.name)
+      if (key === 'new') throw new AgentError('Choose a name other than New.')
+      if (!(await runtime.findSmolvm()))
+        throw new AgentError('Install SmolVM on the Sky host before creating an agent.')
+      const roots = config.agentRoots(key)
+      await mkdir(directory, { recursive: true, mode: 0o700 })
+      await checkFolder(directory)
+      return withProcessLock(path.join(directory, '.create'), async () => {
+        if (new Set(Object.values(roots)).size !== 3)
+          throw new AgentError('Set separate notebook, data and runtime directories before creating an agent.')
+        for (const dir of Object.values(roots)) {
+          if (dir.includes(':')) throw new AgentError('Choose Sky directories without colons for SmolVM.')
+          await mkdir(path.dirname(dir), { recursive: true, mode: 0o700 })
+          await checkFolder(path.dirname(dir))
+          const occupied = await readdir(path.dirname(dir))
+          if (occupied.some((name) => name.toLowerCase() === key))
+            throw new AgentError('An agent or folder named ' + brief.name + ' already exists. Choose another name.')
+        }
+        const record = { ...brief, key, port: await choosePort(), timezone: await timezone() }
+        for (const dir of Object.values(roots)) await mkdir(dir, { mode: 0o700 })
+        await mountPaths(roots)
+        await mkdir(path.join(roots.DIR_BASE, 'me'), { mode: 0o700 })
+        await writeFile(path.join(roots.DIR_BASE, 'me', 'about.md'), profile(brief), { flag: 'wx', mode: 0o600 })
+        await writeJson(file(roots), record, 2)
+        await start(record, 'start')
+        return { key }
+      })
+    },
+    async control(key: string, action: AgentAction) {
+      const record = await read(key).catch((error) => {
+        if (missing(error)) return null
+        throw error
+      })
+      if (!record) throw new AgentError('Agent not found. Refresh your list of agents.')
+      await start(record, action)
+    },
+  }
+}
+export type AgentsHost = ReturnType<typeof createAgentsHost>
