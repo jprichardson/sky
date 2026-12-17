@@ -1,9 +1,10 @@
 import { Button } from '@mantine/core'
 import { useEffect, useState } from 'react'
 import type { PlanSummary, UpdateSettings } from '../../../service/handler/settings/updates.ts'
-import { Block, mono, OnOff, refusalOf, Row, sinceLabel } from './settingsBlocks.tsx'
+import { AboutTime } from './AboutTime.tsx'
+import { Block, mono, OnOff, Row } from './settingsBlocks.tsx'
+import { updatesEndpoint, type useAbout } from './useAbout.ts'
 
-const endpoint = '/settings/_api/updates'
 const RUN_URL_RE =
   /^https:\/\/github\.com\/skywrite\/sky\/actions\/runs\/[1-9]\d*(?:\/(?:attempts\/[1-9]\d*|job\/[1-9]\d*))?$/
 
@@ -25,29 +26,24 @@ function displayMessage(message: string, runUrl?: string): string {
   return message.endsWith(suffix) ? message.slice(0, -suffix.length) : message
 }
 
-function EventMeta({ gate, runUrl, prefix }: { gate?: string; runUrl?: string; prefix?: string }) {
+type Activity = UpdateSettings['recent'][number]
+
+function EventMeta({ at, gate, runUrl, history }: Activity & { history?: boolean }) {
   const safeUrl = safeRunUrl(runUrl)
-  if (!prefix && !gate && !safeUrl) return null
-  const items = (
-    <>
-      {prefix}
-      {gate && (
-        <>
-          {prefix && ' · '}
-          {mono(gate)}
-        </>
-      )}
+  return (
+    <span className="sky-set-line">
+      <AboutTime at={at} format={history ? 'history' : 'activity'} />
+      {gate && <> · {mono(gate)}</>}
       {safeUrl && (
         <>
-          {(prefix || gate) && ' · '}
+          {' · '}
           <a href={safeUrl} target="_blank" rel="noreferrer" style={{ color: 'var(--sky-accent)' }}>
             View CI run
           </a>
         </>
       )}
-    </>
+    </span>
   )
-  return prefix ? items : <span className="sky-set-line">{items}</span>
 }
 
 function PlanDetails({ id }: { id: string }) {
@@ -58,7 +54,7 @@ function PlanDetails({ id }: { id: string }) {
     if (!open || plan) return
     const controller = new AbortController()
     setError(false)
-    void fetch(`${endpoint}/plan/${id}`, { cache: 'no-store', signal: controller.signal })
+    void fetch(`${updatesEndpoint}/plan/${id}`, { cache: 'no-store', signal: controller.signal })
       .then(async (response) => {
         if (!response.ok) throw new Error()
         const summary: PlanSummary = await response.json()
@@ -101,31 +97,29 @@ function PlanDetails({ id }: { id: string }) {
   )
 }
 
-export function AutomaticUpdates() {
-  const [settings, setSettings] = useState<UpdateSettings>()
-  const [error, setError] = useState<string>()
-  const [saving, setSaving] = useState(false)
-  const [showHistory, setShowHistory] = useState(false)
-  useEffect(() => {
-    if (saving) return
-    const controller = new AbortController()
-    const refresh = async () => {
-      try {
-        const response = await fetch(endpoint, { cache: 'no-store', signal: controller.signal })
-        if (!response.ok) return
-        const data: UpdateSettings = await response.json()
-        if (!controller.signal.aborted) setSettings(data)
-      } catch {
-        /* The service can be between builds. Keep the last confirmed status. */
+function ActivityRow({ entry, dismiss, disabled }: { entry: Activity; dismiss?: () => void; disabled?: boolean }) {
+  return (
+    <Row
+      label={dismiss ? 'Update notice' : 'Latest activity'}
+      sub={
+        <div style={{ overflowWrap: 'anywhere' }}>
+          <span role="status">{displayMessage(entry.message, safeRunUrl(entry.runUrl))}</span>
+          <EventMeta {...entry} />
+          {entry.phase === 'blocked' && entry.plan && <PlanDetails key={entry.plan} id={entry.plan} />}
+        </div>
       }
-    }
-    void refresh()
-    const timer = setInterval(() => void refresh(), 5000)
-    return () => {
-      controller.abort()
-      clearInterval(timer)
-    }
-  }, [saving])
+    >
+      {dismiss && (
+        <Button size="compact-sm" disabled={disabled} onClick={dismiss}>
+          Dismiss
+        </Button>
+      )}
+    </Row>
+  )
+}
+
+export function AutomaticUpdates({ settings, change, error, disabled }: ReturnType<typeof useAbout>['updates']) {
+  const [showHistory, setShowHistory] = useState(false)
   if (!settings) return null
   const { policy, event, notice, headless, checkpoint, recent } = settings
   const enabled = policy.mode !== 'off'
@@ -136,38 +130,22 @@ export function AutomaticUpdates() {
       ? 'Check main every minute. Install after core and security CI (autonomous-ready) passes and work finishes.'
       : 'Check main every minute. Install after the full CI suite (personal-ready) passes and work finishes.'
     : 'Check once between 10 pm and 4 am after more than three hours away, before you start the new notebook day. Installs wait for the full CI suite (personal-ready).'
-  const latest = notice ?? event
-  const latestRunUrl = safeRunUrl(latest?.runUrl)
-  async function change(automatic: boolean, migrate: boolean, dismiss?: string) {
-    setSaving(true)
-    setError(undefined)
-    try {
-      const response = await fetch(dismiss ? `${endpoint}/dismiss/${dismiss}` : endpoint, {
-        method: dismiss ? 'POST' : 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ previous: policy, automatic, migrate }),
-      })
-      const message = await refusalOf(response)
-      if (message) throw new Error(message)
-      setSettings(await response.json())
-    } catch (error) {
-      setError(
-        error instanceof Error && !(error instanceof TypeError)
-          ? error.message
-          : 'Sky could not confirm the change. Reconnect and try again.',
-      )
-    } finally {
-      setSaving(false)
-    }
-  }
   return (
     <>
       <Block head="Automatic updates">
+        {event && event.id !== notice?.id && <ActivityRow entry={event} />}
+        {notice && (
+          <ActivityRow
+            entry={notice}
+            disabled={disabled}
+            dismiss={() => void change(enabled, policy.migrate, notice.id)}
+          />
+        )}
         <Row
           label={label}
           sub={`${detail} Your reasoning model reviews the code and structural counts. Journal text stays on the host.`}
         >
-          <OnOff label={label} value={enabled} disabled={saving} onChange={(on) => void change(on, false)} />
+          <OnOff label={label} value={enabled} disabled={disabled} onChange={(on) => void change(on, false)} />
         </Row>
         {enabled && (
           <Row
@@ -177,7 +155,7 @@ export function AutomaticUpdates() {
             <OnOff
               label="Allow notebook changes"
               value={policy.migrate}
-              disabled={saving}
+              disabled={disabled}
               onChange={(on) => void change(true, on)}
             />
           </Row>
@@ -189,36 +167,13 @@ export function AutomaticUpdates() {
               ? mono(checkpoint.slice(0, 12))
               : 'No verified build yet. Sky will inspect this notebook before its first update.'
           }
-          last={!event && !notice}
+          last
         />
-        {latest && (
-          <Row
-            label={notice ? 'Update notice' : 'Latest activity'}
-            sub={
-              <div style={{ overflowWrap: 'anywhere' }}>
-                {displayMessage(latest.message, latestRunUrl)}
-                <EventMeta gate={latest.gate} runUrl={latestRunUrl} />
-                {latest.phase === 'blocked' && latest.plan && <PlanDetails key={latest.plan} id={latest.plan} />}
-              </div>
-            }
-            last
-          >
-            {notice && (
-              <Button
-                size="compact-sm"
-                disabled={saving}
-                onClick={() => void change(enabled, policy.migrate, notice.id)}
-              >
-                Dismiss
-              </Button>
-            )}
-          </Row>
-        )}
         {error && <p role="alert">{error}</p>}
       </Block>
       {recent.length > 0 && (
         <Block>
-          <Row label="Update history" sub={sinceLabel(recent[0].at)} last={!showHistory}>
+          <Row label="Update history" sub={<AboutTime at={recent[0].at} format="history" />} last={!showHistory}>
             <Button size="sm" aria-expanded={showHistory} onClick={() => setShowHistory((value) => !value)}>
               {showHistory ? 'Hide' : 'Show history'}
             </Button>
@@ -230,13 +185,7 @@ export function AutomaticUpdates() {
                 <Row
                   key={entry.id}
                   label={<span style={{ overflowWrap: 'anywhere' }}>{displayMessage(entry.message, runUrl)}</span>}
-                  sub={
-                    entry.gate || runUrl ? (
-                      <EventMeta prefix={sinceLabel(entry.at)} gate={entry.gate} runUrl={runUrl} />
-                    ) : (
-                      sinceLabel(entry.at)
-                    )
-                  }
+                  sub={<EventMeta {...entry} history />}
                   last={index === recent.length - 1}
                 />
               )

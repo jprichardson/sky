@@ -5,10 +5,13 @@ import { serve } from '@hono/node-server'
 import { Hono } from 'hono'
 import { TRANSCRIPTION_MODELS } from '#commands/all/audio/transcript/lib/models.ts'
 import { writeJson } from '#lib/jobs/files.ts'
+import { advance } from '#lib/upgrade/fixtures.ts'
+import { gitText } from '#lib/upgrade/git.ts'
 import { digest, installation } from '#lib/upgrade/state.ts'
 import { report } from '#lib/upgrade/status.ts'
 import { env } from '#shared/sys/mod.ts'
 import { assert, test } from '#test'
+import { Instant } from '#universal/dates/nbdt/mod.ts'
 import { createTestHttpApp } from './httpTestHelpers.ts'
 import { launchSharedBrowser, maybeScreenshot } from './httpWysiwygE2eTestHelpers.ts'
 import { createAboutMeRoutes } from './settings/aboutMe.ts'
@@ -68,8 +71,16 @@ test(
     }
     const install = installation(testCode, root, testHome)
     const build: BuildCheck = {
-      head: { version: 'abcd123', date: '2030-01-15' },
-      origin: { version: 'abcd456', date: '2030-01-18' },
+      head: {
+        version: 'abcd123',
+        date: '2030-01-16',
+        committedAt: Instant.from('2030-01-16T00:32:01Z').epochMilliseconds,
+      },
+      origin: {
+        version: 'abcd456',
+        date: '2030-01-18',
+        committedAt: Instant.from('2030-01-18T22:45:00Z').epochMilliseconds,
+      },
       counts: { ahead: 1, behind: 3 },
       cached: false,
     }
@@ -101,7 +112,8 @@ test(
     let browser
     try {
       browser = await launchSharedBrowser()
-      const page = await browser.newPage({ viewport: { width: 1440, height: 1100 } })
+      const page = await browser.newPage({ viewport: { width: 1440, height: 1100 }, timezoneId: 'America/Los_Angeles' })
+      await page.clock.install()
       const errors: string[] = []
       page.on('pageerror', (error) => errors.push(error.message))
       const base = `http://127.0.0.1:${address.port}`
@@ -136,7 +148,9 @@ test(
       // 2. About Sky: commit status, real automatic-updates policy writes, and back/forward titles.
       await sidebar.getByRole('link', { name: 'About Sky' }).click()
       await page.getByText('3 commits behind origin/main · 1 commit ahead', { exact: true }).waitFor()
-      const initialBuildVisible = await page.getByText('2030-01-15 · abcd123', { exact: true }).isVisible()
+      const initialBuildVisible = await page.getByText('2030-01-15 16:32 · abcd123', { exact: true }).isVisible()
+      await page.getByText('2030-01-18 14:45 · abcd456').waitFor()
+      await page.getByText(/^Last checked (?:\d{4}-\d\d-\d\d )?\d\d:\d\d:\d\d · /).waitFor()
       const enableUpdateOption = async (label: string) => {
         const saved = page.waitForResponse(
           (response) => response.url().endsWith('/settings/_api/updates') && response.request().method() === 'PUT',
@@ -160,14 +174,14 @@ test(
       assert({
         given: 'About Sky opened from the sidebar with automatic-update controls and history navigation',
         should: 'show the commit hash, save both update permissions separately, and sync browser titles',
-        actual: [page.url(), initialBuildVisible, overnightPolicy, migratePolicy, fullCiVisible, buildChecks >= 2],
+        actual: [page.url(), initialBuildVisible, overnightPolicy, migratePolicy, fullCiVisible, buildChecks],
         expected: [
           `${base}/settings/about`,
           true,
           { mode: 'personal', migrate: false },
           { mode: 'personal', migrate: true },
           true,
-          true,
+          3,
         ],
       })
 
@@ -256,6 +270,8 @@ test(
       await bar.getByRole('button', { name: 'More', exact: true }).click()
       await more.getByRole('link', { name: 'About Sky' }).click()
       await page.getByText('Update notice', { exact: true }).waitFor()
+      await page.getByText('Up to date with origin/main').waitFor()
+      await maybeScreenshot(page, 'about-sky-phone.png', { envVar: 'SKY_SETTINGS_SCREENSHOTS', animations: 'disabled' })
       await page.getByRole('button', { name: 'Review plan' }).click()
       await page.getByText(`sky upgrade:plan --id ${id}`, { exact: true }).waitFor()
       const ciLink = page.getByRole('link', { name: 'View CI run', exact: true }).first()
@@ -265,8 +281,79 @@ test(
         await ciLink.getAttribute('target'),
         await ciLink.getAttribute('rel'),
       ]
+      const about = page.locator('[data-settings-section="about"]')
+      const beforePolls = buildChecks
+      const live = about.getByText('Latest activity', { exact: true })
+      const duplicate = await live.count()
+      await about.getByRole('button', { name: 'Show history' }).click()
+      await report(install, 'rehearsing', 'Testing the new version.')
+      await page.clock.fastForward(5100)
+      await live.waitFor()
+      await about.getByText('Testing the new version.').waitFor()
+      const stamps = await about.locator('.sky-block time').allTextContents()
+      const history = about.locator('.sky-block').filter({ hasText: 'Update history' })
+      const historyTimes = await history.locator('time').allTextContents()
+      assert({
+        given: 'progress after a notice, with history and the plan open',
+        should: 'keep both visible, timestamp activity, notice and history, and avoid a redundant Git fetch',
+        actual: [
+          duplicate,
+          await about.getByRole('button', { name: 'Hide plan' }).isVisible(),
+          await about.getByText('Update notice').isVisible(),
+          stamps.filter((stamp) => /\d\d:\d\d:\d\d$/.test(stamp)).length,
+          historyTimes.filter((stamp) => /^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d$/.test(stamp)).length,
+          buildChecks - beforePolls,
+        ],
+        expected: [0, true, true, 5, 2, 0],
+      })
+      await live.scrollIntoViewIfNeeded()
+      await maybeScreenshot(page, 'about-sky-activity.png', { envVar: 'SKY_SETTINGS_SCREENSHOTS' })
+
+      // A new installed revision alone refreshes the comparison, even without a new notice or checkpoint.
+      await gitText(testCode, 'init', '-b', 'main')
+      const head = await advance(testCode, { 'version.txt': '2' }, 'New version')
+      build.head = { ...build.origin!, version: head.slice(0, 7) }
+      build.counts = { ahead: 1, behind: 0 }
+      await page.clock.fastForward(5100)
+      await about.getByText('1 commit ahead of origin/main').waitFor()
+      await about.getByText(head.slice(0, 7), { exact: true }).waitFor()
+      const afterRevision = buildChecks
+      await page.route(
+        '**/settings/_api/updates',
+        (route) => route.fulfill({ status: 503, headers: { 'Retry-After': '15' } }),
+        { times: 1 },
+      )
+      await page.clock.fastForward(5100)
+      await about.getByText('Restarting…').waitFor()
+      const retained = await about.getByText('Testing the new version.').isVisible()
+      await page.clock.fastForward(15100)
+      await about.getByText('Running', { exact: true }).waitFor()
+      await about.getByText('1 commit ahead of origin/main').waitFor()
+      assert({
+        given: 'a change of installed HEAD followed by a service restart',
+        should: 'refresh once per change, reconnect and preserve the open plan and history',
+        actual: [
+          afterRevision - beforePolls,
+          buildChecks - afterRevision,
+          retained,
+          await about.getByRole('button', { name: 'Hide plan' }).isVisible(),
+          await about.getByRole('button', { name: 'Hide', exact: true }).isVisible(),
+          await page.title(),
+        ],
+        expected: [1, 1, true, true, true, 'sky · About Sky'],
+      })
       await page.getByRole('button', { name: 'Dismiss', exact: true }).click()
       await page.getByText('Update notice', { exact: true }).waitFor({ state: 'detached' })
+      await page.goto(`${base}/settings/about/`)
+      await about.getByText('Testing the new version.').waitFor()
+      await about.getByText('1 commit ahead of origin/main').waitFor()
+      await page.route('**/settings/_api/updates', (route) => route.abort(), { times: 1 })
+      await page.clock.fastForward(5100)
+      await about.getByText('Out of reach').waitFor()
+      await about.getByText('Last known HEAD').waitFor()
+      await page.clock.fastForward(5100)
+      await about.getByText('Running', { exact: true }).waitFor()
+      await about.getByText('1 commit ahead of origin/main').waitFor()
       assert({
         given: 'a blocked upgrade plan on About Sky in a 390px phone viewport',
         should: 'render safe CI links, fit without horizontal overflow, dismiss cleanly, and raise no browser errors',

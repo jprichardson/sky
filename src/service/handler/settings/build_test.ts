@@ -3,6 +3,7 @@ import * as path from 'node:path'
 import { runCommand } from '#lib/sys/mod.ts'
 import { makeTempDir } from '#shared/fs/mod.ts'
 import { assert, test } from '#test'
+import { Instant } from '#universal/dates/nbdt/mod.ts'
 import { createBuildReader } from './build.ts'
 
 async function git(dir: string, ...args: string[]) {
@@ -13,7 +14,7 @@ async function git(dir: string, ...args: string[]) {
       GIT_COMMITTER_NAME: 'Jane Doe',
       GIT_COMMITTER_EMAIL: 'jane@example.com',
       GIT_AUTHOR_DATE: '2030-01-01T00:00:00Z',
-      GIT_COMMITTER_DATE: '2030-01-02T00:00:00Z',
+      GIT_COMMITTER_DATE: '2030-01-02T00:12:34+05:30',
     },
   })
   if (!result.success) throw new Error(result.stderr)
@@ -43,10 +44,14 @@ test('About compares the current checkout to freshly fetched main and preserves 
     const equal = await reader.checkBuild()
     assert({
       given: 'a checkout at the tip of main',
-      should: 'report the committer date and no differences',
+      should: 'preserve the committer date and exact instant across the UTC day boundary',
       actual: [equal.head, equal.counts, equal.cached],
       expected: [
-        { version: await git(dir, 'rev-parse', '--short', 'HEAD'), date: '2030-01-02' },
+        {
+          version: await git(dir, 'rev-parse', '--short', 'HEAD'),
+          date: '2030-01-02',
+          committedAt: Instant.from('2030-01-01T18:42:34Z').epochMilliseconds,
+        },
         { ahead: 0, behind: 0 },
         false,
       ],

@@ -6,6 +6,7 @@ import { newChatEffort, PROFILES, roleProfile, taskProfile } from '#shared/ai/mo
 import type { SkyConfig } from '#shared/config/types.ts'
 import { makeTempDir } from '#shared/fs/mod.ts'
 import { assert, test } from '#test'
+import { Instant } from '#universal/dates/nbdt/mod.ts'
 import { createTestHttpApp } from '../httpTestHelpers.ts'
 import {
   BOOLEAN_KEYS,
@@ -666,8 +667,16 @@ test('settings route keeps build checks lazy, gates unconfigured hosts with 404,
   host.checkBuild = async () => {
     buildChecks++
     return {
-      head: { version: 'abc1234', date: '2030-01-02' },
-      origin: { version: 'def5678', date: '2030-01-03' },
+      head: {
+        version: 'abc1234',
+        date: '2030-01-02',
+        committedAt: Instant.from('2030-01-02T11:00Z').epochMilliseconds,
+      },
+      origin: {
+        version: 'def5678',
+        date: '2030-01-03',
+        committedAt: Instant.from('2030-01-03T18:00Z').epochMilliseconds,
+      },
       cached: false,
       counts: { ahead: 0, behind: 1 },
     }

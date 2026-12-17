@@ -1,13 +1,18 @@
 ---
 created: 2026-08-26
-updated: 2026-12-13
+updated: 2026-12-17
 ---
 
 # Upgrading Sky
 
 Sky updates a [Git installation](INSTALL.md) and verifies its notebook together.
-Click the Sky icon to see the installed commit, its date and the distance to `origin/main`.
-**Check again** refreshes the comparison without installing anything.
+Click the Sky icon to open **About Sky**.
+The page reads local update activity every five seconds and reconnects automatically after a restart.
+It checks `origin/main` when you open the page, when the installed commit changes and when Sky reconnects.
+**Check again** refreshes that comparison without installing anything.
+Times use your browser’s time zone.
+The time beside a commit comes from Git.
+Update history shows when Sky finished each check or installation.
 
 ## Turn on automatic updates
 

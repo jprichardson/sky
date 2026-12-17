@@ -18,6 +18,7 @@ import type { Effort } from '#universal/ai/effort.ts'
 import type { PodcastSettings } from '#universal/ai/podcastVoices.ts'
 import type { TaskAssignments } from '#universal/ai/tasks.ts'
 import type { ToolAssignments } from '#universal/ai/toolAssignments.ts'
+import type { AboutBuild } from '../../../service/handler/settings/build.ts'
 import { ExtensionsPane, extensionSettingsTitle } from '../extensions/extensions.tsx'
 import { WritingVoicePane } from '../writing/writingVoice.tsx'
 import { AboutPane } from './AboutPane.tsx'
@@ -140,7 +141,7 @@ export interface SettingsData {
     editors: string[]
     openSavedIn?: OpenSavedTarget
   }
-  about: { version: string | null; date: string | null }
+  about: AboutBuild
   advanced: ConfigView
   /** The Experimental page's switches */
   experimental: { contextPreflight: boolean; outbox?: boolean; jevBrowser?: boolean }
@@ -576,7 +577,7 @@ export function SettingsMain({
             <h1>{extension ?? heading.label}</h1>
             {!extension && heading.description && <p>{heading.description}</p>}
           </div>
-          {note && <div className="sky-condensed">— {note} —</div>}
+          {note && section !== 'about' && <div className="sky-condensed">— {note} —</div>}
           {section === 'speech' ? (
             !data ? (
               note ? (

@@ -1,9 +1,9 @@
 import { Button } from '@mantine/core'
-import { useEffect, useState } from 'react'
-import type { BuildCheck } from '../../../service/handler/settings/build.ts'
+import type { AboutBuild, BuildCheck } from '../../../service/handler/settings/build.ts'
+import { AboutTime } from './AboutTime.tsx'
 import { AutomaticUpdates } from './AutomaticUpdates.tsx'
-import type { SettingsData } from './settings.tsx'
 import { Block, mono, plural, Row } from './settingsBlocks.tsx'
+import { useAbout } from './useAbout.ts'
 
 function distance({ behind, ahead }: NonNullable<BuildCheck['counts']>, cached: boolean) {
   const target = cached ? 'the last fetched origin/main' : 'origin/main'
@@ -12,22 +12,18 @@ function distance({ behind, ahead }: NonNullable<BuildCheck['counts']>, cached: 
   return cached ? 'Matches the last fetched origin/main' : 'Up to date with origin/main'
 }
 
-function commit({ version, date }: SettingsData['about']) {
+function commit({ version, date, committedAt }: AboutBuild) {
   return (
     <>
-      {date && `${date} · `}
+      {committedAt !== undefined ? <AboutTime at={committedAt} format="commit" /> : date}
+      {date && ' · '}
       {version && mono(version)}
     </>
   )
 }
 
-type Result = BuildCheck | 'unavailable' | 'offline'
-
-function comparison(result?: Result) {
+function comparison(result?: BuildCheck) {
   if (!result) return { label: 'Checking origin/main…' }
-  if (result === 'offline') return { label: 'Couldn’t reach Sky', sub: 'Reconnect to the service and try again.' }
-  if (result === 'unavailable')
-    return { label: 'Check unavailable', sub: 'The Sky service couldn’t check for updates. Try again.' }
   const { head, origin, counts, cached } = result
   if (!head) return { label: 'No Git commit found', sub: 'Check that Sky is installed from a Git checkout.' }
   if (!origin)
@@ -38,55 +34,95 @@ function comparison(result?: Result) {
   if (!counts)
     return {
       label: 'Couldn’t compare commit histories',
-      sub: 'Check that this checkout has the full history of both branches.',
+      sub: (
+        <>
+          {commit(origin)}
+          <span className="sky-set-line">Check that this checkout has the full history of both branches.</span>
+        </>
+      ),
     }
   return {
     label: distance(counts, cached),
-    sub: cached ? 'Sky couldn’t refresh origin/main. Check your connection and try again.' : commit(origin),
+    sub: (
+      <>
+        {commit(origin)}
+        {cached && (
+          <span className="sky-set-line">Sky couldn’t refresh origin/main. Check your connection and try again.</span>
+        )}
+      </>
+    ),
   }
 }
 
-export function AboutPane({ about }: { about?: SettingsData['about'] }) {
-  const [result, setResult] = useState<Result>()
-  const [checking, setChecking] = useState(true)
-  useEffect(() => {
-    if (!checking) return
-    const controller = new AbortController()
-    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(15000)])
-    fetch('/settings/_api/build', { method: 'POST', signal })
-      .then<Result>((response) => (response.ok ? response.json() : 'unavailable'))
-      .catch(() => 'offline' as const)
-      .then((check) => {
-        if (controller.signal.aborted) return
-        setResult(check)
-        setChecking(false)
-      })
-    return () => controller.abort()
-  }, [checking])
+const serviceLabels = {
+  connecting: 'Connecting…',
+  running: 'Running',
+  restarting: 'Restarting…',
+  offline: 'Out of reach',
+  unavailable: 'Status unavailable',
+}
 
-  const head = typeof result === 'object' ? result.head : about
-  const { label, sub } = comparison(checking ? undefined : result)
+export function AboutPane({ about }: { about?: AboutBuild }) {
+  const { service, build, checking, failed, checkAgain, updates } = useAbout()
+  const head = build ? build.head : about
+  const disconnected = service === 'restarting' || service === 'offline'
+  const changed = updates.settings?.buildHead && head?.version && !updates.settings.buildHead.startsWith(head.version)
+  const { label, sub } = disconnected
+    ? { label: 'Waiting to reconnect', sub: build?.origin && commit(build.origin) }
+    : failed
+      ? { label: 'Check unavailable', sub: 'Sky couldn’t check for updates. Try again.' }
+      : comparison(checking ? undefined : build)
   return (
     <>
       <Block>
         <Row
-          label={result === 'offline' ? 'Last known HEAD' : 'Current HEAD'}
-          sub={head?.version ? commit(head) : checking ? 'Reading commit…' : 'Commit unavailable'}
+          label={disconnected || failed || (checking && changed) ? 'Last known HEAD' : 'Current HEAD'}
+          sub={
+            head?.version
+              ? commit(head)
+              : checking || service === 'connecting'
+                ? 'Reading commit…'
+                : 'Commit unavailable'
+          }
         >
           <Button size="sm" component="a" href="https://github.com/skywrite/sky/blob/main/docs/upgrade.md">
             How to update
           </Button>
         </Row>
-        <Row label={<span role="status">{label}</span>} sub={sub}>
-          <Button size="sm" loading={checking} onClick={() => setChecking(true)}>
+        <Row
+          label={<span role="status">{label}</span>}
+          sub={
+            <>
+              {sub}
+              {build && (
+                <span className="sky-set-line">
+                  {build.cached ? 'Last attempt' : 'Last checked'} <AboutTime at={build.checkedAt} />
+                </span>
+              )}
+            </>
+          }
+        >
+          <Button size="sm" loading={checking} disabled={!checkAgain} onClick={checkAgain}>
             Check again
           </Button>
         </Row>
-        <Row label="Service" sub="Keeps your notebook in sync." last>
-          {result === 'offline' ? 'Out of reach' : result && <span className="sky-set-status">Running</span>}
+        <Row
+          label="Service"
+          sub={
+            disconnected
+              ? 'Sky will reconnect automatically. Showing the last known update status.'
+              : service === 'unavailable'
+                ? 'Sky couldn’t read update activity. Retrying automatically.'
+                : 'Update activity refreshes every 5 seconds.'
+          }
+          last
+        >
+          <span role="status" className={service === 'running' ? 'sky-set-status' : undefined}>
+            {serviceLabels[service]}
+          </span>
         </Row>
       </Block>
-      <AutomaticUpdates />
+      <AutomaticUpdates {...updates} />
     </>
   )
 }

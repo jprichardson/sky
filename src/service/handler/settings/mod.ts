@@ -84,7 +84,7 @@ import {
 import { createAboutMeRoutes, type AboutMeHost } from './aboutMe.ts'
 import type { BrowserAutomationHost } from './browserAutomation/host.ts'
 import { createBrowserAutomationRoutes } from './browserAutomation/routes.ts'
-import type { BuildCheck } from './build.ts'
+import type { AboutBuild, BuildCheck } from './build.ts'
 import { type ConnectionsHost, createConnectionsRoutes } from './connections.ts'
 import { createPromptRoutes } from './prompts.ts'
 import { createUpdateRoutes } from './updates.ts'
@@ -391,7 +391,7 @@ export interface SettingsData {
     /** Where saved items from email (Sky/Follow) and Slack saved open after capture */
     openSavedIn?: OpenSavedTarget
   }
-  about: { version: string | null; date: string | null }
+  about: AboutBuild
   advanced: ConfigView
   /** The Experimental page's switches */
   experimental: { contextPreflight: boolean; outbox?: boolean; jevBrowser?: boolean }

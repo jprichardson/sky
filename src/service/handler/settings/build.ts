@@ -1,9 +1,13 @@
 import { compareMain, revision, type Revision } from '#lib/upgrade/git.ts'
 
-interface Commit {
-  version: string
-  date: string
+// Saved settings and older hosts can have just the calendar date.
+export interface AboutBuild {
+  version: string | null
+  date: string | null
+  committedAt?: number
 }
+
+type Commit = Omit<Revision, 'sha'>
 
 export interface BuildCheck {
   head: Commit | null
@@ -13,9 +17,10 @@ export interface BuildCheck {
 }
 
 export function createBuildReader(dir: string) {
-  const summary = (value: Revision | null) => (value ? { version: value.version, date: value.date } : null)
+  const summary = (value: Revision | null): Commit | null =>
+    value ? { version: value.version, date: value.date, committedAt: value.committedAt } : null
 
-  // Settings loads at app startup. Only opening About or checking again should contact origin.
+  // Ordinary settings reads and status polls stay local. Only About's build check contacts origin.
   let local: Promise<Commit | null> | undefined
   let checking: Promise<BuildCheck> | undefined
 
