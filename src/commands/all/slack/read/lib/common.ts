@@ -176,6 +176,8 @@ export type ResolvedUserProfile = {
   id: string
   name: string
   aliases: string[]
+  handle?: string
+  inactive?: boolean
 }
 
 export function extractUserProfile(
@@ -200,7 +202,13 @@ export function extractUserProfile(
   ]
   const id = typeof user.id === 'string' ? user.id : fallbackId
   if (!id || aliases.length === 0) return undefined
-  return { id, name: pickUserName(user) ?? aliases[0], aliases }
+  return {
+    id,
+    name: pickUserName(user) ?? aliases[0],
+    aliases,
+    ...(typeof user.name === 'string' && user.name && { handle: `@${user.name}` }),
+    ...((user.deleted || user.is_bot || id === 'USLACKBOT') && { inactive: true }),
+  }
 }
 
 /**
@@ -211,7 +219,7 @@ export function extractUserProfile(
 export async function resolveSlackUserProfiles(
   credentials: SlackCredentials,
   userIds: string[],
-  options: { enterpriseId?: string; signal?: AbortSignal; timeoutMs?: number } = {},
+  options: { enterpriseId?: string; signal?: AbortSignal; timeoutMs?: number; requireId?: boolean } = {},
 ): Promise<Map<string, ResolvedUserProfile>> {
   const uniqueIds = [...new Set(userIds.filter(Boolean))]
   const profiles = new Map<string, ResolvedUserProfile>()
@@ -244,8 +252,9 @@ export async function resolveSlackUserProfiles(
       if (nameSignal.aborted) return
       const result = await requestSlackApi(credentials, 'users.info', { user }, nameSignal).catch(() => undefined)
       const raw = result?.user as Record<string, unknown> | undefined
-      const parsed = raw ? extractUserProfile(raw, user) : undefined
-      if (parsed) profiles.set(user, parsed)
+      // Display-only reads can use the requested ID when Slack omits it. A ping needs a verified identity.
+      const parsed = raw ? extractUserProfile(raw, options.requireId ? undefined : user) : undefined
+      if (parsed?.id === user) profiles.set(user, parsed)
     })
   }
 

@@ -10,8 +10,7 @@ function members(rows: unknown, self: string) {
     if (!row || row.deleted || row.is_bot || row.id === self || row.id === 'USLACKBOT') return []
     const profile = extractUserProfile(row)
     if (!profile || !/^[UW][A-Z0-9]{6,}$/.test(profile.id)) return []
-    const handle = typeof row.name === 'string' && row.name ? `@${row.name}` : undefined
-    return [{ ...profile, handle }]
+    return [profile]
   })
 }
 
@@ -78,7 +77,7 @@ async function directory(credentials: SlackCredentials, self: string) {
 }
 
 /** Grid has a search API. On a standard workspace, share one bounded directory read across keystrokes. */
-export function createSlackMemberSearch() {
+export function createSlackMemberSearch(session?: { credentials: SlackCredentials; senderId: string }) {
   let cache: { key: string; expires: number; list: ReturnType<typeof directory> } | undefined
   return async (
     query: string,
@@ -93,10 +92,10 @@ export function createSlackMemberSearch() {
       if (parsed?.kind !== 'names' || parsed.names.length !== 1 || !/^[\p{L}\p{M}\p{N} ._'’-]+$/u.test(needle))
         return []
     }
-    const credentials = await readSlackCredentials()
+    const credentials = session?.credentials ?? (await readSlackCredentials())
     const auth = await requestSlackApi(credentials, 'auth.test', {}, signal)
     const self = auth.user_id
-    if (typeof self !== 'string') return []
+    if (typeof self !== 'string' || (session && session.senderId !== self)) return []
     let matches: ReturnType<typeof members>
     const enterprise = credentials.cookie && typeof auth.enterprise_id === 'string' && auth.enterprise_id
     const searchGrid = async (term: string) => {
