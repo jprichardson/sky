@@ -949,6 +949,8 @@ test(
         path.join(orgsDir, 'Cedar-Foundation.md'),
         '---\nname: Cedar Foundation\nsite: https://cedarfoundation.example\n---\n',
       )
+      const research = Promise.withResolvers<void>()
+      let failFirstLookup = true
       const store = await MarkdownStore.build({ peopleDirs: [peopleDir], orgDirs: [orgsDir] })
       const app = createTestHttpApp([peopleDir, orgsDir], {
         markdownStore: store,
@@ -956,7 +958,14 @@ test(
           peopleDir,
           orgsDir,
           stateDir: path.join(root, '.state'),
-          draftOrganization: async ({ name }) => ({ name, sector: 'research', subcategory: 'labs', kind: 'company' }),
+          draftOrganization: async ({ name }) => {
+            await research.promise
+            if (name === 'Example Council' && failFirstLookup) {
+              failFirstLookup = false
+              throw new Error('Lookup unavailable')
+            }
+            return { name, sector: 'research', subcategory: 'labs', kind: 'company' }
+          },
         },
       })
       await withPeopleServer(t, app, { width: 1280, height: 960 }, async ({ base, page, errors, capture }) => {
@@ -1058,7 +1067,36 @@ test(
         const countBeforeSave = store.orgs.size
         await save.click()
         await dialog.waitFor({ state: 'hidden' })
+        await page.getByText('Looking up Example Council and Atlas Law…').waitFor()
+        const savedBeforeResearch = await readFile(file, 'utf8')
+        assert({
+          given: 'the organization lookups are still waiting',
+          should: 'close the editor with both affiliations saved and the person visible',
+          actual: [
+            await page.title(),
+            store.orgs.size,
+            savedBeforeResearch.includes('Example Council'),
+            savedBeforeResearch.includes('Atlas Law'),
+          ],
+          expected: ['sky · Jane Doe', 2, true, true],
+        })
+        await capture('job-07-looking-up')
         await page.reload()
+        await page.getByText('Looking up Example Council and Atlas Law…').waitFor()
+        research.resolve()
+        const retry = page.getByRole('button', { name: 'Retry lookup for Example Council' })
+        await retry.waitFor()
+        await page.getByRole('link', { name: 'Atlas Law', exact: true }).waitFor()
+        await capture('job-08-retry')
+        await retry.click()
+        const details = page.getByRole('complementary', { name: 'Profile details' })
+        await details.getByRole('link', { name: 'Example Council', exact: true }).waitFor()
+        assert({
+          given: 'one failed organization lookup retried from the profile',
+          should: 'update the links in place without changing the person file',
+          actual: [await retry.count(), (await readFile(file, 'utf8')) === savedBeforeResearch],
+          expected: [0, true],
+        })
         await edit.click()
         await button('Add past organization').waitFor()
         const body = await readFile(file, 'utf8')

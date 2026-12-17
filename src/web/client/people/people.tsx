@@ -103,8 +103,48 @@ function ProfileRow({ profile, navigate }: { profile: ProfileSummary; navigate: 
   )
 }
 
+function OrganizationLookupError({
+  name,
+  error,
+  refresh,
+}: {
+  name: string
+  error: string
+  refresh: () => Promise<void>
+}) {
+  const [busy, setBusy] = useState(false)
+  const [problem, setProblem] = useState('')
+  const retry = async () => {
+    setBusy(true)
+    try {
+      await peopleApi('/organization/retry', { name })
+      await refresh()
+      setProblem('')
+    } catch {
+      setProblem('Sky couldn’t restart the lookup. Check your connection and try again.')
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <p className="sky-people-notice" role="status">
+      {name} is saved on this profile. {problem || error}{' '}
+      <Button
+        variant="primary-quiet"
+        size="compact-sm"
+        loading={busy}
+        onClick={retry}
+        aria-label={`Retry lookup for ${name}`}
+      >
+        Retry
+      </Button>
+    </p>
+  )
+}
+
 function ProfilePage({
   profile,
+  refresh,
   navigate,
   edit,
   addNote,
@@ -115,6 +155,7 @@ function ProfilePage({
   onInspectCard,
 }: {
   profile: ProfileDetail
+  refresh: () => Promise<void>
   navigate: (path: string) => void
   edit: () => void
   addNote: () => void
@@ -126,6 +167,7 @@ function ProfilePage({
 }) {
   const emails = [...new Set([...profile.emailBusiness, ...profile.emailPersonal])]
   const phones = [...new Set([...profile.phoneBusiness, ...profile.phonePersonal])]
+  const pending = profile.organizationLookups?.filter((job) => !job.error).map((job) => job.name)
   const hasDetails = Boolean(
     emails.length ||
     phones.length ||
@@ -176,6 +218,14 @@ function ProfilePage({
           <Button onClick={edit}>Edit</Button>
         </span>
       </header>
+      {pending && pending.length > 0 && (
+        <p className="sky-people-muted" role="status">
+          Looking up {pending.length > 2 ? `${pending.length} organizations` : pending.join(' and ')}…
+        </p>
+      )}
+      {profile.organizationLookups?.map(({ name, error }) =>
+        error ? <OrganizationLookupError key={name} name={name} error={error} refresh={refresh} /> : null,
+      )}
       <div className="sky-people-profile-columns">
         <div className="sky-people-profile-content">
           {profile.html && (
@@ -425,6 +475,7 @@ export function PeopleMain({ route, navigate }: { route: PeopleRoute; navigate: 
       clearInterval(timer)
     }
   }, [socialAvailable, editing, job?.status])
+  const lookups = profile?.organizationLookups
   useEffect(() => {
     if (editing || noteOpen || referencesOpen || unlinking !== null) return
     const abort = new AbortController()
@@ -433,12 +484,25 @@ export function PeopleMain({ route, navigate }: { route: PeopleRoute; navigate: 
     }
     window.addEventListener('focus', refresh)
     const timer = setInterval(refresh, 30_000)
+    // Check the small queue while research runs. Reload the directory only when a result is ready.
+    const pending = lookups?.filter((job) => !job.error)
+    const lookupTimer = pending?.length
+      ? setInterval(() => {
+          if (document.hidden) return
+          void peopleApi<string[]>('/organization/pending', undefined, abort.signal)
+            .then((names) => {
+              if (!abort.signal.aborted && pending.some((job) => !names.includes(job.name))) refresh()
+            })
+            .catch(() => {})
+        }, 2000)
+      : undefined
     return () => {
       abort.abort()
       clearInterval(timer)
+      clearInterval(lookupTimer)
       window.removeEventListener('focus', refresh)
     }
-  }, [load, editing, noteOpen, referencesOpen, unlinking])
+  }, [load, editing, noteOpen, referencesOpen, unlinking, lookups])
   const saved = (next: ProfileDetail) => {
     // A new name leaves the old one in other files: offer to update them, as a rename does
     if (profile && profile.id === next.id && profile.name !== next.name)
@@ -559,6 +623,7 @@ export function PeopleMain({ route, navigate }: { route: PeopleRoute; navigate: 
           profile && (
             <ProfilePage
               profile={profile}
+              refresh={load}
               navigate={navigate}
               edit={() => setEditing(true)}
               addNote={() => setNoteOpen(true)}
