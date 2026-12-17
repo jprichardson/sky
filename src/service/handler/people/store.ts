@@ -37,6 +37,7 @@ import PersonDocument from '#shared/models/Person/mod.ts'
 import { normalizePlaceRef } from '#shared/models/Place/mod.ts'
 import TagSet from '#shared/models/TagSet/mod.ts'
 import { fetchNowSync } from '#shared/nbfs/mod.ts'
+import { ZonedDateTime } from '#universal/dates/nbdt/mod.ts'
 import { changeLinks } from '../links/content.ts'
 import { MarkdownSaveConflictError, readMarkdownContent, saveMarkdownContent } from '../markdown-preview/content.ts'
 import { isPathWithinRoot, isPathWithinRoots } from '../markdown-preview/request.ts'
@@ -469,8 +470,15 @@ export function createPeopleStore(store: MarkdownStore, baseDir: string, dirs: s
     )
   }
 
-  /** Current moment in the notebook's timezone. */
-  const nowMoment = () => (options.now ?? fetchNowSync)()
+  /** Current moment in the notebook's timezone, or local time before any day is started. */
+  const nowMoment = (): ZonedDateTime => {
+    if (options.now) return options.now()
+    try {
+      return fetchNowSync({ timeDir: path.join(base, 'time') })
+    } catch {
+      return new ZonedDateTime()
+    }
+  }
   /** Today in the notebook's timezone, YYYY-MM-DD. */
   const today = () => nowMoment().plainDateTime.toString().slice(0, 10)
 

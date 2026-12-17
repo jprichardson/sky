@@ -1378,3 +1378,57 @@ test('People can add, edit and clear tags while omitted or unchanged tags retain
     await f.close()
   }
 })
+
+test('People save and add notes before any notebook day has been started', async () => {
+  const root = await mkdtemp(path.join(tmpdir(), 'sky-people-no-day-'))
+  try {
+    const peopleDir = path.join(root, 'people')
+    const orgsDir = path.join(root, 'orgs')
+    const dirs = [peopleDir, orgsDir]
+    await Promise.all(dirs.map((dir) => mkdir(dir)))
+    const store = await MarkdownStore.build({ peopleDirs: [peopleDir], orgDirs: [orgsDir] })
+    const profiles = createPeopleStore(store, root, dirs, {
+      peopleDir,
+      orgsDir,
+      stateDir: path.join(root, '.state'),
+      draftOrganization: async (request) => ({
+        name: request.name,
+        sector: 'research',
+        subcategory: 'labs',
+        kind: 'company',
+      }),
+    })
+    const before = new ZonedDateTime().plainDateTime.toString().slice(0, 10)
+    const created = await profiles.save({
+      ...blankProfile('person'),
+      name: 'Jane Doe',
+      title: 'Researcher',
+      current: [{ name: 'Atlas Labs' }],
+    })
+    const edited = await profiles.save({ ...created, title: 'Principal Researcher' })
+    const noted = await profiles.addNote('person', edited.id, edited.revision, 'Met at the design review.')
+    const after = new ZonedDateTime().plainDateTime.toString().slice(0, 10)
+    const allowedDates = new Set([before, after])
+    const raw = await readFile(path.join(root, noted.id), 'utf8')
+    const orgRaw = await readFile(path.join(root, edited.current[0]!.id!), 'utf8')
+    const createdMatch = raw.match(/^created: (\d{4}-\d{2}-\d{2})$/m)?.[1]
+    const updatedMatch = raw.match(/^updated: (\d{4}-\d{2}-\d{2})$/m)?.[1]
+    const noteMatch = raw.match(/^### (\d{4}-\d{2}-\d{2})$/m)?.[1]
+    const orgCreatedMatch = orgRaw.match(/^created: (\d{4}-\d{2}-\d{2})$/m)?.[1]
+    assert({
+      given: 'a fresh notebook with no started day files and no injected clock',
+      should: 'fall back to local time so creating, editing, and adding notes all succeed with YYYY-MM-DD dates',
+      actual: [
+        edited.title,
+        Boolean(createdMatch && allowedDates.has(createdMatch)),
+        Boolean(updatedMatch && allowedDates.has(updatedMatch)),
+        Boolean(noteMatch && allowedDates.has(noteMatch)),
+        Boolean(orgCreatedMatch && allowedDates.has(orgCreatedMatch)),
+        raw.includes('Met at the design review.'),
+      ],
+      expected: ['Principal Researcher', true, true, true, true, true],
+    })
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
