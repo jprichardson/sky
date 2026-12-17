@@ -3,12 +3,57 @@
  */
 
 import type { Document } from '#shared/models/Markdown/mod.ts'
+import { normalizeName } from '#shared/models/Store/normalize.ts'
 
 /**
  * Resolves a name to all known names for a person.
  * e.g., "JW" → ["James Robert Wheeler", "JW", "Jim Wheeler"]
  */
 export type NameResolver = (name: string) => string[]
+
+/** A query runs the same few names over every document, so each pattern is built once. */
+const patterns = new Map<string, RegExp>()
+const PATTERNS_MAX = 512
+
+/** One string can hold several people: "Ann, Bob & Carol", "Ann / Bob". */
+const NAME_SEPARATORS = /[,;]|\s[&/]\s/
+
+function escapeRegExp(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+}
+
+/**
+ * The name as whole words: "Ann" is in "Ann Bell", never in "Planning".
+ * Unicode classes (including combining marks `\p{M}`) rather than `\b`, which
+ * splits accented names and reads the underscores in file references as letters.
+ */
+function wholeWords(name: string): RegExp {
+  let pattern = patterns.get(name)
+  if (!pattern) {
+    if (patterns.size >= PATTERNS_MAX) patterns.clear()
+    pattern = new RegExp(`(?<![\\p{L}\\p{M}\\p{N}])${escapeRegExp(name)}(?![\\p{L}\\p{M}\\p{N}])`, 'u')
+    patterns.set(name, pattern)
+  }
+  return pattern
+}
+
+/** The names a document records, one person per entry, and its links to other files. */
+function entriesIn(doc: Document): { names: string[]; links: string[] } {
+  const names: string[] = []
+  const links: string[] = []
+  for (const field of ['who', 'from', 'to', 'name']) {
+    const value = doc.yaml[field]
+    for (const item of Array.isArray(value) ? value : [value]) {
+      if (typeof item === 'string') names.push(...item.split(NAME_SEPARATORS))
+    }
+  }
+  for (const ref of doc.rel) {
+    if (typeof ref !== 'string') continue
+    if (ref.includes('/')) links.push(ref)
+    else names.push(...ref.split(NAME_SEPARATORS))
+  }
+  return { names: names.map(normalizeName).filter(Boolean), links: links.map(normalizeName) }
+}
 
 /**
  * Check if a person is involved in the document.
@@ -18,53 +63,25 @@ export type NameResolver = (name: string) => string[]
  * aliases for the person (via PeopleStore), so "AJ" matches docs with
  * from: "Alice Johnson".
  *
+ * Names match as whole words, so asking for "Ann" finds every Ann. A one-word
+ * name that only the profile lists must be the whole entry: asking for "Ann Bell",
+ * also listed as "Ann", finds "Ann" but not "Ann Park".
+ *
  * @example matchesInvolves(doc, "Alice Smith")
  * @example matchesInvolves(doc, "AJ", resolveNames)
  */
 export function matchesInvolves(doc: Document, name: string, resolveNames?: NameResolver): boolean {
   if (!name) return false
+  const asked = normalizeName(name)
+  const spellings = new Set((resolveNames ? resolveNames(name) : [name]).map(normalizeName).filter(Boolean))
+  if (spellings.size === 0) return false
 
-  const namesToCheck = resolveNames ? resolveNames(name) : [name]
-  const yaml = doc.yaml
-
-  for (const n of namesToCheck) {
-    const nameLower = n.toLowerCase()
-
-    // Check 'who' field (meetings, events)
-    if (fieldContainsName(yaml['who'], nameLower)) return true
-
-    // Check 'from' field (messages)
-    if (fieldContainsName(yaml['from'], nameLower)) return true
-
-    // Check 'to' field (messages)
-    if (fieldContainsName(yaml['to'], nameLower)) return true
-
-    // Check 'rel' field
-    for (const r of doc.rel) {
-      if (typeof r === 'string' && r.toLowerCase().includes(nameLower)) return true
-    }
-
-    // Check 'name' field (people, orgs)
-    if (fieldContainsName(yaml['name'], nameLower)) return true
+  const { names, links } = entriesIn(doc)
+  for (const spelling of spellings) {
+    const pattern = wholeWords(spelling)
+    const wholeEntryOnly = spelling !== asked && !spelling.includes(' ')
+    if (names.some((entry) => (wholeEntryOnly ? entry === spelling : pattern.test(entry)))) return true
+    if (links.some((link) => pattern.test(link))) return true
   }
-
-  return false
-}
-
-/**
- * Helper to check if a field value contains a name.
- * Handles string, array, and comma-separated values.
- */
-function fieldContainsName(value: unknown, nameLower: string): boolean {
-  if (typeof value === 'string') {
-    // Could be comma-separated
-    const parts = value.split(',').map((s) => s.trim().toLowerCase())
-    return parts.some((p) => p.includes(nameLower))
-  }
-
-  if (Array.isArray(value)) {
-    return value.some((v) => typeof v === 'string' && v.toLowerCase().includes(nameLower))
-  }
-
   return false
 }

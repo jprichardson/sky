@@ -100,3 +100,49 @@ test('matchesInvolvesAll and matchesInvolvesAny - AND/OR semantics and alias res
     expected: [true, false, true],
   })
 })
+
+test('matchesInvolves - whole words, and one-word names a profile lists', () => {
+  const profiles: NameResolver = (name) =>
+    ['ann', 'ann bell'].includes(name.toLowerCase()) ? ['Ann Bell', 'Ann', name] : [name]
+  const fixtures = [
+    { yaml: 'rel:\n  - projects/Planning', name: 'Ann Bell', expected: false, description: 'the name inside a word' },
+    { yaml: 'who: Joanna Reed', name: 'Ann Bell', expected: false, description: 'the name inside another name' },
+    { yaml: 'who: Zoëlle Reed', name: 'Zoë', expected: false, description: 'an accented name inside a longer one' },
+    { yaml: 'who: Zoë Reed', name: 'Zoë', expected: true, description: 'an accented name as a whole word' },
+    {
+      yaml: 'who: Zoe\u0308lle Reed',
+      name: 'Zoe',
+      expected: false,
+      description: 'an unaccented name before an NFD combining mark',
+    },
+    { yaml: 'who: Ann Park', name: 'Ann', expected: true, description: 'a first name asked for directly' },
+    { yaml: 'who: J.R. Reed', name: 'J.R.', expected: true, description: 'a name with regex metacharacters' },
+    { yaml: 'who: JxR Reed', name: 'J.R.', expected: false, description: 'dots in a name stay literal' },
+    { yaml: 'who: Ann Park', name: 'Ann Bell', expected: false, description: 'someone else with that first name' },
+    { yaml: 'who: Bob, Ann', name: 'Ann Bell', expected: true, description: 'the listed first name on its own' },
+    { yaml: 'to: Bob & Ann', name: 'Ann Bell', expected: true, description: 'a list written with &' },
+    { yaml: 'to: Bob / Ann', name: 'Ann Bell', expected: true, description: 'a list written with /' },
+    { yaml: 'rel:\n  - Bob, Ann', name: 'Ann Bell', expected: true, description: 'a comma-separated rel entry' },
+    { yaml: 'rel:\n  - Bob & Ann', name: 'Ann Bell', expected: true, description: 'an &-separated rel entry' },
+    {
+      yaml: 'rel:\n  - Bob, Ann Park',
+      name: 'Ann Bell',
+      expected: false,
+      description: 'someone else in a comma-separated rel entry',
+    },
+    {
+      yaml: 'rel:\n  - ./lunch_ann_notes',
+      name: 'Ann Bell',
+      expected: true,
+      description: 'a link to a file naming them',
+    },
+  ]
+  for (const { yaml, name, expected, description } of fixtures) {
+    assert({
+      given: `${description}, asking for ${name}`,
+      should: expected ? 'match' : 'not match',
+      actual: matchesInvolves(md(yaml), name, profiles),
+      expected,
+    })
+  }
+})
