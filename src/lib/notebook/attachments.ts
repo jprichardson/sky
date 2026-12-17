@@ -10,7 +10,7 @@
 
 import { createHash, randomUUID } from 'node:crypto'
 import { constants, createReadStream, existsSync } from 'node:fs'
-import { copyFile, link, mkdir, open, unlink } from 'node:fs/promises'
+import { copyFile, link, mkdir, open, unlink, writeFile } from 'node:fs/promises'
 import * as path from 'node:path'
 import { type Attachment, isRelativeAttachmentPath } from '#shared/models/Markdown/Document/attachment.ts'
 import dayAttachmentsDir from '#shared/nbfs/dayAttachmentsDir.ts'
@@ -79,6 +79,31 @@ async function matchesFile(filePath: string, hash: string): Promise<boolean> {
   }
 }
 
+async function publishTemporaryDedup(
+  temporary: string,
+  attachDir: string,
+  desiredFileName: string,
+  options: { unique?: boolean; hash?: string } = {},
+): Promise<string> {
+  const ext = path.extname(desiredFileName)
+  const stem = desiredFileName.slice(0, -ext.length || undefined)
+  let sourceHash = options.hash
+  for (let counter = 1; ; counter++) {
+    const targetName = counter === 1 ? desiredFileName : `${stem}_${counter}${ext}`
+    const targetPath = path.join(attachDir, targetName)
+    try {
+      // Publish complete bytes atomically; concurrent captures must never overwrite a namesake.
+      await link(temporary, targetPath)
+      return targetName
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
+      if (options.unique) continue
+      sourceHash ??= await sha256File(temporary)
+      if (await matchesFile(targetPath, sourceHash)) return targetName
+    }
+  }
+}
+
 /**
  * Copy a file into `attachDir` under `desiredFileName`, deduplicating by SHA256.
  * - Destination exists with the same hash → no copy, the existing name is reused.
@@ -96,26 +121,41 @@ export async function copyFileDedup(
 ): Promise<string | undefined> {
   if (!existsSync(sourcePath)) return undefined
 
-  const ext = path.extname(desiredFileName)
-  const stem = desiredFileName.slice(0, -ext.length || undefined)
   const temporary = path.join(attachDir, `.attachment-${randomUUID()}.tmp`)
   try {
     await copyFile(sourcePath, temporary, constants.COPYFILE_EXCL)
-    let sourceHash: string | undefined
-    for (let counter = 1; ; counter++) {
-      const targetName = counter === 1 ? desiredFileName : `${stem}_${counter}${ext}`
-      const targetPath = path.join(attachDir, targetName)
-      try {
-        // Publish complete bytes atomically; concurrent captures must never overwrite a namesake.
-        await link(temporary, targetPath)
-        return targetName
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
-        if (options.unique) continue
-        sourceHash ??= await sha256File(temporary)
-        if (await matchesFile(targetPath, sourceHash)) return targetName
-      }
-    }
+    return await publishTemporaryDedup(temporary, attachDir, desiredFileName, options)
+  } finally {
+    await unlink(temporary).catch(() => {})
+  }
+}
+
+export interface WriteBytesToDayAttachmentsInput {
+  data: Uint8Array
+  /** The attachments root (DIR_DAY_ATTACHMENTS); the day's directory is created beneath it */
+  attachmentsRoot: string
+  day: PlainDate
+  /** The name the copy should carry, e.g. `2026-08-28_Chat_Atlas-Chart.png` */
+  fileName: string
+  /** Allocate a separate copy rather than deduplicating against an existing file with matching bytes. */
+  unique?: boolean
+}
+
+/**
+ * Write raw bytes into a day's attachments directory with atomic publication and
+ * SHA-256 deduplication matching `copyToDayAttachments`.
+ */
+export async function writeBytesToDayAttachments(
+  input: WriteBytesToDayAttachmentsInput,
+): Promise<{ attachment: Attachment; path: string }> {
+  const attachDir = path.join(input.attachmentsRoot, dayAttachmentsDir(input.day))
+  await mkdir(attachDir, { recursive: true })
+  const temporary = path.join(attachDir, `.attachment-${randomUUID()}.tmp`)
+  try {
+    await writeFile(temporary, input.data, { flag: 'wx', mode: 0o600 })
+    const hash = input.unique ? undefined : createHash('sha256').update(input.data).digest('hex')
+    const file = await publishTemporaryDedup(temporary, attachDir, input.fileName, { unique: input.unique, hash })
+    return { attachment: { file }, path: path.join(attachDir, file) }
   } finally {
     await unlink(temporary).catch(() => {})
   }

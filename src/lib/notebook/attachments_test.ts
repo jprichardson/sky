@@ -1,9 +1,10 @@
+import { Buffer } from 'node:buffer'
 import { mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import * as path from 'node:path'
 import { makeTempDir, readDir } from '#shared/fs/mod.ts'
 import { assert, test } from '#test'
 import { PlainDate } from '#universal/dates/nbdt/mod.ts'
-import { copyFileDedup, copyToDayAttachments } from './attachments.ts'
+import { copyFileDedup, copyToDayAttachments, writeBytesToDayAttachments } from './attachments.ts'
 
 const DAY = new PlainDate('2026-01-27')
 
@@ -190,5 +191,49 @@ test('copyToDayAttachments - a source already in the day directory is referenced
       fileName: 'nope.pdf',
     }),
     expected: undefined,
+  })
+})
+
+test('writeBytesToDayAttachments - writes bytes atomically and deduplicates by SHA-256', async () => {
+  const root = await tmp()
+  const firstBytes = new Uint8Array([1, 2, 3, 4])
+  const secondBytes = new Uint8Array([5, 6, 7, 8])
+
+  const first = await writeBytesToDayAttachments({
+    data: firstBytes,
+    attachmentsRoot: root,
+    day: DAY,
+    fileName: '2026-01-27_Chat_Atlas.png',
+  })
+  const repeat = await writeBytesToDayAttachments({
+    data: firstBytes,
+    attachmentsRoot: root,
+    day: DAY,
+    fileName: '2026-01-27_Chat_Atlas.png',
+  })
+  const clash = await writeBytesToDayAttachments({
+    data: secondBytes,
+    attachmentsRoot: root,
+    day: DAY,
+    fileName: '2026-01-27_Chat_Atlas.png',
+  })
+
+  const dayDir = path.join(root, '2026', '01', '27')
+  assert({
+    given: 'repeated identical bytes and different bytes targeting the same attachment filename',
+    should: 'reuse the first file for identical bytes and suffix _2 for differing bytes',
+    actual: {
+      names: [first.attachment.file, repeat.attachment.file, clash.attachment.file],
+      files: await names(dayDir),
+      bytesMatch: [
+        Buffer.from(await readFile(first.path)).equals(Buffer.from(firstBytes)),
+        Buffer.from(await readFile(clash.path)).equals(Buffer.from(secondBytes)),
+      ],
+    },
+    expected: {
+      names: ['2026-01-27_Chat_Atlas.png', '2026-01-27_Chat_Atlas.png', '2026-01-27_Chat_Atlas_2.png'],
+      files: ['2026-01-27_Chat_Atlas.png', '2026-01-27_Chat_Atlas_2.png'],
+      bytesMatch: [true, true],
+    },
   })
 })
