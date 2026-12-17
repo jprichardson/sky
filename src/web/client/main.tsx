@@ -79,10 +79,11 @@ import { inPlace } from './shell/inPlace.ts'
 import { moreDestinations } from './shell/moreDestinations.ts'
 import { MorePanel } from './shell/MorePanel.tsx'
 import { OutOfReachStrip } from './shell/OutOfReachStrip.tsx'
-import { RestartPending } from './shell/serviceStatus.tsx'
+import { RestartPending, useServiceStatus } from './shell/serviceStatus.tsx'
 import { SidebarIcon } from './shell/sidebarIcon.tsx'
 import { SidebarUtilities } from './shell/sidebarUtilities.tsx'
 import { skyTheme } from './shell/theme.ts'
+import { UpdateToast } from './shell/UpdateToast.tsx'
 import { useNarrowLayout } from './shell/useNarrowLayout.ts'
 import { useSidebarShortcuts } from './shell/useSidebarShortcuts.ts'
 import { StreaksMain } from './streaks/streaks.tsx'
@@ -138,6 +139,8 @@ function useRoute(): [{ path: string; search: string }, (to: string, replace?: b
  */
 function Canvas() {
   const [{ path, search }, go] = useRoute()
+  const status = useServiceStatus()
+  const update = status?.update
   const narrow = useNarrowLayout()
   // Both layouts use the same More menu. The phone also has a days sheet.
   const [more, setMore] = useState(false)
@@ -633,7 +636,7 @@ function Canvas() {
       brand={brand}
       notices={
         <>
-          <RestartPending />
+          <RestartPending status={status} />
           <ImportsWaiting jobs={waitingImports} onOpen={openImport} />
         </>
       }
@@ -645,10 +648,11 @@ function Canvas() {
 
   return (
     <div className="sky-app" onClick={onLinkClick} {...drop.handlers}>
+      {update?.phase === 'updated' && <UpdateToast key={update.id} id={update.id} navigate={navigate} />}
       <nav className="sky-side">
         <div className="sky-side-scroll">
           <div className="sky-side-top">{brand}</div>
-          <RestartPending />
+          <RestartPending status={status} />
           <ImportsWaiting jobs={waitingImports} onOpen={openImport} />
           {explorerFile !== null ? (
             <>

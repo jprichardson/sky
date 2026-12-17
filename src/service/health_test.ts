@@ -45,7 +45,7 @@ test('Health reports update failures independently of sidebar acknowledgement', 
         503,
         { status: 'degraded', issues: [issue], restart: null },
         200,
-        { status: 'success', data: { pending: null, holding: [], update: { phase: 'failed', message } } },
+        { status: 'success', data: { pending: null, holding: [], update: { id: saved.id, phase: 'failed', message } } },
       ],
     })
 

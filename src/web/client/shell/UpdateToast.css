@@ -1,0 +1,58 @@
+.sky-update-toast {
+  --gutter: var(--sky-space-5);
+  position: fixed;
+  top: calc(env(safe-area-inset-top, 0px) + var(--gutter));
+  right: calc(env(safe-area-inset-right, 0px) + var(--gutter));
+  z-index: 300;
+  display: flex;
+  align-items: center;
+  gap: var(--sky-space-3);
+  box-sizing: border-box;
+  width: max-content;
+  max-width: calc(100% - 2 * var(--gutter) - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px));
+  padding: 14px 12px 14px 16px;
+  background: var(--sky-card);
+  border: 1px solid var(--sky-border-soft);
+  border-radius: var(--mantine-radius-lg);
+  box-shadow: var(--mantine-shadow-lg);
+  color: var(--sky-text);
+  line-height: 1.35;
+}
+
+.sky-update-check {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  color: var(--sky-green);
+  background: color-mix(in srgb, currentColor 12%, transparent);
+}
+
+.sky-update-toast strong {
+  display: block;
+  font-size: 17px;
+  font-weight: 600;
+}
+
+.sky-update-toast a {
+  font-size: 15px;
+  color: var(--sky-accent);
+  text-decoration: none;
+}
+
+.sky-update-toast a:hover {
+  text-decoration: underline;
+}
+
+.sky-update-toast button {
+  margin-left: var(--sky-space-2);
+  color: var(--sky-text-2);
+}
+
+@media (max-width: 900px) {
+  .sky-update-toast {
+    --gutter: var(--sky-space-3);
+  }
+}

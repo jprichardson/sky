@@ -12,6 +12,7 @@ import { report } from '#lib/upgrade/status.ts'
 import { env } from '#shared/sys/mod.ts'
 import { assert, test } from '#test'
 import { Instant } from '#universal/dates/nbdt/mod.ts'
+import { serviceStatusRoutes } from '../health.ts'
 import { createTestHttpApp } from './httpTestHelpers.ts'
 import { launchSharedBrowser, maybeScreenshot } from './httpWysiwygE2eTestHelpers.ts'
 import { createAboutMeRoutes } from './settings/aboutMe.ts'
@@ -86,6 +87,13 @@ test(
     }
     let buildChecks = 0
     const app = new Hono()
+    const status = serviceStatusRoutes({
+      install,
+      reload: () => ({ pending: null, holding: [] }),
+      slackIssues: async () => [],
+      beeperNotice: () => null,
+    }).get('/service/status')!
+    app.get('/service/status', (c) => status(c.req.raw))
     app.route('/settings/_api/about-me', createAboutMeRoutes(host))
     app.route('/settings/_api/updates', createUpdateRoutes(install, false))
     app.post('/settings/_api/build', (c) => {
@@ -329,6 +337,7 @@ test(
       await page.clock.fastForward(15100)
       await about.getByText('Running', { exact: true }).waitFor()
       await about.getByText('1 commit ahead of origin/main').waitFor()
+      await sidebar.getByText('Update needs attention').waitFor({ state: 'attached' })
       assert({
         given: 'a change of installed HEAD followed by a service restart',
         should: 'refresh once per change, reconnect and preserve the open plan and history',
@@ -417,6 +426,78 @@ test(
           [true, true, false].map((enabled) => ({ email, enabled })),
           [],
         ],
+      })
+
+      // An overnight success is transient in the shell and stays available in About Sky.
+      const message = 'Verified the new build.'
+      await report(install, 'updated', message, 'c'.repeat(40))
+      await page.goto(`${base}/settings`)
+      const toast = page.locator('.sky-update-toast')
+      const waitForToast = () =>
+        page.waitForFunction(() => {
+          const el = document.querySelector('.sky-update-toast')
+          return el && getComputedStyle(el).opacity === '1'
+        })
+      await waitForToast()
+      await page.clock.fastForward(8000)
+      await maybeScreenshot(page, 'update-desktop.png', { envVar: 'SKY_SETTINGS_SCREENSHOTS', animations: 'disabled' })
+      const inTopRight = () =>
+        toast.evaluate((el) => {
+          const { top, left, right } = el.getBoundingClientRect()
+          const inset = window.innerWidth - right
+          return (
+            getComputedStyle(el).position === 'fixed' && left >= 0 && top >= 0 && top <= 32 && inset >= 0 && inset <= 32
+          )
+        })
+      const desktop = await inTopRight()
+      const copies = await page.getByText('Sky updated', { exact: true }).count()
+      await page.clock.fastForward(2500)
+      await toast.waitFor({ state: 'detached', timeout: 2000 })
+      await page.reload()
+      await page.getByRole('heading', { name: 'Appearance', exact: true }).waitFor()
+      const poll = page.waitForResponse('**/service/status')
+      await page.clock.fastForward(5100)
+      await poll
+      assert({
+        given: 'one successful update across service polls and a page reload',
+        should: 'show a single top-right notice for about ten seconds and keep it dismissed',
+        actual: [desktop, copies, await toast.count()],
+        expected: [true, 1, 0],
+      })
+
+      // A tab left open in the background should still show the result when the person returns.
+      await page.evaluate(() => Object.defineProperty(document, 'hidden', { configurable: true, value: true }))
+      await report(install, 'updated', message, 'd'.repeat(40))
+      const backgroundPoll = page.waitForResponse('**/service/status')
+      await page.clock.fastForward(5100)
+      await backgroundPoll
+      await page.clock.fastForward(11000)
+      await page.evaluate(() => {
+        Reflect.deleteProperty(document, 'hidden')
+        document.dispatchEvent(new Event('visibilitychange'))
+      })
+      await toast.getByRole('button', { name: 'Dismiss update notification' }).click({ timeout: 3000 })
+      await toast.waitFor({ state: 'detached', timeout: 2000 })
+
+      await page.getByText('Light', { exact: true }).click()
+      await page.locator('html[data-mantine-color-scheme="light"]').waitFor()
+      await page.setViewportSize({ width: 390, height: 844 })
+      await report(install, 'updated', message, 'e'.repeat(40))
+      await page.clock.fastForward(5100)
+      await waitForToast()
+      await maybeScreenshot(page, 'update-phone.png', { envVar: 'SKY_SETTINGS_SCREENSHOTS', animations: 'disabled' })
+      const phone = await inTopRight()
+      await bar.getByRole('button', { name: 'More', exact: true }).click()
+      await more.waitFor()
+      const phoneCopies = await page.getByText('Sky updated', { exact: true }).count()
+      await toast.getByRole('link', { name: 'View update' }).click()
+      await about.getByText(message, { exact: true }).waitFor()
+      await toast.waitFor({ state: 'detached' })
+      assert({
+        given: 'a new update with the same message on a phone with More open',
+        should: 'show one overlay, then open its details in About Sky',
+        actual: [phone, phoneCopies, await page.title(), errors],
+        expected: [true, 1, 'sky · About Sky', []],
       })
     } finally {
       await browser?.close()

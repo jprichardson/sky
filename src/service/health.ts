@@ -46,7 +46,7 @@ export function serviceStatusRoutes(host: ServiceStatusHost) {
     return Response.json(
       jsend.success({
         ...host.reload(),
-        ...(update ? { update: { phase: update.phase, message: update.message } } : {}),
+        ...(update ? { update: { id: update.id, phase: update.phase, message: update.message } } : {}),
         ...(issue
           ? {
               slack: {

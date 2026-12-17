@@ -10,7 +10,7 @@ import { Button } from '@mantine/core'
 import { useEffect, useState } from 'react'
 
 interface Status {
-  update?: { phase: string; message: string }
+  update?: { id: string; phase: string; message: string }
   pending: { since: number; reasons: string[]; files: string[] } | null
   holding: string[]
   slack?: { message: string; count: number; workspace?: string; reason?: string }
@@ -41,7 +41,8 @@ export function useServiceStatus(): Status | null {
           if (!response.ok) return setStatus(null)
           const body = (await response.json()) as { data?: Status }
           const next = body.data ?? null
-          setStatus(next)
+          // One poll serves the whole shell. Unchanged replies should not rerender the active page.
+          setStatus((previous) => (JSON.stringify(previous) === JSON.stringify(next) ? previous : next))
           const hasMiHold = Boolean(next?.holding?.includes(MI_HOLD_LABEL))
           if (hasMiHold || hadMiHold) window.dispatchEvent(new CustomEvent(MI_SERVICE_ACTIVITY_EVENT))
           hadMiHold = hasMiHold
@@ -59,8 +60,7 @@ export function useServiceStatus(): Status | null {
 }
 
 /** Show the current wait beside an explicit action to restart now. */
-export function RestartPending() {
-  const status = useServiceStatus()
+export function RestartPending({ status }: { status: Status | null }) {
   const [restarting, setRestarting] = useState(false)
   const [error, setError] = useState<string | null>(null)
   useEffect(() => {
@@ -82,20 +82,17 @@ export function RestartPending() {
     }
   }
 
-  if (!status?.pending && !status?.slack && !status?.beeper && !status?.update) return null
+  const update = status?.update?.phase === 'updated' ? undefined : status?.update
+  if (!status?.pending && !status?.slack && !status?.beeper && !update) return null
   const waitingOn = [...new Set(status?.holding ?? [])].map((label) => ACTIVITY_LABELS[label] ?? label).join(', ')
   return (
     <>
-      {status?.update && (
+      {update && (
         <div className="sky-restart" role="status">
           <div className="sky-restart-label">
-            {status.update.phase === 'updated'
-              ? 'Sky updated'
-              : status.update.phase === 'restored'
-                ? 'Sky restored'
-                : 'Update needs attention'}
+            {update.phase === 'restored' ? 'Sky restored' : 'Update needs attention'}
           </div>
-          <div className="sky-restart-waiting">{status.update.message}</div>
+          <div className="sky-restart-waiting">{update.message}</div>
           <a href="/settings/about">View update</a>
         </div>
       )}
