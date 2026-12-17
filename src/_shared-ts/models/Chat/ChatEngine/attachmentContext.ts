@@ -7,8 +7,13 @@ interface Attachment {
   file: LanguageModelV4FilePart
   source: string
   earlier: boolean
+  currentTurn: boolean
   bytes: number
 }
+
+// Small uploads and explicitly requested originals can stay side by side
+// while the model uses tools. Always reserve room for fresh files first.
+const IMAGE_REPLAY_BYTES = 4 * 1024 * 1024
 
 /** Visit only input files; generated files, reasoning and tool receipts stay intact. */
 function mapFiles(
@@ -18,9 +23,11 @@ function mapFiles(
     key: string,
     header: string,
     earlier: boolean,
+    currentTurn: boolean,
   ) => LanguageModelV4FilePart | { type: 'text'; text: string },
 ): LanguageModelV4Prompt {
   let user = -1
+  const lastUser = prompt.findLastIndex((message) => message.role === 'user')
   const lastAssistant = prompt.findLastIndex((message) => {
     if (message.role !== 'assistant' || message.providerOptions?.sky?.hostNotice === true) return false
     // Legacy recovery snapshots stored the host's failure notice as assistant
@@ -48,7 +55,9 @@ function mapFiles(
         ...message,
         content: message.content.map((part, partIndex) => {
           if (part.type === 'text') header = part.text
-          return part.type === 'file' ? visit(part, `user:${user}:${partIndex}`, header, earlier) : part
+          return part.type === 'file'
+            ? visit(part, `user:${user}:${partIndex}`, header, earlier, index >= lastUser)
+            : part
         }),
       }
     }
@@ -65,7 +74,7 @@ function mapFiles(
             value: part.output.value.map((content, contentIndex) => {
               if (content.type === 'text') header = content.text
               return content.type === 'file'
-                ? visit(content, `tool:${part.toolCallId}:${contentIndex}`, header, earlier)
+                ? visit(content, `tool:${part.toolCallId}:${contentIndex}`, header, earlier, index >= lastUser)
                 : content
             }),
           },
@@ -90,19 +99,40 @@ function inlineBytes(file: LanguageModelV4FilePart): number {
 
 function attachments(prompt: LanguageModelV4Prompt): Attachment[] {
   const found: Attachment[] = []
-  mapFiles(prompt, (file, key, header, earlier) => {
+  mapFiles(prompt, (file, key, header, earlier, currentTurn) => {
     const bytes = inlineBytes(file)
     const source = sourcePath(file, header)
-    if (bytes && source) found.push({ key, file, source, earlier, bytes })
+    if (bytes && source) found.push({ key, file, source, earlier, currentTurn, bytes })
     return file
   })
   return found
 }
 
-function identity({ file, source }: Attachment): string {
+function contentKey({ file, source }: Attachment): string {
   if (file.data.type !== 'data') return source
   const bytes = typeof file.data.data === 'string' ? Buffer.from(file.data.data, 'base64') : file.data.data
-  return `${source}:${file.mediaType}:${createHash('sha256').update(bytes).digest('hex')}`
+  return `${file.mediaType}:${createHash('sha256').update(bytes).digest('hex')}`
+}
+
+const identity = (item: Attachment) => `${item.source}:${contentKey(item)}`
+
+function recentImages(files: Attachment[], pending: Set<string>) {
+  let room = IMAGE_REPLAY_BYTES
+  const seen = new Set<string>()
+  const keep = new Set<string>()
+  for (const item of files.toReversed()) {
+    if (!item.currentTurn || pending.has(item.key) || !item.file.mediaType.startsWith('image/')) continue
+    if (item.bytes > room) {
+      if (!item.earlier) break
+      continue
+    }
+    const hash = contentKey(item)
+    if (seen.has(hash)) continue
+    seen.add(hash)
+    room -= item.bytes
+    if (item.earlier) keep.add(item.key)
+  }
+  return keep
 }
 
 /**
@@ -112,6 +142,7 @@ function identity({ file, source }: Attachment): string {
  */
 export class AttachmentContext {
   private readonly state: { deferredAttachments?: string[] }
+  private replayImages = true
 
   constructor(state: { deferredAttachments?: string[] } = {}) {
     this.state = state
@@ -119,19 +150,20 @@ export class AttachmentContext {
 
   prepare(prompt: LanguageModelV4Prompt): { prompt: LanguageModelV4Prompt; referenced: number; deferred: number } {
     const pending = new Set(this.state.deferredAttachments)
+    const files = attachments(prompt)
     // A deferred batch member stays explicitly pending across turns/restarts.
     // A later individual read can satisfy it without retaining duplicate bytes.
     if (pending.size) {
-      const files = attachments(prompt)
       const inspected = new Set(files.filter((file) => file.earlier && !pending.has(file.key)).map(identity))
       for (const file of files) if (pending.has(file.key) && inspected.has(identity(file))) pending.delete(file.key)
     }
     if (this.state.deferredAttachments) this.state.deferredAttachments = [...pending]
+    const keep = this.replayImages ? recentImages(files, pending) : new Set<string>()
     let referenced = 0
     let deferred = 0
     const prepared = mapFiles(prompt, (file, key, header, earlier) => {
       const source = sourcePath(file, header)
-      if (!source || !inlineBytes(file) || (!earlier && !pending.has(key))) return file
+      if (!source || !inlineBytes(file) || keep.has(key) || (!earlier && !pending.has(key))) return file
       const postponed = pending.has(key)
       if (postponed) deferred++
       else referenced++
@@ -145,6 +177,13 @@ export class AttachmentContext {
       }
     })
     return { prompt: prepared, referenced, deferred }
+  }
+
+  /** Drop optional replays before clearing text or deferring an uninspected file. */
+  releaseEarlierImages(prompt: LanguageModelV4Prompt): boolean {
+    if (!this.replayImages || !attachments(prompt).some((item) => item.earlier)) return false
+    this.replayImages = false
+    return true
   }
 
   /** Defer oldest batch members first, always retaining the newest file for inspection. */

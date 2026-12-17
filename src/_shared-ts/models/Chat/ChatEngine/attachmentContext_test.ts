@@ -10,6 +10,52 @@ const file = (name: string, bytes = 3000): LanguageModelV4FilePart => ({
   providerOptions: { sky: { sourcePath: `/mock/Downloaded/${name}`, attachmentPath: `/mock/Archive/${name}` } },
 })
 
+test('current screenshots stay together until a new turn or request pressure, with no duplicate replays', () => {
+  const image = (name: string, size: number) => ({ ...file(name, size), mediaType: 'image/png' })
+  const original = image('Atlas.png', 3000)
+  const update = image('Update.png', 4000)
+  const prompt: LanguageModelV4Prompt = [
+    { role: 'user', content: [original] },
+    { role: 'assistant', content: [{ type: 'tool-call', toolName: 'read_image', toolCallId: 'images', input: {} }] },
+    {
+      role: 'tool',
+      content: [
+        {
+          type: 'tool-result',
+          toolName: 'read_image',
+          toolCallId: 'images',
+          output: { type: 'content', value: [update] },
+        },
+      ],
+    },
+  ]
+  const working = new AttachmentContext()
+  const both = working.prepare(prompt)
+  const after: LanguageModelV4Prompt = [
+    ...prompt,
+    { role: 'assistant', content: [{ type: 'text', text: 'Two screenshots.' }] },
+  ]
+  const followUp = working.prepare([...after, { role: 'user', content: [{ type: 'text', text: 'What changed?' }] }])
+  const duplicate = working.prepare([{ role: 'user', content: [original, image('Copy.png', 3000)] }, ...after.slice(1)])
+  const released = working.releaseEarlierImages(both.prompt)
+  const smaller = working.prepare(prompt)
+  assert({
+    given: 'an uploaded image and a second original from a tool in the same turn',
+    should: 'retain both, collapse repeated bytes and release older pixels before deferring fresh files',
+    actual: [
+      working.remaining(both.prompt),
+      working.remaining(duplicate.prompt),
+      followUp.referenced,
+      JSON.stringify(followUp.prompt).includes('read_image'),
+      released,
+      working.remaining(smaller.prompt),
+      smaller.deferred,
+      working.releaseEarlierImages(smaller.prompt),
+    ],
+    expected: [['Atlas.png', 'Update.png'], ['Copy.png', 'Update.png'], 2, true, true, ['Update.png'], 0, false],
+  })
+})
+
 test('old native attachments become reopenable references, preserving findings, receipts and original bytes', () => {
   const first = file('Atlas.pdf')
   const latest = file('New.pdf')

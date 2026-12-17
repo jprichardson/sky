@@ -300,7 +300,8 @@ export function requestBudgetMiddleware(options: {
         if (body) {
           if (
             attempt < MAX_FIT_ATTEMPTS &&
-            (attachments.reduce(fitted.prompt, Math.max(1, body.bytes - body.limit * 0.95)) ||
+            (attachments.releaseEarlierImages(fitted.prompt) ||
+              attachments.reduce(fitted.prompt, Math.max(1, body.bytes - body.limit * 0.95)) ||
               reduce(fitted, { tokens: body.bytes, limit: body.limit }))
           ) {
             options.onAdjustment({ ...adjustment })
@@ -314,6 +315,7 @@ export function requestBudgetMiddleware(options: {
         const failure = overflow(error, params.maxOutputTokens)
         if (!failure) throw error
         window = failure.window ?? window
+        if (attempt < MAX_FIT_ATTEMPTS && attachments.releaseEarlierImages(fitted.prompt)) continue
         if (attempt >= MAX_FIT_ATTEMPTS || !reduce(fitted, failure)) {
           // Headroom is a target, not a reason to reject otherwise valid user input.
           if (reserveHeadroom) {
