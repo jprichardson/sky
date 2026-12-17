@@ -1,7 +1,7 @@
 // Notebook Date Time (nbdt) module
 // Domain-specific date/time handling for the Notebook system
 
-export { instantNow } from './instantNow.ts'
+export { epochMillisecondsNow, instantNow } from './instantNow.ts'
 export { default as Instant } from './Instant/mod.ts'
 export { calendarDayStart, calendarInstant, calendarInterval, calendarLocal, calendarNow } from './calendar.ts'
 

@@ -1,5 +1,24 @@
 import { assert, test } from '#test'
+import { Instant, instantNow } from '#universal/dates/nbdt/mod.ts'
 import { observeTools, ToolProgress, type ToolExecutionEvent } from './toolExecution.ts'
+
+test('elapsed times use the actual start and finish of each streamed and local tool', async () => {
+  const times: number[] = []
+  const record = (event: ToolExecutionEvent) => times.push('started' in event ? event.started : event.finished)
+  const progress = new ToolProgress(record)
+  const tools = observeTools({ quiet: { execute: async () => 'Ready.' } }, record)
+  const before = Instant.from(instantNow()).epochMilliseconds
+  progress.start('one', 'lookup', 'running')
+  progress.end('one', 'lookup', { output: 'Ready.' })
+  await tools.quiet.execute()
+  const after = Instant.from(instantNow()).epochMilliseconds
+  assert({
+    given: 'two quick calls that start and finish within a measured interval',
+    should: 'keep all four timestamps within that interval, including seconds and milliseconds',
+    actual: times.map((time) => time >= before && time <= after),
+    expected: [true, true, true, true],
+  })
+})
 
 test('A quiet tool reports its inputs before completion and returns its exact result', async () => {
   const events: ToolExecutionEvent[] = []

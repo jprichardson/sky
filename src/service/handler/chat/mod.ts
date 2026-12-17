@@ -57,7 +57,7 @@ import {
   type EffortOverride,
 } from '#universal/ai/effort.ts'
 import { prettyModel } from '#universal/ai/modelName.ts'
-import { type PlainDateTime, ZonedDateTime } from '#universal/dates/nbdt/mod.ts'
+import { epochMillisecondsNow, type PlainDateTime } from '#universal/dates/nbdt/mod.ts'
 import { hold } from '../../activity.ts'
 import { explorerHref } from '../explorer/mod.ts'
 import { profileLabel, PROVIDER_LABEL } from '../settings/mod.ts'
@@ -528,17 +528,17 @@ function recordToolOutput(thread: Thread, event: ToolOutputEvent): WireEvent | n
       )
       if (record) {
         record.status = null
-        record.started = Date.now()
+        record.started = epochMillisecondsNow()
         return { type: 'tool-started', run: record }
       }
-      const run: ToolRun = { tool: event.tool, at, started: Date.now(), lines: [], status: null }
+      const run: ToolRun = { tool: event.tool, at, started: epochMillisecondsNow(), lines: [], status: null }
       thread.runs.push(run)
       return { type: 'tool-started', run }
     }
     case 'tool-line': {
       let run = open
       if (!run) {
-        run = { tool: event.tool, at, started: Date.now(), lines: [], status: null }
+        run = { tool: event.tool, at, started: epochMillisecondsNow(), lines: [], status: null }
         thread.runs.push(run)
         thread.sink?.({ type: 'tool-started', run })
       }
@@ -551,7 +551,7 @@ function recordToolOutput(thread: Thread, event: ToolOutputEvent): WireEvent | n
       // Command activity can finish before its enclosing tool returns. The engine owns that lifecycle.
       if (open.callId) return null
       open.status = event.status
-      open.finished = Date.now()
+      open.finished = epochMillisecondsNow()
       return { type: 'tool-finished', tool: open.tool, at: open.at, status: event.status, finished: open.finished }
     }
     case 'tool-summary': {
@@ -595,7 +595,7 @@ function recordToolCall(
   thread.runs.push({
     tool,
     at,
-    started: new ZonedDateTime().epochMilliseconds,
+    started: epochMillisecondsNow(),
     lines: [],
     status: 'success',
     subject,
@@ -1474,7 +1474,7 @@ export function createChatRoutes(
             for (const run of thread.runs.slice(turnRuns)) {
               if (run.status !== null) continue
               run.status = turn.error || turn.stopped ? 'error' : 'success'
-              run.finished = new ZonedDateTime().epochMilliseconds
+              run.finished = epochMillisecondsNow()
             }
             thread.state = turn.error ? 'failed' : 'done'
             if (turn.error) thread.partial = turn.error
@@ -2143,7 +2143,7 @@ export function createChatRoutes(
             toolCallId: run.callId,
             toolName: run.tool,
             error: 'The chat was closed before this finished.',
-            finished: new ZonedDateTime().epochMilliseconds,
+            finished: epochMillisecondsNow(),
           })
     const priorStates = new Map(participants.map((participant) => [participant, participant.state]))
     for (const participant of participants) {
@@ -2322,7 +2322,7 @@ export function createChatRoutes(
         toolName: result.tool,
         output: result.output,
         ...(result.error ? { error: result.error } : {}),
-        finished: new ZonedDateTime().epochMilliseconds,
+        finished: epochMillisecondsNow(),
       })
       if (result.context) thread.session.queueContext(result.context)
       await thread.session.snapshot()

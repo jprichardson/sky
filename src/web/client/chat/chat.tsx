@@ -33,7 +33,7 @@ import { sourceReference, splitSources } from '#universal/ai/sources.ts'
 import type { TokenUsage } from '#universal/ai/tokenUsage.ts'
 import { toolDisplayName } from '#universal/ai/toolDisplay.ts'
 import { turnLimitOf, turnLimitText, type TurnLimit } from '#universal/ai/turnLimit.ts'
-import { ZonedDateTime } from '#universal/dates/nbdt/mod.ts'
+import { epochMillisecondsNow } from '#universal/dates/nbdt/mod.ts'
 import type { BranchPoint } from '../../../service/handler/chat/branchPoint.ts'
 import type { ToolFilePath } from '../../../service/handler/chat/toolFilePath.ts'
 import type { UnwindBlocker } from '../../../service/handler/chat/unwind.ts'
@@ -598,7 +598,7 @@ function reduce(state: ThreadState, action: Action): ThreadState {
       const chip: Run = {
         tool: action.name,
         at,
-        started: new ZonedDateTime().epochMilliseconds,
+        started: epochMillisecondsNow(),
         lines: [],
         status: 'success',
         subject,
@@ -635,7 +635,13 @@ function reduce(state: ThreadState, action: Action): ThreadState {
     case 'run-line': {
       const i = state.runs.findLastIndex((r) => r.tool === action.tool && r.at === action.at)
       if (i < 0) {
-        const run: Run = { tool: action.tool, at: action.at, started: Date.now(), lines: [action.text], status: null }
+        const run: Run = {
+          tool: action.tool,
+          at: action.at,
+          started: epochMillisecondsNow(),
+          lines: [action.text],
+          status: null,
+        }
         return { ...state, runs: [...state.runs, run] }
       }
       return { ...state, runs: state.runs.map((r, k) => (k === i ? { ...r, lines: [...r.lines, action.text] } : r)) }
@@ -666,7 +672,9 @@ function reduce(state: ThreadState, action: Action): ThreadState {
         // A run of this turn still open when it ends never reported its end — the turn did. An earlier one
         // still open (research a voice call left running) is not this turn's to end.
         runs: state.runs.map((r) =>
-          r.status === null && r.at >= state.turns.length - 1 ? { ...r, status: 'success', finished: Date.now() } : r,
+          r.status === null && r.at >= state.turns.length - 1
+            ? { ...r, status: 'success', finished: epochMillisecondsNow() }
+            : r,
         ),
         turns: withReply(state.turns, (r) => ({
           ...r,
@@ -1328,7 +1336,7 @@ export function useChat(id: string) {
                 tool: d.tool as string,
                 at: d.at as number,
                 status: d.status as Run['status'],
-                finished: (d.finished as number | undefined) ?? Date.now(),
+                finished: (d.finished as number | undefined) ?? epochMillisecondsNow(),
               })
               break
             case 'tool-summary':
@@ -1686,11 +1694,11 @@ function followSummaries(id: string, dispatch: (action: Action) => void, attempt
 
 /** Seconds since a moment, ticking once a second while `active`. */
 function useElapsed(since: number, active: boolean): number {
-  const [now, setNow] = useState(() => Date.now())
+  const [now, setNow] = useState(() => epochMillisecondsNow())
   useEffect(() => {
     if (!active) return
-    setNow(Date.now())
-    const timer = setInterval(() => setNow(Date.now()), 1000)
+    setNow(epochMillisecondsNow())
+    const timer = setInterval(() => setNow(epochMillisecondsNow()), 1000)
     return () => clearInterval(timer)
   }, [active])
   return Math.max(0, Math.floor((now - since) / 1000))

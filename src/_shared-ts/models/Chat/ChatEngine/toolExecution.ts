@@ -1,5 +1,5 @@
 import type { TextStreamPart, ToolSet } from 'ai'
-import { ZonedDateTime } from '#universal/dates/nbdt/mod.ts'
+import { epochMillisecondsNow } from '#universal/dates/nbdt/mod.ts'
 
 export type ToolExecutionEvent =
   | {
@@ -69,7 +69,7 @@ export class ToolProgress {
       toolName,
       phase,
       input,
-      started: new ZonedDateTime().epochMilliseconds,
+      started: epochMillisecondsNow(),
     })
   }
 
@@ -79,7 +79,7 @@ export class ToolProgress {
       toolCallId,
       toolName,
       ...result,
-      finished: new ZonedDateTime().epochMilliseconds,
+      finished: epochMillisecondsNow(),
     })
   }
 
@@ -113,7 +113,7 @@ export function observeTools<T extends Record<string, Executable>>(
             toolName,
             toolCallId,
             error,
-            finished: new ZonedDateTime().epochMilliseconds,
+            finished: epochMillisecondsNow(),
           })
           return { success: false, error }
         }
@@ -123,7 +123,7 @@ export function observeTools<T extends Record<string, Executable>>(
           toolName,
           toolCallId,
           input,
-          started: new ZonedDateTime().epochMilliseconds,
+          started: epochMillisecondsNow(),
         })
         try {
           const output = await execute(input, ...rest)
@@ -132,7 +132,7 @@ export function observeTools<T extends Record<string, Executable>>(
             toolName,
             toolCallId,
             output,
-            finished: new ZonedDateTime().epochMilliseconds,
+            finished: epochMillisecondsNow(),
           })
           return output
         } catch (error) {
@@ -141,7 +141,7 @@ export function observeTools<T extends Record<string, Executable>>(
             toolName,
             toolCallId,
             error: error instanceof Error ? error.message : String(error),
-            finished: new ZonedDateTime().epochMilliseconds,
+            finished: epochMillisecondsNow(),
           })
           throw error
         }
