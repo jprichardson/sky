@@ -28,7 +28,7 @@ import {
   assetBody,
   getThemeAsset,
   OFFLINE_WORKER,
-  renderAppHtml,
+  renderAppHtml as renderShell,
 } from '../../web/bundle.ts'
 import { API_HEADER, API_VERSION, BUILD_HEADER, SUPPORTED_QUEUES } from '../../web/protocol.ts'
 import { parseDocumentPageRequests, readDocumentPages } from '../context/document.ts'
@@ -173,6 +173,7 @@ export interface HttpHandlerOptions {
  * Create a Hono app with all service routes.
  */
 export function createHttpApp(options: HttpHandlerOptions): Hono {
+  const renderAppHtml = (title: string) => renderShell(title, options.agents?.identity())
   const {
     store,
     yoga,

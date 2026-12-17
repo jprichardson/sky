@@ -16,6 +16,23 @@ Subsequent edits in the guest's **Settings → About me** belong to that Sky.
 The brief describes the role and success criteria. It grants no credentials and enforces no action policy.
 Configure dedicated accounts inside the guest before trying the [press release workflow](../../../../docs/todo/roles-and-agents.md#first-trial-in-smolvm).
 
+## Agent mode
+
+The optional `agent` object in the installation's `~/.sky/config.jsonc` identifies the notebook in the sidebar and
+the phone's More menu. It is independent of headless operation, update settings and permission to act.
+Only the name and role are required.
+
+```json
+{
+  "agent": { "name": "Atlas", "role": "Press relations" }
+}
+```
+
+On setup and subsequent starts the host supplies those two fields from the registration and copies its optional
+`portrait.png` to the guest's own `~/.sky/portrait.png`.
+The guest renders its local copy or the agent's initial. It never needs access to the host's registration directory.
+Click the identity to open **About me**. The Sky wordmark still opens **About Sky**.
+
 ## Ownership and recovery
 
 The normalized name reserves [three directories](../../../../docs/nbfs.md#agent-directories) under a creation lock.

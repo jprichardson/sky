@@ -4,7 +4,9 @@ import { Button, MantineProvider } from '@mantine/core'
 import { Fragment, type MouseEvent, useCallback, useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { isAttachmentNote } from '#commands/all/notes/lib/documentInput.ts'
+import type { NotebookAgent } from '#lib/agents/types.ts'
 import { PlainDate } from '#universal/dates/nbdt/mod.ts'
+import { AgentHeader } from './agents/AgentHeader.tsx'
 import { AgentsMain } from './agents/AgentsMain.tsx'
 import { type Kept, undoKeep } from './attachments/files.tsx'
 import {
@@ -99,6 +101,11 @@ import { WorkstreamsMain } from './workstreams/WorkstreamsMain.tsx'
  * request (see ../mod.ts). The path is the page — a day, a thread, an import,
  * a document in the explorer — and Canvas turns it into one.
  */
+
+const root = document.getElementById('root')!
+const agent: NotebookAgent | undefined = root.dataset.agent
+  ? JSON.parse(decodeURIComponent(root.dataset.agent))
+  : undefined
 
 function App() {
   return (
@@ -613,19 +620,44 @@ function Canvas() {
     navigate(url.pathname + url.search + url.hash)
   }
 
-  const brand = (
+  const wordmark = (
+    <a
+      className="sky-brand"
+      href={SETTINGS_PAGES.about.href}
+      aria-label={SETTINGS_PAGES.about.label}
+      title={SETTINGS_PAGES.about.label}
+      onClick={(event) => inPlace(event, () => navigate(SETTINGS_PAGES.about.href))}
+    >
+      sky
+    </a>
+  )
+  const openClock = () => navigate('/clock')
+  const brand = agent ? (
+    <AgentHeader agent={agent} navigate={navigate}>
+      {wordmark}
+    </AgentHeader>
+  ) : (
     <>
-      <a
-        className="sky-brand"
-        href={SETTINGS_PAGES.about.href}
-        aria-label={SETTINGS_PAGES.about.label}
-        title={SETTINGS_PAGES.about.label}
-        onClick={(event) => inPlace(event, () => navigate(SETTINGS_PAGES.about.href))}
-      >
-        sky
-      </a>
-      <ClockAmbient snap={clock} active={isClock} onOpen={() => navigate('/clock')} />
+      {wordmark}
+      <ClockAmbient snap={clock} active={isClock} onOpen={openClock} />
     </>
+  )
+  const backToDay = explorerFile !== null || settingsSection || isAutomations
+  const today = backToDay ? (
+    <button type="button" className="sky-thread" onClick={() => navigate('/')}>
+      <span>‹ Today</span>
+    </button>
+  ) : (
+    <button
+      type="button"
+      className="sky-thread sky-side-primary"
+      data-active={todayActive}
+      aria-current={todayActive ? 'page' : undefined}
+      onClick={() => navigate('/')}
+    >
+      <SidebarIcon name="today" />
+      <span>Today</span>
+    </button>
   )
   const morePanel = more && (
     <MorePanel
@@ -636,6 +668,7 @@ function Canvas() {
       brand={brand}
       notices={
         <>
+          {agent && <ClockAmbient placement="menu" snap={clock} active={isClock} onOpen={openClock} />}
           <RestartPending status={status} />
           <ImportsWaiting jobs={waitingImports} onOpen={openImport} />
         </>
@@ -654,27 +687,26 @@ function Canvas() {
           <div className="sky-side-top">{brand}</div>
           <RestartPending status={status} />
           <ImportsWaiting jobs={waitingImports} onOpen={openImport} />
+          {agent ? (
+            <div className="sky-agent-today">
+              {today}
+              <ClockAmbient placement="today" snap={clock} active={isClock} onOpen={openClock} />
+            </div>
+          ) : (
+            today
+          )}
           {explorerFile !== null ? (
             <>
-              <button type="button" className="sky-thread" onClick={() => navigate('/')}>
-                <span>‹ Today</span>
-              </button>
               <div className="sky-side-label">Explorer</div>
               <Tree file={explorerFile} onOpen={(file) => navigate(fileHref(file))} />
             </>
           ) : settingsSection ? (
             <>
-              <button type="button" className="sky-thread" onClick={() => navigate('/')}>
-                <span>‹ Today</span>
-              </button>
               <div className="sky-side-label">Settings</div>
               <SettingsNav section={settingsSection} navigate={navigate} />
             </>
           ) : isAutomations ? (
             <>
-              <button type="button" className="sky-thread" onClick={() => navigate('/')}>
-                <span>‹ Today</span>
-              </button>
               <div className="sky-side-label">Automations</div>
               <AutomationsSideNav
                 overviewActive={automationName === null && !isNewAutomation}
@@ -685,16 +717,6 @@ function Canvas() {
             </>
           ) : (
             <>
-              <button
-                type="button"
-                className="sky-thread sky-side-primary"
-                data-active={todayActive}
-                aria-current={todayActive ? 'page' : undefined}
-                onClick={() => navigate('/')}
-              >
-                <SidebarIcon name="today" />
-                <span>Today</span>
-              </button>
               {showDateNav && <DayNav {...dayNav} />}
               <button
                 type="button"
@@ -962,6 +984,7 @@ function Canvas() {
       </SearchWorkspace>
       {/* Below 900px the sidebar gives way to these: the bar, More, and the days a day's date opens. */}
       <BottomBar
+        agent={agent}
         active={barTab}
         searching={isSearch}
         todayDot={Boolean(thisWeek?.due)}
@@ -1019,5 +1042,5 @@ function Canvas() {
   )
 }
 
-createRoot(document.getElementById('root')!).render(<App />)
+createRoot(root).render(<App />)
 keepAppInReach()

@@ -1,6 +1,6 @@
 ---
 created: 2026-08-30
-updated: 2026-12-12
+updated: 2026-12-17
 ---
 
 # Clock — notebook time against the world's
@@ -13,8 +13,10 @@ Design notes for `src/service/handler/clock/` and the page it serves,
 **Schedule Meeting** opens the [scheduling page](../../meetings/docs/README.md) at `/schedule`.
 The clock converter and scheduling use separate inputs and service routes.
 
-The notebook clock sits beside "sky" at the top left of every page —
-one line normally, a second orange system line when the two diverge.
+In a personal notebook the clock sits below the Sky wordmark.
+In [agent mode](../../../../lib/agents/docs/README.md#agent-mode) it sits beside Today and in the phone's More menu.
+An orange system time appears when the notebook and system clocks diverge.
+When they agree but the browser is in a different local time, agent mode shows **Your time** for comparison.
 Clicking it opens `/clock`: an input on top, the pinned Notebook and UTC
 clocks under it, then a list of common regions.
 

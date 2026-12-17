@@ -294,19 +294,71 @@ export function ClockAmbient({
   snap,
   active,
   onOpen,
+  placement = 'brand',
 }: {
   snap: ClockSnapshot | null
   active: boolean
   onOpen: () => void
+  placement?: 'brand' | 'today' | 'menu'
 }) {
   useMinute()
   const hour12 = useHour12()
-  if (!snap) return null
+  if (!snap)
+    return placement === 'brand' ? null : (
+      <button type="button" className="sky-agent-clock" onClick={onOpen} aria-label="Open the clock">
+        Clock
+      </button>
+    )
   const at = new Date()
   const notebook = liveNotebook(snap, at)
   const system = partsIn(at, snap.system.timezone)
   const agree = !notebook.extended && snap.notebook.timezone === snap.system.timezone
   const sysTime = clockText(`${pad(system.h)}:${pad(system.mi)}`, hour12)
+  if (placement !== 'brand') {
+    const browser = partsIn(at, Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC')
+    const sameLocalTime = browser.h === system.h && browser.mi === system.mi && browser.d === system.d
+    const other = !agree ? 'System' : sameLocalTime ? null : 'Your time'
+    const otherZone = agree ? browser : system
+    const withDay = notebook.wd !== otherZone.wd || notebook.extended
+    const notebookTime = (withDay ? notebook.wd + ' ' : '') + clockText(notebook.time, hour12)
+    const otherTime =
+      (withDay ? otherZone.wd + ' ' : '') +
+      (agree ? clockText(`${pad(browser.h)}:${pad(browser.mi)}`, hour12) : sysTime)
+    return (
+      <>
+        <button
+          type="button"
+          className="sky-agent-clock"
+          data-placement={placement}
+          aria-current={active ? 'page' : undefined}
+          aria-label={'Open the clock, notebook time ' + notebookTime}
+          title={'Notebook time · ' + snap.notebook.timezone}
+          onClick={onOpen}
+        >
+          <svg
+            viewBox="0 0 24 24"
+            width="16"
+            height="16"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.8"
+            strokeLinecap="round"
+            aria-hidden="true"
+          >
+            <circle cx="12" cy="12" r="9" />
+            <path d="M12 7v5l4 2" />
+          </svg>
+          {placement === 'menu' && <span>Clock</span>}
+          {notebookTime}
+        </button>
+        {other && (
+          <button type="button" className="sky-agent-other-time" data-system={!agree} onClick={onOpen}>
+            <span>{other}</span> {otherTime}
+          </button>
+        )}
+      </>
+    )
+  }
   return (
     <button type="button" className="sky-ambient" data-active={active} onClick={onOpen} aria-label="Open the clock">
       <b>{clockText(notebook.time, hour12)}</b> {notebook.wd}

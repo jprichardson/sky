@@ -1,8 +1,8 @@
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import * as path from 'node:path'
 import { serve } from '@hono/node-server'
-import type { AgentsHost } from '#lib/agents/host.ts'
+import { createAgentsHost, type AgentsHost } from '#lib/agents/host.ts'
 import { agentKey, pressRelations, type AgentSummary } from '#lib/agents/types.ts'
 import { env } from '#shared/sys/mod.ts'
 import { assert, test } from '#test'
@@ -176,6 +176,116 @@ test(
           ['AI', true, true],
           ['AI', true, true],
         ],
+      })
+    } finally {
+      await browser?.close()
+      await new Promise<void>((resolve) => server.close(() => resolve()))
+      await rm(root, { recursive: true, force: true })
+    }
+  },
+)
+
+test(
+  {
+    name: 'Only an agent notebook identifies itself in the sidebar and phone menu',
+    ignore: env.get('SKY_BROWSER_TESTS') !== '1',
+    timeout: 60000,
+  },
+  async () => {
+    const root = await mkdtemp(path.join(tmpdir(), 'sky-agent-identity-'))
+    const config = path.join(root, 'config.jsonc')
+    const agents = createAgentsHost({
+      DIR_SKY_LOCAL: root,
+      agentRoots: () => {
+        throw new Error('This notebook has no managed agents')
+      },
+    })
+    const reading = { date: '2026-01-01', time: '09:00', timezone: 'UTC' }
+    const app = createTestHttpApp([path.join(root, 'time')], {
+      agents,
+      clock: {
+        now: () => ({ calendarDay: true, notebook: reading, system: reading }),
+        convert: async () => {
+          throw new Error('No conversion requested')
+        },
+      },
+      chat: {
+        createSession: async () => {
+          throw new Error('No chat fixture')
+        },
+        timeDir: path.join(root, 'time'),
+      },
+    })
+    const server = serve({ fetch: app.fetch, hostname: '127.0.0.1', port: 0 })
+    const addr = server.address()
+    if (!addr || typeof addr === 'string') throw new Error('No test address')
+    let browser
+    try {
+      browser = await launchSharedBrowser()
+      const page = await browser.newPage({ viewport: { width: 1320, height: 820 }, timezoneId: 'Asia/Tokyo' })
+      page.setDefaultTimeout(8000)
+      const errors: string[] = []
+      page.on('pageerror', (error) => errors.push(error.message))
+      const base = 'http://127.0.0.1:' + addr.port
+      await writeFile(config, JSON.stringify({ headless: true }))
+      await writeFile(path.join(root, 'portrait.png'), Buffer.from(PNG_1X1_BASE64, 'base64'))
+      await page.goto(base + '/clock')
+      const side = page.locator('.sky-side')
+      await side.locator('.sky-ambient').waitFor()
+      assert({
+        given: 'a headless personal notebook, even with an image in local storage',
+        should: 'keep the normal brand and clock and withhold the agent portrait',
+        actual: [
+          await side.locator('.sky-agent-header').count(),
+          (await page.request.get(base + '/agents/_api/_self/portrait')).status(),
+        ],
+        expected: [0, 404],
+      })
+      const role = 'Public relations & "editorial" <team>'
+      await writeFile(
+        config,
+        JSON.stringify({ headless: true, agent: { name: 'Atlas', role, extra: 'hidden-setting' } }),
+      )
+      await page.reload()
+      const profile = side.locator('.sky-agent-identity')
+      await profile.locator('img').evaluate((img) => (img as HTMLImageElement).decode())
+      await side.getByText('Your time').waitFor()
+      assert({
+        given: 'a configured identity and a browser in a different time zone',
+        should: 'show a local portrait and separate clock access beside Today without leaking other settings',
+        actual: [
+          await profile.locator('strong').textContent(),
+          await profile.locator('small').textContent(),
+          await profile.locator('.sky-agent-portrait-badge').textContent(),
+          await side.locator('.sky-agent-today .sky-agent-clock').isVisible(),
+          await side.locator('.sky-brand').getAttribute('href'),
+          (await page.content()).includes('hidden-setting'),
+        ],
+        expected: ['Atlas', role, 'AI', true, '/settings/about', false],
+      })
+      await profile.click()
+      await page.waitForFunction(() => document.title === 'sky · About me')
+      await side.locator('.sky-agent-clock').click()
+      await page.waitForFunction(() => document.title === 'sky · Clock')
+      await page.goBack()
+      await page.waitForFunction(() => document.title === 'sky · About me')
+      await page.goForward()
+      await page.waitForFunction(() => document.title === 'sky · Clock')
+      await page.setViewportSize({ width: 390, height: 844 })
+      await page.getByRole('button', { name: /More · Atlas/ }).click()
+      const menu = page.getByRole('dialog', { name: 'More' })
+      await menu.locator('.sky-agent-identity').waitFor()
+      assert({
+        given: 'the phone menu after navigating to About me and back to Clock',
+        should: 'show the same badged identity and a working clock destination',
+        actual: [
+          await menu.locator('.sky-agent-identity strong').textContent(),
+          await page.locator('.sky-bar .sky-agent-portrait-badge').textContent(),
+          await menu.locator('.sky-agent-clock').isVisible(),
+          await page.title(),
+          errors,
+        ],
+        expected: ['Atlas', 'AI', true, 'sky · Clock', []],
       })
     } finally {
       await browser?.close()

@@ -5,6 +5,7 @@ import * as path from 'node:path'
 import { promisify } from 'node:util'
 import { brotliCompress, constants as zlib, gzip } from 'node:zlib'
 import type { BunPlugin } from 'bun'
+import type { NotebookAgent } from '#lib/agents/types.ts'
 import { EXTENSIONS_DIR, listInstalled } from '#lib/extensions/installed.ts'
 import dirnameFilename from '#lib/util/dirnameFilename.ts'
 import { APP_MARKER } from './protocol.ts'
@@ -275,7 +276,9 @@ export async function getThemeAsset(name: string): Promise<ThemeAsset | undefine
   }
 }
 
-export function renderAppHtml(title: string): string {
+export function renderAppHtml(title: string, agent?: NotebookAgent): string {
+  // The first frame should identify the right notebook, even before the first service poll.
+  const identity = agent ? ` data-agent="${encodeURIComponent(JSON.stringify(agent))}"` : ''
   return `<!doctype html>
 <html lang="en" data-mantine-color-scheme="light">
   <head>
@@ -293,7 +296,7 @@ export function renderAppHtml(title: string): string {
     <link rel="stylesheet" href="/_assets/main.css" />
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root"${identity}></div>
     <script type="module" src="/_assets/main.js"></script>
   </body>
 </html>

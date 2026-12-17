@@ -38,6 +38,59 @@
   color: var(--mantine-color-orange-4);
 }
 
+.sky-agent-clock,
+.sky-agent-other-time {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  background: none;
+  border: none;
+  border-radius: 8px;
+  font: inherit;
+  font-size: 13.5px;
+  font-variant-numeric: tabular-nums;
+  color: var(--sky-text-2);
+  white-space: nowrap;
+  cursor: pointer;
+  padding: 5px 7px;
+  margin-right: 4px;
+  min-height: 32px;
+}
+.sky-agent-clock[data-placement='today'] svg {
+  opacity: 0;
+}
+.sky-agent-clock:is(:hover, :focus-visible, [aria-current='page']),
+.sky-agent-other-time:is(:hover, :focus-visible) {
+  background: var(--sky-accent-soft);
+  color: var(--sky-accent);
+}
+.sky-agent-clock:is(:hover, :focus-visible, [aria-current='page']) svg {
+  opacity: 1;
+}
+.sky-agent-other-time {
+  grid-column: 1 / -1;
+  justify-content: space-between;
+  margin: -4px 4px 5px 38px;
+  min-height: 26px;
+}
+.sky-agent-other-time[data-system='true'] {
+  color: var(--mantine-color-orange-8);
+}
+[data-mantine-color-scheme='dark'] .sky-agent-other-time[data-system='true'] {
+  color: var(--mantine-color-orange-4);
+}
+.sky-more-panel .sky-agent-clock {
+  width: 100%;
+  min-height: 44px;
+  gap: 12px;
+  padding-inline: 12px;
+}
+.sky-more-panel .sky-agent-clock span {
+  font-size: 17px;
+  color: var(--sky-text);
+  margin-right: auto;
+}
+
 /* the one input's caption */
 .sky-clock-hint {
   margin: 8px 2px 0;

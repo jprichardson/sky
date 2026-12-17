@@ -1,4 +1,6 @@
 import type { MouseEvent } from 'react'
+import type { NotebookAgent } from '#lib/agents/types.ts'
+import { AgentPortrait } from '../agents/AgentPortrait.tsx'
 import { inPlace } from './inPlace.ts'
 import { SidebarIcon } from './sidebarIcon.tsx'
 import './BottomBar.css'
@@ -10,6 +12,7 @@ export type BarTab = 'today' | 'future' | 'chat' | 'more'
  * with search on its own beside them. The stylesheet shows it only below 900px.
  */
 export function BottomBar({
+  agent,
   active,
   searching,
   todayDot,
@@ -20,6 +23,7 @@ export function BottomBar({
   onMore,
   onSearch,
 }: {
+  agent?: NotebookAgent
   active: BarTab | null
   /** The results page is open */
   searching: boolean
@@ -74,11 +78,12 @@ export function BottomBar({
           data-active={current('more')}
           aria-current={active === 'more' && !moreOpen ? 'page' : undefined}
           aria-haspopup="dialog"
+          aria-label={agent ? 'More · ' + agent.name + ', AI agent' : undefined}
           aria-expanded={moreOpen}
           aria-controls="sky-more-panel"
           onClick={onMore}
         >
-          <SidebarIcon name="more" />
+          {agent ? <AgentPortrait agent={agent} size={26} /> : <SidebarIcon name="more" />}
           <span>More</span>
           {moreDot && <span className="sky-bar-dot" aria-hidden="true" />}
         </button>
