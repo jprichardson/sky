@@ -396,7 +396,7 @@ test('full chats expose file management while browser file tools remain read-onl
       should: 'add file writing and folder operations only to full chat',
       actual: [Object.keys(full).sort(), Object.keys(browser)],
       expected: [
-        ['create_directory', 'find_downloads', 'list_directory', 'move_path', 'read_file', 'write_file'],
+        ['create_directory', 'find_downloads', 'list_directory', 'move_path', 'read_file', 'read_image', 'write_file'],
         ['read_file'],
       ],
     })

@@ -18,6 +18,7 @@ const reads = new Set([
   'web_fetch',
   'read_chat',
   'read_file',
+  'read_image',
   'google_email_read',
   'google_read',
   'google_calendar_events',

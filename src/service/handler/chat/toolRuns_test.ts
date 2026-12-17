@@ -1,7 +1,39 @@
 import type { ModelMessage } from 'ai'
+import { refusalMessage } from '#shared/models/Chat/ChatEngine/repetitionGuard.ts'
 import { assert, test } from '#test'
 import type { ToolRun } from './mod.ts'
 import { recordToolExecution, restoreToolRuns, toolRunsFromMessages } from './toolRuns.ts'
+
+test('a refused read is a failure during the turn and when restored from earlier versions', () => {
+  const error = refusalMessage('read_file')
+  const runs: ToolRun[] = []
+  const event = { toolName: 'read_file', toolCallId: 'third' }
+  const failed = recordToolExecution(runs, 1, {
+    ...event,
+    type: 'tool-execution-end',
+    finished: 100,
+    output: { success: false, error },
+  })
+  const legacy = restoreToolRuns([{ ...failed, status: 'success', output: error }])
+  const history = toolRunsFromMessages([
+    { role: 'assistant', content: [{ ...event, type: 'tool-call', input: { path: 'Atlas.png' } }] },
+    { role: 'tool', content: [{ ...event, type: 'tool-result', output: { type: 'json', value: error } }] },
+  ])
+  const batch = recordToolExecution(runs, 1, {
+    type: 'tool-execution-start',
+    toolName: 'read_image',
+    toolCallId: 'compare',
+    phase: 'running',
+    started: 200,
+    input: { images: [{ path: '/mock/Atlas.png' }, { path: '/mock/Update.png' }] },
+  })
+  assert({
+    given: 'a structured refusal, an old successful status with the same refusal, and an image comparison',
+    should: 'mark every refusal as failed and show the batch size and first image on the comparison',
+    actual: [failed.status, legacy?.[0]?.status, history[0]?.status, batch.subject],
+    expected: ['error', 'error', 'error', '2 images · Atlas.png'],
+  })
+})
 
 test('Concurrent calls of the same tool retain their own parameters, results, and failures', () => {
   const runs: ToolRun[] = []

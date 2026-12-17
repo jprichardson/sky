@@ -222,9 +222,11 @@ Read the [2026-11-28 note](2026-11-28-claude-clears-old-tool-results.md).
 Legacy snapshots require both the exact original user suffix and the retrieval
 log before adopting a source boundary. A quoted marker alone is never enough.
 
-`attachmentContext.ts` replaces earlier binary input parts with reopenable file
-references after a later assistant step exists; the source headers, recorded
-findings, tool receipts and original history remain. A reference never asserts
+`attachmentContext.ts` replaces earlier binary input parts with reopenable file references after a later assistant step.
+Small images from the current turn can stay together while the model calls other tools.
+On byte or token pressure these optional replays go first, before shortening text or deferring new files.
+The [image reader](../../../../commands/lib/chat/docs/README.md#reading-images) returns transcriptions as text.
+Source headers, recorded findings, tool receipts and original history remain. A reference never asserts
 inspection. New reads carry the archived copy's path so a subsequent file move
 does not break rereading. Legacy source headers are supported; bytes without a
 reopenable source are retained. A fresh batch that exceeds the body limit defers
@@ -314,6 +316,8 @@ tool for the turn. The same tool, the same input, the same result is a
 call that taught the model nothing: the second identical result carries a
 note, the third identical call is refused unrun with the reason in the
 model's terms, and three refusals end the loop through the closing step.
+Successful image transcriptions can be reopened from cache after compaction.
+Identical readings still count as a lack of progress for the research tracker.
 Inputs alone never count — a re-read after a write is normal — and a
 result that carries a clock never looks identical, so the guard fails
 quiet. The Google agent's mission tools sit behind the same guard

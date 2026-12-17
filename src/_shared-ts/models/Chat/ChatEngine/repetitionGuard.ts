@@ -14,6 +14,8 @@
  */
 
 export interface RepetitionGuardOptions {
+  /** Chat records tool failures as structured results. The Google agent consumes strings. */
+  structuredRefusals?: boolean
   /** Refusals in one turn before the guard asks the loop to stop. Default 3. */
   stopAfterRefusals?: number
   /** Called with the tool's name each time a call is refused — a progress line for the host. */
@@ -55,28 +57,24 @@ function annotate<T>(output: T): AnnotatedOutput<T> {
 
 export class RepetitionGuard {
   private readonly seen = new Map<string, Seen>()
-  private readonly stopAfterRefusals: number
-  private readonly onRefusal?: (tool: string) => void
   /** Calls refused this turn. */
   refusals = 0
 
-  constructor(options: RepetitionGuardOptions = {}) {
-    this.stopAfterRefusals = options.stopAfterRefusals ?? 3
-    this.onRefusal = options.onRefusal
-  }
+  constructor(private readonly options: RepetitionGuardOptions = {}) {}
 
   /** True once refusals reach the limit — the owning loop should end the turn. */
   get exhausted(): boolean {
-    return this.refusals >= this.stopAfterRefusals
+    return this.refusals >= (this.options.stopAfterRefusals ?? 3)
   }
 
   /** Before running a call: the refusal to return instead, or null to run it. */
-  refusal(tool: string, input: unknown): string | null {
+  refusal(tool: string, input: unknown): string | { success: false; error: string } | null {
     const seen = this.seen.get(`${tool} ${canonical(input)}`)
     if (!seen || seen.repeats < 2) return null
     this.refusals++
-    this.onRefusal?.(tool)
-    return refusalMessage(tool)
+    this.options.onRefusal?.(tool)
+    const error = refusalMessage(tool)
+    return this.options.structuredRefusals ? { success: false, error } : error
   }
 
   /** After running a call: records the result; the second identical one comes back annotated. */
@@ -88,6 +86,17 @@ export class RepetitionGuard {
       this.seen.set(key, { output: spelled, repeats: 1 })
       return output
     }
+    // A transcript is deliberately reopenable after compaction. Recheck the
+    // bytes on each read so a changed file at the same path is never stale.
+    // The research tracker still sees no progress on unchanged readings.
+    if (
+      output &&
+      typeof output === 'object' &&
+      'success' in output &&
+      output.success === true &&
+      ((tool === 'read_file' && 'reading' in output) || (tool === 'read_image' && 'dialogue' in output))
+    )
+      return annotate(output)
     seen.repeats++
     return seen.repeats === 2 ? annotate(output) : output
   }

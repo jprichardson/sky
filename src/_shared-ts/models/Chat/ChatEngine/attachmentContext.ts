@@ -167,13 +167,16 @@ export class AttachmentContext {
       const postponed = pending.has(key)
       if (postponed) deferred++
       else referenced++
+      const reopen = file.mediaType.startsWith('image/')
+        ? `Use read_image with images=[{"path":${JSON.stringify(source)}}] for a transcription or originals=true for visual verification.`
+        : `Use read_file with path ${JSON.stringify(source)} to inspect details not already recorded.`
       return {
         type: 'text',
         text: `[Attachment ${JSON.stringify(file.filename ?? source)} (${file.mediaType}): ${
           postponed
             ? 'contents deferred because this batch exceeds the request size limit. This file still needs inspection'
             : 'earlier binary contents are not repeated in this request. Keep using recorded findings; this reference alone is not evidence of inspection'
-        }. The original file and full history are preserved. Use read_file with path ${JSON.stringify(source)} to inspect details not already recorded. Inspect large files one at a time and record the relevant facts before reading the next file.]`,
+        }. The original file and full history are preserved. ${reopen} Inspect large files one at a time and record the relevant facts before reading the next file.]`,
       }
     })
     return { prompt: prepared, referenced, deferred }

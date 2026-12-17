@@ -5,7 +5,8 @@
  * Apple, spreadsheet and text formats as text — see lib/documents), copies it
  * into the day's notebook attachments unless it is already a notebook
  * Markdown record, which the host records in `rel:` instead. It hands the
- * content to the model as the tool result: PDFs and images as native file parts, text inline. From
+ * content to the model as the tool result. Full chat hosts transcribe images,
+ * while the private browser reader and explicit original reads keep native file parts. From
  * then on its recorded findings and source reference remain available;
  * native payloads are reopened when a later question needs more detail.
  *
@@ -28,13 +29,14 @@ import {
 import type { Attachment } from '#shared/models/Markdown/Document/attachment.ts'
 import { Document } from '#shared/models/Markdown/mod.ts'
 import type { PlainDate } from '#universal/dates/nbdt/mod.ts'
+import { imageReadError, type ImageReader, type ImageReading } from './imageReader.ts'
 import { type FileLookupFailure, pathInside, resolveReadFile } from './resolveReadFile.ts'
 
 export { resolveFilePath } from './resolveReadFile.ts'
 export type { ReadFileInput } from '#shared/models/Chat/attachmentReads.ts'
 
 /** What toModelOutput returns — the SDK exports the hook's type but not its result's. */
-type ToolResultOutput = Awaited<ReturnType<NonNullable<Tool['toModelOutput']>>>
+export type ToolResultOutput = Awaited<ReturnType<NonNullable<Tool['toModelOutput']>>>
 
 export const READ_FILE_TOOL = 'read_file'
 
@@ -75,6 +77,7 @@ export type ReadFileOutput =
       kind: LoadedDocument['kind']
       mediaType?: string
       bytes: number
+      reading?: ImageReading
       /** Text documents: characters handed to the model, after any cut */
       chars?: number
       /** Text documents: characters in the whole document, when it was cut */
@@ -216,12 +219,16 @@ async function notebookRecord(file: string, options: FileToolsOptions) {
 export async function readFile(
   input: ReadFileInput,
   options: FileToolsOptions,
+  images?: { reader?: ImageReader; only?: boolean; question?: string; signal?: AbortSignal },
 ): Promise<{ output: ReadFileOutput; document?: LoadedDocument }> {
+  images?.signal?.throwIfAborted()
   const fail = (error: string) => ({ output: { success: false, error } as ReadFileOutput })
   const found = await resolveReadFile(input, options)
   if ('error' in found) return { output: found }
   const { file: resolved, info } = found
   if (info.isDirectory()) return fail(`${resolved} is a directory — name a file`)
+  if (images?.only && !IMAGE_EXTENSIONS.has(path.extname(resolved).toLowerCase()))
+    return fail(`"${resolved}" is not a supported image. Use a PNG, JPEG, GIF or WebP, or read_file for a document.`)
 
   const notebook = await notebookRecord(resolved, options)
   const source = notebook?.path ?? resolved
@@ -270,6 +277,14 @@ export async function readFile(
   } else {
     output.mediaType = document.mediaType
   }
+  if (document.kind === 'image' && images?.reader && !options.allowedRoot) {
+    try {
+      output.reading = await images.reader.read(document, images.signal, images.question)
+    } catch (error) {
+      images.signal?.throwIfAborted()
+      return fail(imageReadError(source, output.attachmentPath ?? source, error))
+    }
+  }
   return { output, document }
 }
 
@@ -281,12 +296,15 @@ async function documentFor(toolCallId: string, output: ReadFileSuccess): Promise
   return reread.success ? fitText(reread.document).document : undefined
 }
 
-export function createFileTools(options: FileToolsOptions): Record<string, unknown> {
+export function createFileTools(options: FileToolsOptions, reader?: ImageReader): Record<string, unknown> {
   const notebookReads = options.notebook && !options.allowedRoot
   return {
     [READ_FILE_TOOL]: tool({
       description: [
-        'Read a local file into this conversation by path: PDF, image (png, jpg, gif, webp), Word/Pages, PowerPoint/Keynote, Excel/Numbers, CSV, markdown, or plain text. Returns the document itself (PDFs and images attached, the rest as text).',
+        'Read a local file by path: PDF, image (png, jpg, gif, webp), Word/Pages, PowerPoint/Keynote, Excel/Numbers, CSV, markdown, or plain text.',
+        reader
+          ? 'Returns images as a transcription and description, PDFs attached, and other documents as text. For related screenshots, pass their inputs together to read_image.'
+          : 'Returns PDFs and images attached and the rest as text.',
         notebookReads
           ? "Existing notebook Markdown records are read from their original paths and linked in this chat's rel; other files are copied into today's notebook attachments and recorded on this chat."
           : "Files are copied into today's notebook attachments and recorded on this chat.",
@@ -317,13 +335,13 @@ export function createFileTools(options: FileToolsOptions): Record<string, unkno
         },
         required: ['path'],
       }),
-      execute: async (input: ReadFileInput, { toolCallId }): Promise<ReadFileOutput> => {
-        const { output, document } = await readFile(input, options)
-        if (document) remember(toolCallId, document)
+      execute: async (input: ReadFileInput, execution): Promise<ReadFileOutput> => {
+        const { output, document } = await readFile(input, options, { reader, signal: execution.abortSignal })
+        if (document && output.success && !output.reading) remember(execution.toolCallId, document)
         return output
       },
       toModelOutput: async ({ toolCallId, output }) => {
-        if (!output.success) return { type: 'json', value: output }
+        if (!output.success || output.reading) return { type: 'json', value: output }
         const document = await documentFor(toolCallId, output)
         if (!document) {
           return {

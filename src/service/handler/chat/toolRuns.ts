@@ -1,5 +1,6 @@
 import type { ModelMessage } from 'ai'
 import { z } from 'zod'
+import { refusalMessage } from '#shared/models/Chat/ChatEngine/repetitionGuard.ts'
 import type { ToolExecutionEvent } from '#shared/models/Chat/ChatEngine/toolExecution.ts'
 import { callSubject } from './callSubject.ts'
 import type { ToolRun } from './mod.ts'
@@ -103,16 +104,18 @@ const StoredRun = z.object({
 export function restoreToolRuns(value: unknown): ToolRun[] | undefined {
   const parsed = z.array(StoredRun).safeParse(value)
   if (!parsed.success) return undefined
-  return parsed.data.map((run) =>
-    run.status === null
+  return parsed.data.map((run) => {
+    // Older chat snapshots recorded a plain-text refusal as a successful read.
+    if (run.output === refusalMessage(run.tool)) return { ...run, status: 'error', error: run.output }
+    return run.status === null
       ? {
           ...run,
           status: 'error',
           phase: undefined,
           error: 'The service restarted before this tool reported completion.',
         }
-      : run,
-  )
+      : run
+  })
 }
 
 /** Older recovery snapshots already carry exact calls/results in provider history. Times are unknown. */
@@ -145,6 +148,7 @@ export function toolRunsFromMessages(messages: ModelMessage[] = []): ToolRun[] {
         run.account = runAccount(run.tool, run.output)
         if (run.account) run.subject = chipSubject(run.input, run.account)
         if (
+          run.output === refusalMessage(run.tool) ||
           output.type === 'error-text' ||
           output.type === 'error-json' ||
           (run.output && typeof run.output === 'object' && 'success' in run.output && run.output.success === false)

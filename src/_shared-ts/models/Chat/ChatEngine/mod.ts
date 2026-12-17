@@ -588,7 +588,7 @@ export default class ChatEngine {
     // Every tool runs behind this turn's repetition guard: the third
     // identical call — same input, same result twice — is refused unrun,
     // and three refusals end the loop.
-    const guard = new RepetitionGuard()
+    const guard = new RepetitionGuard({ structuredRefusals: true })
     const tools = observeTools(
       guardTools(opts.tools as ToolSet, guard),
       progress.report,

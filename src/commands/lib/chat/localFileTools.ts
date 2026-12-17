@@ -22,6 +22,8 @@ import splitYamlMarkdown from '#shared/models/Markdown/util/splitYamlMarkdown.ts
 import { parseWithError } from '#shared/yaml/mod.ts'
 import { createFileTools, resolveFilePath, type FileToolsOptions } from './fileTools.ts'
 import { findDownloads } from './findDownloads.ts'
+import { ImageReader } from './imageReader.ts'
+import { createReadImageTool } from './readImage.ts'
 
 const filePath = z.string().trim().min(1).max(4096)
 const MAX_MOVE_ENTRIES = 10_000
@@ -283,9 +285,10 @@ export async function movePath(input: { source: string; destination: string }, c
 }
 
 /** Full chat hosts opt in here; a browser worker keeps createFileTools and its restricted reader only. */
-export function createChatFileTools(options: Omit<FileToolsOptions, 'allowedRoot'>) {
+export function createChatFileTools(options: Omit<FileToolsOptions, 'allowedRoot'>, reader = new ImageReader()) {
   return {
-    ...createFileTools(options),
+    ...createFileTools(options, reader),
+    read_image: createReadImageTool(options, reader),
     write_file: tool({
       description:
         'Create a local UTF-8 text file for the user’s requested work, including .diff, .patch, .md, .txt, .csv, or .json files. Pass the exact file content; no shell, browser, or Google agent is needed. Creates missing parent folders, preserves the text exactly, verifies the bytes, and returns the actual path and byte count. Refuses existing files, folders, and symlinks without overwriting them; choose another filename if the destination is taken. Use the requested destination; ~ and relative paths work. This writes text only, not binary formats such as PDF or Office files.',

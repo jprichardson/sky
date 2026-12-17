@@ -1,6 +1,6 @@
 ---
 created: 2026-09-10
-updated: 2026-12-08
+updated: 2026-12-16
 ---
 
 # Chat prompt and tools
@@ -36,6 +36,27 @@ Notebook attachments in model context carry a ready-to-use `read_file` input wit
 Chat and the document viewer share the same lookup, including grouped files under the capture day and older media paths.
 A filename alone resolves against admitted records, explicitly read notes and conversation clips.
 Several versions return dated source references. A missing original reports its source and the locations checked.
+
+### Reading images
+
+Full chat hosts share one `ImageReader` per conversation across `read_file` and `read_image`.
+Both use the same attachment lookup and the [Read Image assignment](../../../../_shared-ts/ai/docs/README.md).
+The selected model sees each image independently so its reading stays valid
+when a different conversation uses that image. A forwarded screenshot can belong to someone else.
+Keep visible names and time labels literal and avoid resolving them against the notebook owner or today's clock.
+
+`read_image` takes an ordered array of file inputs. It joins matching dialogue at adjacent screenshot boundaries
+and records each source and its visible time. A failed item leaves successful readings available.
+The text is an ordinary tool result that survives later steps and recovery.
+Use `originals=true` to inspect the pixels directly, including when the selected model is unavailable.
+See [how chat fits native files](../../../../_shared-ts/models/Chat/docs/README.md#fitting-a-conversation-to-its-model).
+
+Only general readings of saved conversations are reusable on disk under `state/ai/image-reads`.
+The key hashes the image bytes, model identity, resolved options and instructions.
+Paths, transcript context and batch membership
+stay out of these entries. Temporary chats and answers to focused questions use only the session cache.
+
+### Writing and moving files
 
 `write_file` saves exact UTF-8 text at a requested path and creates missing parents.
 It stages and verifies the bytes on the destination volume before exclusively linking the complete file into place.

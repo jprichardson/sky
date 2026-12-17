@@ -9,6 +9,7 @@ import { aiEffortFlag } from '#commands/lib/aiParams.ts'
 import { FileGrants } from '#commands/lib/chat/fileGrants.ts'
 import { READ_FILE_TOOL } from '#commands/lib/chat/fileTools.ts'
 import { createGmailTrashBatchTool, trashRowLabel } from '#commands/lib/chat/gmailTrashBatch.ts'
+import { ImageReader } from '#commands/lib/chat/imageReader.ts'
 import { createChatFileTools } from '#commands/lib/chat/localFileTools.ts'
 import { createMemoryTools } from '#commands/lib/chat/memoryTools.ts'
 import {
@@ -32,7 +33,7 @@ import { openEditor } from '#lib/shell/openEditor.ts'
 import { createWritingLessons } from '#lib/writingVoice/runtime.ts'
 import { createWritingVoiceTools } from '#lib/writingVoice/tools.ts'
 import { AI_ERROR_LOG_DISPLAY } from '#shared/ai/errorLog.ts'
-import { getProfile, newChatEffort, resolveProfile, roleProfile } from '#shared/ai/models.ts'
+import { getProfile, newChatEffort, resolveProfile, roleProfile, toolModel } from '#shared/ai/models.ts'
 import { ratioFor } from '#shared/ai/tokenRatio.ts'
 import { usageLine } from '#shared/ai/usage.ts'
 import {
@@ -551,7 +552,12 @@ export default class AiChatTask extends Command {
     const webTools = { ...publicWebTools, ...(env.PERPLEXITY_API_KEY ? { web_search } : {}) }
     let messageTool: ReturnType<typeof createSendMessageTool>
     let trashBatch: ReturnType<typeof createGmailTrashBatchTool>
-    const session = new ChatSession({
+    const imageReader = new ImageReader({
+      model: () => toolModel('read_image', session.resolvedModel),
+      stateDir: context.config.DIR_STATE,
+      canPersist: () => !ephemeral,
+    })
+    const session: ChatSession = new ChatSession({
       today,
       startTime,
       cacheKey: `ai-chat-${process.pid}`,
@@ -591,13 +597,16 @@ export default class AiChatTask extends Command {
       tools: async (hooks) => {
         const { onExternalFiles, onAttachments } = hooks
         // Notebook records link to their originals; imported files keep a durable attachment copy.
-        const fileTools = createChatFileTools({
-          today,
-          attachmentsRoot: DIR_DAY_ATTACHMENTS,
-          cwd: env.SKY_USER_CWD || process.cwd(),
-          onAttachments,
-          notebook: { dir: DIR_BASE, onRead: hooks.onReadDocuments, attachmentReads: hooks.attachmentReads },
-        })
+        const fileTools = createChatFileTools(
+          {
+            today,
+            attachmentsRoot: DIR_DAY_ATTACHMENTS,
+            cwd: env.SKY_USER_CWD || process.cwd(),
+            onAttachments,
+            notebook: { dir: DIR_BASE, onRead: hooks.onReadDocuments, attachmentReads: hooks.attachmentReads },
+          },
+          imageReader,
+        )
         trashBatch = createGmailTrashBatchTool(context)
         messageTool = createSendMessageTool({
           permissions: new SendPermissions(context.config.DIR_STATE),

@@ -33,5 +33,9 @@ function subjectField(input: unknown): string | undefined {
   const says = (value: unknown): value is string => typeof value === 'string' && value.trim() !== ''
   const named = SUBJECT_KEYS.find((key) => says(fields[key]))
   if (named) return fields[named] as string
+  if (Array.isArray(fields.images) && says(fields.images[0]?.path)) {
+    const first = fields.images[0].path.split('/').at(-1)
+    return fields.images.length > 1 ? `${fields.images.length} images · ${first}` : first
+  }
   return Object.values(fields).find(says)
 }

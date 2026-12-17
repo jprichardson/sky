@@ -17,6 +17,7 @@ import { ApprovalBlocked } from '#commands/lib/AIChatTool.ts'
 import { calendarDraftRefusal } from '#commands/lib/chat/calendarScheduling.ts'
 import { FileGrants } from '#commands/lib/chat/fileGrants.ts'
 import { createGmailTrashBatchTool } from '#commands/lib/chat/gmailTrashBatch.ts'
+import { ImageReader } from '#commands/lib/chat/imageReader.ts'
 import { LIVE_CHAT_INSTRUCTIONS } from '#commands/lib/chat/liveChats.ts'
 import { createChatFileTools } from '#commands/lib/chat/localFileTools.ts'
 import { createMemoryTools } from '#commands/lib/chat/memoryTools.ts'
@@ -61,6 +62,7 @@ import {
   PROFILES,
   resolveProfile,
   roleProfile,
+  toolModel,
 } from '#shared/ai/models.ts'
 import { ratioFor } from '#shared/ai/tokenRatio.ts'
 import type * as ConfigModule from '#shared/config.ts'
@@ -523,7 +525,12 @@ export function createChatHost(config: typeof ConfigModule, env: Record<string, 
     // so the providers' caches still hold it. Only this thread's own snapshot has a prompt beside it.
     const kept = restore ? await readChatPrompt(snapshotPath(id, startTime)) : undefined
 
-    return new ChatSession({
+    const imageReader = new ImageReader({
+      model: () => toolModel('read_image', session.resolvedModel),
+      stateDir: config.DIR_STATE,
+      canPersist: () => (session.snapshotHostState?.().saves ?? prefs.saves) !== false,
+    })
+    const session: ChatSession = new ChatSession({
       today,
       startTime,
       // The thread id keys OpenAI's prompt cache for the conversation's life, restarts included.
@@ -622,13 +629,20 @@ export function createChatHost(config: typeof ConfigModule, env: Record<string, 
             }),
             ...webTools,
             // A browser has no shell directory, so a relative path resolves from home.
-            ...createChatFileTools({
-              today,
-              attachmentsRoot: config.DIR_DAY_ATTACHMENTS,
-              cwd: config.DIR_HOME,
-              onAttachments,
-              notebook: { dir: config.DIR_BASE, onRead: hooks.onReadDocuments, attachmentReads: hooks.attachmentReads },
-            }),
+            ...createChatFileTools(
+              {
+                today,
+                attachmentsRoot: config.DIR_DAY_ATTACHMENTS,
+                cwd: config.DIR_HOME,
+                onAttachments,
+                notebook: {
+                  dir: config.DIR_BASE,
+                  onRead: hooks.onReadDocuments,
+                  attachmentReads: hooks.attachmentReads,
+                },
+              },
+              imageReader,
+            ),
             ...createReadChatTool({ notebookDir: config.DIR_BASE, liveChats }),
             ...createMemoryTools({
               memoryDir: config.DIR_AI_MEMORY,
@@ -705,6 +719,7 @@ export function createChatHost(config: typeof ConfigModule, env: Record<string, 
       about: () => decisions.rel(id, filedAt),
       onEvent,
     })
+    return session
   }
 
   // The threads the last run left behind: the service's own snapshots (a
