@@ -1,5 +1,5 @@
 import { assert, test } from '#test'
-import { bannerWords, moonriseLine } from './words.ts'
+import { bannerWords, moonLine, moonriseLine } from './words.ts'
 
 const tonight = (answered: number, best?: number) => ({
   day: '2031-12-22',
@@ -38,9 +38,14 @@ test('small numbers read as a person would say them', () => {
   assert({
     given: 'one, two and three answered messages',
     should: 'avoid “All 1” and “All 2”',
-    actual: [[1, 2, 3].map((count) => bannerWords(tonight(count), 0).title), moonriseLine(tonight(1))],
+    actual: [
+      [1, 2, 3].map((count) => bannerWords(tonight(count), 0).title),
+      [1, 2, 3].map(moonLine),
+      moonriseLine(tonight(1)),
+    ],
     expected: [
       ['Everyone answered', 'Both answered', 'All 3 answered'],
+      ['The one message that came in got an answer.', 'Both messages got an answer.', 'All 3 messages got an answer.'],
       'One message needed an answer today. If nobody’s waiting when you leave tonight, the Cold Moon is yours.',
     ],
   })

@@ -21,7 +21,7 @@ import {
   updateReminderState,
 } from '#lib/nbfs/reminderState.ts'
 import { planningDate } from '#lib/nbfs/taskDestination.ts'
-import type { NeedsResponseHost } from '#lib/needsResponse/mod.ts'
+import type { DayMoon, NeedsResponseHost } from '#lib/needsResponse/mod.ts'
 import { readOptional } from '#lib/outbox/files.ts'
 import { OutboxError } from '#lib/outbox/types.ts'
 import { resolveWorkstreamDayItems } from '#lib/workstreams/day.ts'
@@ -162,6 +162,8 @@ export interface DayView {
   record: DayRecord
   /** The saved summary's opening and meaningful moments, when the file exists. */
   summary: DaySummary | null
+  /** Present on a summarized day when everyone who wrote got an answer. */
+  moon?: DayMoon
   /** The calendar day before the planning day, which today's page offers for review; null without a day file. A review closes with the day's summary. */
   yesterday: { ymd: string; reviewed: boolean } | null
   /** True when Refreshable closed days is enabled in Settings so late edits stay allowed on summarized days. */
@@ -367,6 +369,8 @@ export async function buildDayView(options: DayRoutesOptions, ymd?: string): Pro
     summary.stale = freshness.stale
   }
 
+  const moon = summary && ((await options.needsResponse?.moon(day.ymd)) ?? null)
+
   const planningDay = planningToday(options)
   const yesterday = planningDay.addDays(-1)
   const yesterdayFile = path.join(options.timeDir, dayFile(yesterday))
@@ -386,6 +390,7 @@ export async function buildDayView(options: DayRoutesOptions, ymd?: string): Pro
     chats,
     record,
     summary,
+    ...(moon ? { moon } : {}),
     yesterday: (await exists(yesterdayFile))
       ? { ymd: yesterday.ymd, reviewed: await hasDaySummary(yesterdayFile) }
       : null,

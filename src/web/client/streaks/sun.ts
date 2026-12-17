@@ -87,7 +87,7 @@ export function streakSun(report: StreakReport, ymd: string): StreakSunData | nu
 }
 
 /** `Nov 23`, with the year only when it is not the year being read about. */
-function shortDate(ymd: string, beside: string): string {
+export function shortDate(ymd: string, beside: string): string {
   const date = new PlainDate(ymd)
   const label = `${MONTHS[date.month - 1]} ${date.day}`
   return ymd.slice(0, 4) === beside.slice(0, 4) ? label : `${label}, ${date.year}`

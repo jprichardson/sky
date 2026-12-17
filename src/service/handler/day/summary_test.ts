@@ -1,6 +1,7 @@
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import * as os from 'node:os'
 import * as path from 'node:path'
+import type { NeedsResponseHost } from '#lib/needsResponse/mod.ts'
 import { dayDir } from '#shared/nbfs/mod.ts'
 import { assert, test } from '#test'
 import { PlainDate } from '#universal/dates/nbdt/mod.ts'
@@ -214,6 +215,43 @@ test('a day reads and refreshes its saved summary even without a day file, witho
       should: 'report its absence so the day record stays available',
       actual: await (await app.request(`/${DAY.ymd}/summary`)).json(),
       expected: { summary: null },
+    })
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('a summarized day carries its moon, and a day with no summary yet does not', async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'sky-day-moon-'))
+  const moon = { answered: 26, earlier: ['2025-04-02'] }
+  const asked: string[] = []
+  const options = {
+    markdownBaseDir: root,
+    timeDir: path.join(root, 'time'),
+    today: () => DAY,
+    needsResponse: {
+      moon: async (day: string) => {
+        asked.push(day)
+        return day === DAY.ymd ? moon : null
+      },
+    } as NeedsResponseHost,
+  }
+  const file = path.join(root, SUMMARY_PATH)
+  const other = DAY.addDays(-1)
+  const otherFile = path.join(root, `time/${dayDir(other)}/summary.md`)
+  try {
+    const before = await buildDayView(options)
+    for (const summary of [file, otherFile]) {
+      await mkdir(path.dirname(summary), { recursive: true })
+      await writeFile(summary, SUMMARY)
+    }
+    const full = await buildDayView(options)
+    const short = await buildDayView(options, other.ymd)
+    assert({
+      given: 'a day when everyone got an answer, before and after its summary, and a day that left someone waiting',
+      should: 'send the moon only with the full day’s summary',
+      actual: [before.moon, full.moon, 'moon' in short, asked],
+      expected: [undefined, moon, false, [DAY.ymd, other.ymd]],
     })
   } finally {
     await rm(root, { recursive: true, force: true })

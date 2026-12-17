@@ -7,7 +7,7 @@ updated: 2026-12-15
 
 `lib/needsResponse` finds requests waiting on the owner and scores how fast they get an answer.
 A day when everyone who wrote got one is a full moon.
-Its two screens are the Today card and the `/responses` page.
+Its screens are the Today card, the `/responses` page, and the opening of a day's summary (`web/client/moon/`).
 The routes live in `service/handler/day/needsResponse.ts`.
 
 ## Screening
@@ -123,6 +123,7 @@ So the moon asks about one day's messages, and leaves the rest of the list out o
   The day someone starts using Sky is the first one watched.
   Judging earlier days would call them full for want of evidence.
 
+Every full day shows a moon on its summary.
 Each month keeps one in the year's row: the full day with the most answers.
 A quiet Sunday can win a month, and a busier day can take it over, so there is something to beat all month.
 
@@ -130,6 +131,10 @@ On Today the moon climbs as that day's messages are answered, and the last answe
 It does so again only after five more answers (`useMoonrise.ts`), or a message that trickles in would set it off
 every time.
 It also waits while someone is typing or has a dialog open.
+
+A day that also kept every streak is an eclipse.
+The summary learns that from the streaks report, which arrives after the page does, so the page stays light until
+then and night falls once.
 
 ## Where it is kept
 

@@ -8,6 +8,7 @@ import {
   type ReminderExpiry,
   type ReminderExpiryUrgency,
 } from '#lib/nbfs/reminderExpiry.ts'
+import type { DayMoon } from '#lib/needsResponse/store.ts'
 import { PlainDate, PlainDateTime } from '#universal/dates/nbdt/mod.ts'
 import { dayItemKey, type CommitmentOrder } from '../../../service/handler/day/organizingTypes.ts'
 import { comparePlanItems } from '../../../service/handler/day/planningTypes.ts'
@@ -116,6 +117,8 @@ export interface DayData {
   }>
   record: DayRecord
   summary?: DaySummary | null
+  /** Present on a summarized day when everyone who wrote got an answer */
+  moon?: DayMoon
   /** The calendar day before the planning day, which today's page offers for review; null without a day file */
   yesterday?: { ymd: string; reviewed: boolean } | null
   allowSummarizedEdits?: boolean
@@ -2142,6 +2145,7 @@ export function DayView({
                 summary={view.summary}
                 weekday={new PlainDate(view.day.ymd).dayLong}
                 ymd={view.day.ymd}
+                moon={view.moon}
                 onNavigate={navigate}
                 canRefresh={Boolean(view.canRefreshSummary)}
                 refreshing={refreshingSummary}

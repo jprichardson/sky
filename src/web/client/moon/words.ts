@@ -1,4 +1,4 @@
-/** What Sky says about tonight's moon. */
+/** What Sky says about tonight's moon and a day that earned one. */
 
 import type { Tonight } from '#lib/needsResponse/store.ts'
 import { moonLook } from './moons.ts'
@@ -63,4 +63,10 @@ export function moonriseLine(tonight: Tonight): string {
     another: `you have another ${name}`,
   }
   return `${came} If nobody’s waiting when you leave tonight, ${prize[chase(tonight, 0)]}.`
+}
+
+/** Under the moon on a day's summary. */
+export function moonLine(answered: number): string {
+  if (answered === 1) return 'The one message that came in got an answer.'
+  return answered === 2 ? 'Both messages got an answer.' : `All ${answered} messages got an answer.`
 }

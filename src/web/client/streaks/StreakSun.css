@@ -3,10 +3,14 @@
  * Beside the headline where the summary's opening is wide enough; a row above it everywhere else.
  */
 
-.sky-streak-sun {
+/* The colors also serve the sun an eclipse begins with (moon/Eclipse.tsx). */
+:is(.sky-streak-sun, .sky-eclipse-sun) {
   --sky-streak-sun: var(--mantine-color-yellow-8);
   --sky-streak-sun-glow: color-mix(in srgb, var(--mantine-color-yellow-2) 62%, transparent);
   --sky-streak-sun-rest: var(--mantine-color-gray-4);
+}
+
+.sky-streak-sun {
   display: flex;
   align-items: center;
   gap: 18px;
@@ -15,7 +19,7 @@
   text-decoration: none;
 }
 
-[data-mantine-color-scheme='dark'] .sky-streak-sun {
+[data-mantine-color-scheme='dark'] :is(.sky-streak-sun, .sky-eclipse-sun) {
   --sky-streak-sun: var(--mantine-color-yellow-5);
   --sky-streak-sun-glow: color-mix(in srgb, var(--mantine-color-yellow-9) 28%, transparent);
   --sky-streak-sun-rest: var(--mantine-color-dark-3);

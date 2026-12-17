@@ -42,6 +42,8 @@ those can still change
 It counts the same streaks as the day record's "N of N done" (`streaksOn`), so the two cannot disagree.
 A day with nothing scheduled neither breaks a run nor adds to it.
 The sun is about streaks alone: to-dos and the day's plan never enter it.
+On a day when everyone who wrote also got an answer, the moon covers it
+([the moon](../../../../lib/needsResponse/docs/README.md#the-moon)).
 
 A completion requires an existing, open day within the rule's schedule and
 start/end bounds. Summarized days retain the day app's read-only contract;
