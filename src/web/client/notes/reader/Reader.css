@@ -1,0 +1,264 @@
+/* The browser supplies the floating window and its title bar. Keep the first spoken line
+   immediately below it, even when the user drags the window almost flat. */
+.sky-note-reader {
+  --cue-inset: 12px;
+  display: flex;
+  position: fixed;
+  inset: 0;
+  overflow: hidden;
+  background: var(--sky-bg);
+  color: var(--sky-text);
+}
+
+.sky-reader-copy {
+  flex: 1;
+  position: relative;
+  min-width: 0;
+  container-type: inline-size;
+}
+
+.sky-reader-track {
+  position: absolute;
+  inset: 0 0 50px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  overflow-anchor: none;
+  scrollbar-width: none;
+  padding: var(--cue-inset) 28px 0 30px;
+  font-weight: 500;
+  line-height: 1.34;
+  letter-spacing: -0.008em;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  mask-image: linear-gradient(
+    transparent calc(var(--cue-inset) - 2px),
+    black calc(var(--cue-inset) + 2px),
+    black calc(var(--cue-inset) + 1.8lh),
+    #0009 calc(var(--cue-inset) + 2.5lh),
+    #0008 max(87%, calc(var(--cue-inset) + 2.6lh)),
+    transparent
+  );
+}
+
+.sky-reader-track p {
+  margin: 0;
+  font: inherit;
+  text-wrap: pretty;
+}
+
+.sky-reader-track strong {
+  font-weight: 725;
+}
+
+.sky-reader-track code {
+  font-size: 0.9em;
+  line-height: 1;
+}
+
+.sky-reader-cue {
+  position: absolute;
+  left: 11px;
+  top: calc(var(--cue-inset) + 0.67em - 5px);
+  border-block: 5px solid transparent;
+  border-left: 7px solid var(--sky-action-primary);
+  pointer-events: none;
+}
+
+.sky-reader-empty {
+  padding: 16px 22px;
+  font-size: 17px;
+  color: var(--sky-text-2);
+}
+
+.sky-reader-tools {
+  position: absolute;
+  inset: auto 0 0;
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  height: 50px;
+  padding: 0 10px;
+  background: var(--sky-bg);
+  user-select: none;
+}
+
+.sky-reader-tools input {
+  appearance: none;
+  position: absolute;
+  top: -6px;
+  left: 0;
+  width: 100%;
+  height: 12px;
+  margin: 0;
+  cursor: pointer;
+  background:
+    linear-gradient(var(--sky-action-primary) 0 0) left center no-repeat,
+    linear-gradient(var(--sky-border-soft) 0 0) left center no-repeat;
+}
+
+.sky-reader-tools input::-webkit-slider-thumb {
+  appearance: none;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--sky-action-primary);
+  opacity: 0;
+}
+
+.sky-reader-tools input:enabled:is(:hover, :focus-visible)::-webkit-slider-thumb {
+  opacity: 1;
+}
+
+.sky-reader-tools .sky-action-icon {
+  font-size: 15px;
+  font-weight: 500;
+}
+
+.sky-reader-large {
+  font-size: 19px;
+}
+
+.sky-reader-up {
+  display: flex;
+  rotate: 180deg;
+}
+
+.sky-reader-space {
+  flex: 1;
+}
+
+.sky-reader-caption {
+  margin-left: 7px;
+}
+
+.sky-reader-tools .sky-reader-back {
+  color: var(--sky-accent);
+}
+
+.sky-reader-tools .sky-action-icon:disabled {
+  background: transparent;
+}
+
+.sky-reader-tools button:has(.sky-reader-caption) {
+  padding-inline: 9px;
+}
+
+@container (max-width: 440px) {
+  .sky-reader-caption {
+    display: none;
+  }
+}
+
+@container (max-width: 300px) {
+  .sky-reader-tools {
+    padding-inline: 2px;
+    gap: 0;
+  }
+  .sky-reader-tools button {
+    min-width: 0;
+    padding-inline: 0;
+    flex: 1;
+  }
+  .sky-reader-space {
+    display: none;
+  }
+}
+
+.sky-reader-outline {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  border-left: 1px solid var(--sky-border-soft);
+  background: var(--sky-side);
+  font-size: 15px;
+  user-select: none;
+}
+
+.sky-reader-outline[data-overlay='true'] {
+  position: absolute;
+  inset: 0;
+  min-width: 100%;
+  border: 0;
+}
+
+.sky-reader-entries {
+  padding: 0 8px 8px;
+  overflow: auto;
+  scrollbar-width: thin;
+  overscroll-behavior: contain;
+}
+
+.sky-reader-outline button {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 10px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--sky-text);
+  font: inherit;
+  font-weight: 500;
+  line-height: 1.28;
+  text-align: left;
+  cursor: pointer;
+}
+
+.sky-reader-outline .sky-reader-fold {
+  padding: 10px 14px 7px;
+  font-weight: 600;
+}
+
+.sky-reader-fold svg {
+  color: var(--sky-text-2);
+  rotate: -90deg;
+}
+
+.sky-reader-entries span {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sky-reader-entries kbd {
+  color: var(--sky-text-2);
+  font: 400 12px/1 var(--mantine-font-family);
+  font-variant-numeric: tabular-nums;
+}
+
+.sky-reader-entries button:not([data-level='2']) {
+  font-size: 14px;
+  font-weight: 400;
+  color: var(--sky-text-2);
+}
+
+.sky-reader-outline button:enabled:hover {
+  background: var(--sky-hover);
+}
+
+.sky-reader-outline button:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+
+.sky-reader-outline .sky-reader-entries [aria-current] {
+  background: var(--sky-accent-soft);
+  color: var(--sky-accent);
+  font-weight: 600;
+}
+
+.sky-reader-entries [aria-current] kbd {
+  color: inherit;
+}
+
+.sky-reader-entries .sky-reader-empty {
+  padding: 5px 10px;
+  font-size: 14px;
+}
+
+.sky-note-reader :is(button, input, .sky-reader-track):focus-visible {
+  outline: 2px solid var(--sky-accent);
+  outline-offset: -2px;
+}

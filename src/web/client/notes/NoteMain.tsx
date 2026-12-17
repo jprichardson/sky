@@ -33,6 +33,7 @@ import { frontmatterOf, hasBody, noteTimeOf, noteTitleOf } from './noteDocument.
 import { NEW_NOTE, noteHref } from './noteRoute.ts'
 import { NoteSource } from './NoteSource.tsx'
 import { NoteToolbar } from './NoteToolbar.tsx'
+import { PopOutButton } from './PopOutButton.tsx'
 import { type NoteCategory, useNoteFile } from './useNoteFile.ts'
 
 type View = 'rich' | 'markdown'
@@ -106,16 +107,16 @@ function NotePage({
   viewRef.current = view
   const [source, setSource] = useState('')
   const [frontmatterText, setFrontmatterText] = useState<string | null>(null)
-  const [title, setTitle] = useState('')
-  const [blank, setBlank] = useState(true)
+  const title = noteTitleOf(source)
+  const blank = !hasBody(source)
   const [notice, setNotice] = useState<string | null>(null)
   const [startedAt] = useState(() => new ZonedDateTime().time)
   const file = useNoteFile(ymd, slug, {
     onCreated,
     onStamped: (content) => {
       // The first save wrote the note's summary, time and type into its front matter.
-      if (viewRef.current === 'markdown') setSource(content)
-      else {
+      setSource(content)
+      if (viewRef.current === 'rich') {
         const stamped = frontmatterOf(content)
         editor.current?.setFrontmatter(stamped)
         setFrontmatterText(stamped)
@@ -128,16 +129,13 @@ function NotePage({
   // Every edit: the save it asks for, and what the page shows from it.
   const took = useCallback((content: string) => {
     fileRef.current.changed(content)
-    setTitle(noteTitleOf(content))
-    setBlank(!hasBody(content))
+    setSource(content)
   }, [])
 
   const shown = file.shown
   useEffect(() => {
     if (!shown) return
-    setTitle(noteTitleOf(shown.text))
-    setBlank(!hasBody(shown.text))
-    if (viewRef.current === 'markdown') setSource(shown.text)
+    setSource(shown.text)
   }, [shown])
 
   const switchView = (next: string) => {
@@ -146,7 +144,6 @@ function NotePage({
     if (next === 'markdown') {
       const content = editor.current?.content() ?? file.current()
       took(content)
-      setSource(content)
     }
     setView(next)
   }
@@ -245,6 +242,11 @@ function NotePage({
                   { value: 'markdown', label: 'Markdown' },
                 ]}
               />
+              <PopOutButton
+                source={source}
+                title={title || (file.path ? 'Untitled note' : 'New note')}
+                onNotice={setNotice}
+              />
               {!railOpen && <RailToggle open={false} onClick={toggleRail} />}
               <Menu position="bottom-end" shadow="md" width={220}>
                 <Menu.Target>
@@ -314,14 +316,7 @@ function NotePage({
                   onError={setNotice}
                 />
               ) : (
-                <NoteSource
-                  text={source}
-                  path={file.path}
-                  onChange={(text) => {
-                    setSource(text)
-                    took(text)
-                  }}
-                />
+                <NoteSource text={source} path={file.path} onChange={took} />
               )}
             </article>
           ) : null}

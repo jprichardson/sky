@@ -1,6 +1,15 @@
 /** The note editor's 1.6px outline icons, drawn on Sky's 24px grid like the sidebar's. */
 
 const PATHS = {
+  popOut: [
+    'M5 4h14a2.5 2.5 0 0 1 2.5 2.5v11A2.5 2.5 0 0 1 19 20H5a2.5 2.5 0 0 1-2.5-2.5v-11A2.5 2.5 0 0 1 5 4Z',
+    'M11.5 11h7v6h-7Z',
+  ],
+  moon: ['M21 13.2A9.2 9.2 0 0 1 10.6 3a9.2 9.2 0 1 0 10.4 10.2Z'],
+  sun: [
+    'M16 12a4 4 0 1 1-8 0 4 4 0 1 1 8 0Z',
+    'M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.4 1.4m11.2 11.2L19 19M5 19l1.4-1.4M17.6 6.4 19 5',
+  ],
   note: ['M4 20h4L18.5 9.5a2.12 2.12 0 0 0-3-3L5 17v3', 'm13.5 6.5 3 3'],
   bold: ['M7 5h6a3.5 3.5 0 0 1 0 7H7z', 'M13 12h1a3.5 3.5 0 0 1 0 7H7v-7'],
   italic: ['M11 5h6M7 19h6M14 5l-4 14'],
