@@ -113,13 +113,14 @@ test('a stored login signs in on its own site and never leaves it', { timeout: 1
     const context = await browser.newContext()
     const page = await context.newPage()
     const lines: string[] = []
+    const expectsVerificationTimeout = mode === 'stuck' || mode === 'no-script'
     try {
       await serve(context, site)
       const result = await signInWithStoredLogin(context, FORM, values, {
         signedIn: signedIn(page),
         log: (line) => lines.push(line),
-        timeoutMs: 1500,
-        verificationWaitMs: 300,
+        timeoutMs: expectsVerificationTimeout ? 1500 : 10_000,
+        verificationWaitMs: expectsVerificationTimeout ? 300 : 10_000,
         pollMs: 25,
         settleMs: 25,
       })

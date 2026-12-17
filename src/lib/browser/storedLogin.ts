@@ -1,5 +1,5 @@
 import { setTimeout as delay } from 'node:timers/promises'
-import type { BrowserContext, ElementHandle, Page } from 'playwright'
+import type { BrowserContext, ElementHandle, Locator, Page } from 'playwright'
 import { secureOrigin, type LoginValues } from '#lib/credentials/login.ts'
 import type { PageProtocol } from './existing/connection.ts'
 import { guardBrowserRequests } from './signIn/network.ts'
@@ -225,6 +225,7 @@ export async function signInWithStoredLogin(
     return outcome('needs_person', 'The sign-in page did not show the expected login form.')
   }
 
+  const pollMs = Math.max(1, options.pollMs ?? 500)
   try {
     // Fill first: in a window a person is watching, their part is then only the
     // site's check and the button. From here on nothing may leave the origin.
@@ -242,15 +243,18 @@ export async function signInWithStoredLogin(
       const token = page.locator(form.verificationToken).first()
       if ((await token.count()) > 0) {
         say('Waiting for the site’s check to pass on its own.')
-        const deadline = performance.now() + (options.verificationWaitMs ?? VERIFICATION_WAIT_MS)
+        const deadline = performance.now() + Math.max(0, options.verificationWaitMs ?? VERIFICATION_WAIT_MS)
         let passed = false
-        while (performance.now() < deadline && !passed) {
-          passed = (await token.inputValue({ timeout: 1000 }).catch(() => '')) !== ''
-          if (!passed) {
-            if (!(await controls.current()))
-              return outcome('needs_person', 'The sign-in page changed while waiting for the site’s check.')
-            await delay(options.pollMs ?? 500)
-          }
+        for (;;) {
+          const checkedAt = performance.now()
+          passed = await hasVerificationToken(token)
+          if (passed) break
+          if (!(await controls.current()))
+            return outcome('needs_person', 'The sign-in page changed while waiting for the site’s check.')
+          // Never give up until a check that started at or after the deadline still sees an empty token.
+          if (checkedAt >= deadline) break
+          const remaining = deadline - performance.now()
+          if (remaining > 0) await delay(Math.min(pollMs, Math.ceil(remaining)))
         }
         if (!passed) return outcome('needs_person', 'The site wants a person to pass its check before signing in.')
       }
@@ -266,9 +270,7 @@ export async function signInWithStoredLogin(
     await controls.dispose()
   }
 
-  const deadline = performance.now() + (options.timeoutMs ?? ANSWER_WAIT_MS)
-  while (performance.now() < deadline) {
-    await delay(options.pollMs ?? 500)
+  const checkAnswer = async (): Promise<StoredLoginResult | null> => {
     if (page.isClosed()) return outcome('unavailable', 'The browser closed during the sign-in.')
     if (!onLoginPage()) {
       let url: URL | undefined
@@ -292,8 +294,35 @@ export async function signInWithStoredLogin(
         'needs_person',
         'The site did not accept the sign-in attempt; a person should look at the sign-in page.',
       )
+    return null
+  }
+
+  const deadline = performance.now() + Math.max(0, options.timeoutMs ?? ANSWER_WAIT_MS)
+  for (;;) {
+    const remaining = deadline - performance.now()
+    if (remaining > 0) await delay(Math.min(pollMs, Math.ceil(remaining)))
+    const checkedAt = performance.now()
+    const answered = await checkAnswer()
+    if (answered) return answered
+    if (checkedAt >= deadline) break
   }
   return outcome('needs_person', 'The site did not sign in; a person should look at the sign-in page.')
+}
+
+async function hasVerificationToken(token: Locator): Promise<boolean> {
+  try {
+    return await token.evaluateAll((elements) => {
+      const first = elements[0]
+      return (
+        (first instanceof HTMLInputElement ||
+          first instanceof HTMLTextAreaElement ||
+          first instanceof HTMLSelectElement) &&
+        first.value !== ''
+      )
+    })
+  } catch {
+    return false
+  }
 }
 
 async function codeVisible(page: Page): Promise<boolean> {
