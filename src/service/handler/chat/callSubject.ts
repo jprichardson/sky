@@ -33,9 +33,15 @@ function subjectField(input: unknown): string | undefined {
   const says = (value: unknown): value is string => typeof value === 'string' && value.trim() !== ''
   const named = SUBJECT_KEYS.find((key) => says(fields[key]))
   if (named) return fields[named] as string
-  if (Array.isArray(fields.images) && says(fields.images[0]?.path)) {
-    const first = fields.images[0].path.split('/').at(-1)
-    return fields.images.length > 1 ? `${fields.images.length} images · ${first}` : first
+  if (Array.isArray(fields.images)) {
+    const firstImage = fields.images[0] as { path?: unknown; slackFile?: unknown } | undefined
+    const rawRef = says(firstImage?.path)
+      ? firstImage.path
+      : says(firstImage?.slackFile)
+        ? firstImage.slackFile
+        : undefined
+    const first = rawRef?.split(/[?#]/)[0]?.split('/').at(-1)
+    if (first) return fields.images.length > 1 ? `${fields.images.length} images · ${first}` : first
   }
   return Object.values(fields).find(says)
 }

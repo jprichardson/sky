@@ -20,8 +20,21 @@ const inputSchema = z.object({
           .string()
           .trim()
           .min(1)
-          .describe('A local image path, conversation clip, or path from a read_file input.'),
+          .optional()
+          .describe('A local image path, conversation clip, path from a read_file input, or a Slack file URL.'),
         document: z.string().optional().describe('Source note from that read_file input, when present.'),
+        slackFile: z
+          .string()
+          .trim()
+          .min(1)
+          .optional()
+          .describe('Slack file ID (F…), Slack file link, or files.slack.com URL returned by slack_read_*.'),
+        workspace: z
+          .string()
+          .trim()
+          .min(1)
+          .optional()
+          .describe('Optional Slack workspace URL or name returned alongside slackFile.'),
       }),
     )
     .min(1)
@@ -101,13 +114,14 @@ export function createReadImageTool(options: FileToolsOptions, reader: ImageRead
   const originals = new WeakMap<ReadFileSuccess, ImageDocument>()
   return tool({
     description:
-      'Read one or more images together. Returns verbatim text, visible senders and timestamps, descriptions, uncertainties and dialogue with numbered sources. Pass related screenshots in one call to identify overlap. An image that fails is identified individually. Only use originals=true when you need the pixels.',
+      'Read one or more local or Slack images together. Accepts local paths, notebook attachment inputs, or Slack image references (slackFile + workspace from slack_read_channel/slack_read_dm/slack_read_thread, or a Slack file URL). Returns verbatim text, chart values, visible senders and timestamps, descriptions, uncertainties and dialogue with numbered sources. Pass related screenshots or charts in one call to identify overlap. An image that fails is identified individually. Only use originals=true when you need the pixels.',
     inputSchema,
     execute: async ({ images, question, originals: raw }: z.infer<typeof inputSchema>, execution) => {
       const { abortSignal } = execution
       let bytes = 0
       const results = await mapLimit(images, raw ? 1 : 3, async (input): Promise<ReadFileOutput> => {
         abortSignal?.throwIfAborted()
+        const label = input.path ?? input.slackFile ?? 'image'
         try {
           const { output, document } = await readFile(input, options, {
             reader: raw ? undefined : reader,
@@ -119,7 +133,7 @@ export function createReadImageTool(options: FileToolsOptions, reader: ImageRead
             if (bytes + document.data.byteLength > MAX_FILE_BYTES) {
               return {
                 success: false,
-                error: `"${input.path}" exceeds the remaining 20 MB batch allowance. Request its original separately.`,
+                error: `"${label}" exceeds the remaining 20 MB batch allowance. Request its original separately.`,
               }
             }
             bytes += document.data.byteLength
@@ -128,7 +142,7 @@ export function createReadImageTool(options: FileToolsOptions, reader: ImageRead
           return output
         } catch (error) {
           abortSignal?.throwIfAborted()
-          return { success: false, error: `Could not open "${input.path}". ${(error as Error).message}` }
+          return { success: false, error: `Could not open "${label}". ${(error as Error).message}` }
         }
       })
       return raw ? { success: results.every((item) => item.success), images: results } : combine(results)

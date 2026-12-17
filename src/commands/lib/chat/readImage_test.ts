@@ -1,3 +1,4 @@
+import { spyOn } from 'bun:test'
 import { Buffer } from 'node:buffer'
 import { copyFile, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -5,6 +6,7 @@ import * as path from 'node:path'
 import { simulateReadableStream } from 'ai'
 import { MockLanguageModelV4 } from 'ai/test'
 import sharp from 'sharp'
+import { slackConnection } from '#commands/all/slack/lib/agentSlack.ts'
 import ChatEngine from '#shared/models/Chat/ChatEngine/mod.ts'
 import { assert, test } from '#test'
 import { PlainDate } from '#universal/dates/nbdt/mod.ts'
@@ -293,4 +295,106 @@ test('a chat keeps the text after intervening steps, including a third identical
       ],
       expected: ['Done.', sequence.map(() => 'ok'), 2, true, true, true, false, 2],
     })
+  }))
+
+test('read_image downloads, saves, transcribes, and exposes originals for Slack images with per-image failure isolation', () =>
+  fixture(async ({ root, tools, vision }) => {
+    const a = await readFile(path.join(root, first.path))
+    const workspace = 'https://atlas.slack.com'
+    const creds = spyOn(slackConnection, 'credentials').mockResolvedValue({
+      workspace,
+      token: 'mock-xoxc',
+      cookie: 'mock-xoxd',
+    })
+    const fetchMock = spyOn(globalThis, 'fetch').mockImplementation((async (input: unknown, init?: RequestInit) => {
+      const url = new URL(String(input))
+      if (url.origin === workspace && url.pathname === '/api/files.info') {
+        const id = init?.body instanceof URLSearchParams ? init.body.get('file') : null
+        if (id === 'F0ATLAS0001') {
+          return Response.json({
+            ok: true,
+            file: {
+              id,
+              name: 'chart-one.png',
+              title: 'Daily Chart',
+              mimetype: 'image/png',
+              size: a.byteLength,
+              url_private: 'https://files.slack.com/files-pri/T0ATLAS0001-F0ATLAS0001/chart-one.png',
+              permalink: `${workspace}/files/U0JANE0001/${id}/chart-one.png`,
+            },
+          })
+        }
+        return Response.json({ ok: false, error: 'file_not_found' })
+      }
+      if (url.href === 'https://files.slack.com/files-pri/T0ATLAS0001-F0ATLAS0001/chart-one.png') {
+        return new Response(new Uint8Array(a), { status: 200, headers: { 'content-type': 'image/png' } })
+      }
+      throw new Error(`Unexpected fetch: ${url.href}`)
+    }) as typeof fetch)
+
+    try {
+      const read = tools.read_image
+      const transcribed = await read.execute(
+        {
+          images: [
+            { slackFile: 'F0ATLAS0001', workspace },
+            { slackFile: 'F0MISSING01', workspace },
+          ],
+        },
+        call,
+      )
+      if (!('dialogue' in transcribed)) throw new Error('Expected dialogue output')
+      const originalInput = {
+        images: [{ path: 'https://files.slack.com/files-pri/T0ATLAS0001-F0ATLAS0001/chart-one.png' }],
+        originals: true,
+      }
+      const original = await read.execute(originalInput, call)
+      if (!('images' in original)) throw new Error('Expected images receipt')
+      const model = await read.toModelOutput!({ ...call, input: originalInput, output: original })
+      const firstResult = transcribed.images[0]
+      const savedCopy = firstResult && 'attachmentPath' in firstResult ? firstResult.attachmentPath : undefined
+
+      assert({
+        given:
+          'a Slack file ID, a missing Slack file in the same batch, and an originals=true read via files.slack.com URL',
+        should:
+          'transcribe and cache the valid image, isolate the missing one, save a deduplicated local copy, and attach pixels on demand',
+        actual: {
+          batchSuccess: transcribed.success,
+          dialogue: transcribed.dialogue.map((line) => line.text),
+          missingReported: JSON.stringify(transcribed.images[1]).includes('could not find'),
+          slackMeta: firstResult && 'slack' in firstResult ? firstResult.slack : undefined,
+          savedExists: Boolean(savedCopy && (await readFile(savedCopy)).equals(a)),
+          originalSuccess: original.success,
+          originalHasNoBase64: !JSON.stringify(original).includes('iVBOR'),
+          modelContentType: model.type,
+          modelHasSlackHeader:
+            model.type === 'content' && JSON.stringify(model.value).includes('Slack file: chart-one.png (F0ATLAS0001)'),
+          modelFiles: model.type === 'content' ? model.value.filter((part) => part.type === 'file').length : 0,
+          visionCalls: vision.doGenerateCalls.length,
+        },
+        expected: {
+          batchSuccess: false,
+          dialogue: opening.map((line) => line.text),
+          missingReported: true,
+          slackMeta: {
+            fileId: 'F0ATLAS0001',
+            name: 'chart-one.png',
+            title: 'Daily Chart',
+            link: `${workspace}/files/U0JANE0001/F0ATLAS0001/chart-one.png`,
+            workspace,
+          },
+          savedExists: true,
+          originalSuccess: true,
+          originalHasNoBase64: true,
+          modelContentType: 'content',
+          modelHasSlackHeader: true,
+          modelFiles: 1,
+          visionCalls: 1,
+        },
+      })
+    } finally {
+      fetchMock.mockRestore()
+      creds.mockRestore()
+    }
   }))

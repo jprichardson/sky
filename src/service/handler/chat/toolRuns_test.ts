@@ -27,11 +27,25 @@ test('a refused read is a failure during the turn and when restored from earlier
     started: 200,
     input: { images: [{ path: '/mock/Atlas.png' }, { path: '/mock/Update.png' }] },
   })
+  const slackBatch = recordToolExecution(runs, 1, {
+    type: 'tool-execution-start',
+    toolName: 'read_image',
+    toolCallId: 'slack-charts',
+    phase: 'running',
+    started: 210,
+    input: {
+      images: [
+        { slackFile: 'F0ATLAS0001', workspace: 'https://atlas.slack.com' },
+        { slackFile: 'F0ATLAS0002', workspace: 'https://atlas.slack.com' },
+      ],
+    },
+  })
   assert({
-    given: 'a structured refusal, an old successful status with the same refusal, and an image comparison',
-    should: 'mark every refusal as failed and show the batch size and first image on the comparison',
-    actual: [failed.status, legacy?.[0]?.status, history[0]?.status, batch.subject],
-    expected: ['error', 'error', 'error', '2 images · Atlas.png'],
+    given:
+      'a structured refusal, an old successful status with the same refusal, and local and Slack image comparisons',
+    should: 'mark every refusal as failed and show the batch size and first image on each comparison',
+    actual: [failed.status, legacy?.[0]?.status, history[0]?.status, batch.subject, slackBatch.subject],
+    expected: ['error', 'error', 'error', '2 images · Atlas.png', '2 images · F0ATLAS0001'],
   })
 })
 

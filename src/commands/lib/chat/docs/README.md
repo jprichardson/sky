@@ -1,6 +1,6 @@
 ---
 created: 2026-09-10
-updated: 2026-12-16
+updated: 2026-12-17
 ---
 
 # Chat prompt and tools
@@ -45,7 +45,10 @@ The selected model sees each image independently so its reading stays valid
 when a different conversation uses that image. A forwarded screenshot can belong to someone else.
 Keep visible names and time labels literal and avoid resolving them against the notebook owner or today's clock.
 
-`read_image` takes an ordered array of file inputs. It joins matching dialogue at adjacent screenshot boundaries
+`read_image` takes an ordered array of local or Slack image inputs (`path`/`document`, or `slackFile`/`workspace`
+returned by `slack_read_*`, or a Slack file URL). Slack-hosted images are verified through `files.info`, downloaded over
+the saved Slack session with strict host and magic-byte checks, and copied into today's day attachments while keeping
+the private browser worker restricted to `allowedRoot`. It joins matching dialogue at adjacent screenshot boundaries
 and records each source and its visible time. A failed item leaves successful readings available.
 The text is an ordinary tool result that survives later steps and recovery.
 Use `originals=true` to inspect the pixels directly, including when the selected model is unavailable.

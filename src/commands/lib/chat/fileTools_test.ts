@@ -56,11 +56,15 @@ test('private browser file reads cannot escape through paths or symlinks', async
   await writeFile(path.join(cwd, 'private.txt'), 'synthetic-private-data')
   await symlink(path.join(cwd, 'private.txt'), path.join(files, 'linked.txt'))
   const restricted = { ...options, cwd: files, allowedRoot: files }
-  const denied = await Promise.all(
-    ['../private.txt', path.join(cwd, 'private.txt'), 'linked.txt'].map((file) => readFile({ path: file }, restricted)),
-  )
+  const denied = await Promise.all([
+    ...['../private.txt', path.join(cwd, 'private.txt'), 'linked.txt'].map((file) =>
+      readFile({ path: file }, restricted),
+    ),
+    readFile({ path: 'https://files.slack.com/files-pri/T0ATLAS0001-F0ATLAS0001/chart.png' }, restricted),
+    readFile({ slackFile: 'F0ATLAS0001', workspace: 'https://atlas.slack.com' }, restricted),
+  ])
   assert({
-    given: 'relative, absolute, and symlink escapes from a private task',
+    given: 'relative, absolute, symlink, and Slack image escapes from a private task',
     should: 'reject reads before copying attachments',
     actual: [denied.every((reply) => !reply.output.success && !reply.document), recorded.length],
     expected: [true, 0],
