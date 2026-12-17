@@ -692,3 +692,132 @@ Can you confirm the date?
     await rm(root, { recursive: true, force: true })
   }
 })
+
+test('the list says which messages came in today, and the day turns full once each of its messages had an answer in time', async () => {
+  const root = await mkdtemp(path.join(tmpdir(), 'sky-nr-moon-'))
+  try {
+    const monday = new PlainDate('2025-03-17')
+    const tuesday = monday.addDays(1)
+    const starts: Record<string, string> = {
+      [monday.ymd]: '2025-03-17T08:00:00Z',
+      [tuesday.ymd]: '2025-03-18T03:40:00Z',
+    }
+    let today = monday
+    let now = '2025-03-17T12:00:00Z'
+    let leftAt: number | null = null
+
+    // One direct chat with one request in it, and the owner's reply when there is one.
+    const chat = async (name: string, day: PlainDate, time: string, reply?: string) => {
+      const dir = path.join(root, 'time', dayActionDir('message', day))
+      await mkdir(dir, { recursive: true })
+      const turn = (at: string, who: string, text: string) => `## ${day} ${at} - **${who}**\n\n${text}\n\n`
+      await writeFile(
+        path.join(dir, `${time.replace(':', '-')}_WhatsApp_${name}.md`),
+        `---\nmedium: WhatsApp\nfrom: ${name} Doe\nchat: "!${name}"\naccount: whatsapp\ntz: UTC\n---\n\n` +
+          turn(time, `${name} Doe`, 'Can you send the plan?') +
+          (reply ? turn(reply, 'Sam Owner', 'Sent.') : ''),
+      )
+    }
+    const host = createNeedsResponseHost({
+      stateDir: path.join(root, 'state'),
+      markdownBaseDir: root,
+      timeDir: path.join(root, 'time'),
+      getOwnerNames: async () => ['Sam Owner'],
+      getSenderLookup: () => ({ macContacts: { resolve: () => null, hasContactName: () => true } }),
+      getTimezone: () => 'UTC',
+      getDays: async () => ({
+        startOf: (date) => (starts[date] && date <= today.ymd ? Instant.from(starts[date]).epochMilliseconds : null),
+        leftAt: (date) => (date === monday.ymd ? leftAt : null),
+      }),
+      now: () => Instant.from(now),
+      today: () => today,
+      createScreen: async () => ({
+        version: () => 'v1',
+        assess: async () => ({ needsResponse: 0.9, ownerAddressed: 1 }),
+      }),
+    })
+    const shape = async () => {
+      const { items, tonight } = await host.list()
+      return [items.map((item) => [item.sender, Boolean(item.today)]).sort(), tonight?.answered]
+    }
+
+    await chat('Casey', monday.addDays(-1), '09:00')
+    await chat('Jane', monday, '10:00')
+    await host.scan()
+    const noon = await shape()
+    const jane = (await host.list()).items.find((item) => item.sender === 'Jane Doe')!
+    await host.dismiss(jane.id, jane.version, 'responded')
+    const ticked = await shape()
+    await host.undismiss(jane.id)
+    const undone = await shape()
+    await host.dismiss(jane.id, jane.version, 'responded')
+    assert({
+      given: 'a message from the day before and one from today, then a tick, Undo, and the tick again',
+      should: 'mark only today’s, and count its answer for as long as the tick stands',
+      actual: [noon, ticked, undone],
+      expected: [
+        [
+          [
+            ['Casey Doe', false],
+            ['Jane Doe', true],
+          ],
+          0,
+        ],
+        [[['Casey Doe', false]], 1],
+        [
+          [
+            ['Casey Doe', false],
+            ['Jane Doe', true],
+          ],
+          0,
+        ],
+      ],
+    })
+
+    // Alex writes in the evening, the owner leaves, and Tuesday begins on its own in the night.
+    await chat('Alex', monday, '22:00')
+    now = '2025-03-17T22:30:00Z'
+    await host.scan()
+    leftAt = Instant.from('2025-03-17T22:40:00Z').epochMilliseconds
+    today = tuesday
+    now = '2025-03-18T03:45:00Z'
+    await host.scan()
+    const overnight = [await host.moon(monday.ymd), await shape()]
+    // The reply went out from a phone at 23:10, and only now does the conversation reach the Mac.
+    await chat('Alex', monday, '22:00', '23:10')
+    now = '2025-03-18T07:00:00Z'
+    await host.scan()
+    assert({
+      given: 'a late reply from a phone that Sky finds the next morning',
+      should: 'leave the day short at first, then make it full and the month’s moon',
+      actual: {
+        overnight,
+        morning: await host.moon(monday.ymd),
+        tonight: (await host.list()).tonight,
+        before: await host.moon('2025-03-16'),
+      },
+      expected: {
+        overnight: [
+          null,
+          [
+            [
+              ['Alex Doe', false],
+              ['Casey Doe', false],
+            ],
+            0,
+          ],
+        ],
+        morning: { answered: 2, earlier: [] },
+        tonight: {
+          day: tuesday.ymd,
+          answered: 0,
+          moons: [{ month: '2025-03', day: monday.ymd, answered: 2 }],
+          since: '2025-03',
+        },
+        before: null,
+      },
+    })
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})

@@ -67,6 +67,7 @@ test('needsResponse routes enforce CSRF 403, stale version 409, and how normaliz
       days: [],
       waits: [],
     }),
+    moon: async () => null,
     openInApp: async () => {},
     refreshIfStale: () => {},
   }

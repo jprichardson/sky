@@ -1003,6 +1003,7 @@ function makeMockNeedsResponseHost(
       })),
       waits: [3, 1, 1, 0, 0, 1],
     }),
+    moon: async () => null,
     openInApp: async (id) => {
       opened.push(id)
     },

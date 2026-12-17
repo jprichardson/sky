@@ -8,6 +8,8 @@ interface IdleDayStart extends ReviewStart {
   previousDay: string
   at: number
   timezone: string
+  /** The last input on the previous day: when its owner left for the night. */
+  leftAt?: number
 }
 
 interface IdleState {
@@ -121,6 +123,7 @@ export class ReviewIdle {
             at,
             timezone,
             status: 'running',
+            leftAt: idleSince,
           }
         }
       }
@@ -155,6 +158,12 @@ export class ReviewIdle {
     if (start?.previousDay !== day) return null
     const { ymd, weekday, status, message } = start
     return { ymd, weekday, status, message }
+  }
+
+  /** The last night the owner left a day behind, and when. Null until a day has started on its own. */
+  async lastLeft(): Promise<{ day: string; at: number } | null> {
+    const start = (await readJson<IdleState>(this.file))?.start
+    return start?.leftAt === undefined ? null : { day: start.previousDay, at: start.leftAt }
   }
 
   async startAgain(day: string): Promise<void> {

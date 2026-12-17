@@ -184,6 +184,7 @@ const needsResponse = createServiceNeedsResponseHost({
   store,
   markdownStore: () => server.markdownStore,
   ownerAddresses,
+  lastLeft: dayReview.lastLeft,
 })
 const server = createServer({
   upgrading,

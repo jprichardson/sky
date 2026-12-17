@@ -56,6 +56,8 @@ export function createServiceNeedsResponseHost(options: {
   markdownStore: () => MarkdownStore | null
   ownerAddresses?: () => Promise<string[]>
   secrets?: SecretsProvider
+  /** When the owner last left a day for the night (review/idle.ts). */
+  lastLeft?: () => Promise<{ day: string; at: number } | null>
 }): NeedsResponseHost {
   const secrets = options.secrets ?? new KeychainSecretsProvider()
   const scoreLookup = createScoreLookup(options.store)
@@ -83,6 +85,14 @@ export function createServiceNeedsResponseHost(options: {
   }
   refreshMacContacts()
 
+  const startOf = (date: string): number | null => {
+    try {
+      return readDaySync(new PlainDate(date), options.config.DIR_TIME).started?.epochMilliseconds ?? null
+    } catch {
+      return null
+    }
+  }
+
   return createNeedsResponseHost({
     stateDir: path.join(options.config.DIR_USER_DATA, 'state', 'needs-response'),
     markdownBaseDir: options.config.DIR_BASE,
@@ -101,17 +111,11 @@ export function createServiceNeedsResponseHost(options: {
     },
     getTimezone: () => fetchNowSync().timezone,
     // The score follows notebook days: a day stays open past midnight until the next one is started.
-    getDayOf: () =>
-      createDayResolver({
-        timezone: fetchNowSync().timezone,
-        startOf: (date) => {
-          try {
-            return readDaySync(new PlainDate(date), options.config.DIR_TIME).started?.epochMilliseconds ?? null
-          } catch {
-            return null
-          }
-        },
-      }),
+    getDayOf: () => createDayResolver({ timezone: fetchNowSync().timezone, startOf }),
+    getDays: async () => {
+      const left = (await options.lastLeft?.().catch(() => null)) ?? null
+      return { startOf, leftAt: (date) => (left?.day === date ? left.at : null) }
+    },
     today: () => fetchNowSync().plainDateTime.plainDate,
     now: () => Instant.fromEpochMilliseconds(fetchNowSync().epochMilliseconds),
     gmail,

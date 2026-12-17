@@ -110,6 +110,8 @@ export interface ReviewRuntime {
   acknowledge(day: string): Promise<void>
   startStatus?(day: string): Promise<ReviewStart | null>
   startAgain?(day: string): Promise<void>
+  /** When the owner last left a day for the night, seen as the computer went idle; null when Sky never saw it. */
+  lastLeft?(): Promise<{ day: string; at: number } | null>
   /** Every installed recap in display order, `saved` when the day has its file; `id` is the app, run as `recap:<id>`. */
   recaps(day: string): Promise<ReviewRecapSource[]>
   /** Runs one recap; a message says why no file came of it. */

@@ -3,9 +3,10 @@ created: 2026-11-25
 updated: 2026-12-15
 ---
 
-# Needs response and the response score
+# Needs response, the response score and the moon
 
 `lib/needsResponse` finds requests waiting on the owner and scores how fast they get an answer.
+A day when everyone who wrote got one is a full moon.
 Its two screens are the Today card and the `/responses` page.
 The routes live in `service/handler/day/needsResponse.ts`.
 
@@ -100,12 +101,36 @@ Listed messages are not limited this way, because they are the ones the owner wa
 A slow reply to a message that was never flagged earns nothing: nothing says that message needed an answer.
 The usual case is a trailing "thanks", followed three days later by the owner starting a new topic.
 
+## The moon
+
+An empty list is the wrong target.
+On a busy notebook it never happens: one old message nobody means to answer would block the mark for the week it
+stays listed.
+So the moon asks about one day's messages, and leaves the rest of the list out of it (`moons.ts`).
+
+- **Which day.** A message counts for the day it came in, by when its wait began.
+  The day ends when the owner leaves for the night, and what comes in later counts for the next day.
+  `review/idle.ts` knows that moment when the next day starts on its own.
+  A day started by hand does not say, so the evening then ends at 22:00, where the score's clock stops.
+- **What counts as done.** A reply or a tick, before the next day begins.
+  The X says the message never needed an answer, so it counts on neither side.
+- **After leaving.** The idle check sees only the Mac, so a reply sent from a phone at night still counts.
+  The scan finds it once the Mac wakes, and settles the day with the reply's own time for as long as a scan can look
+  back.
+- **A won day stays won.** A message Sky listed only after the owner had left is not held against the evening
+  (`listedAt`), because the list they left was clear.
+- **Only days Sky watched.** A day is counted when the open day changes between two scans.
+  The day someone starts using Sky is the first one watched.
+  Judging earlier days would call them full for want of evidence.
+
 ## Where it is kept
 
 - `state/needs-response/state.json` is the list itself, rebuilt on every scan.
 - `state/needs-response/earned.json` is the record of finished waits: one entry per wait, kept for 60 days.
   It is a separate file so that a version of Sky without the score leaves it alone.
-- Both live in the state directory, never in the notebook.
+- `state/needs-response/moons.json` is how each day went, kept for good.
+  The list and the finished waits are both forgotten in time, so a day can't be counted again later.
+- All three live in the state directory, never in the notebook.
 
 ## Slack links
 

@@ -111,6 +111,8 @@ export interface StoredNeedsResponseEntry {
    * A follow-up from the sender moves `receivedAt` but not this. Absent in state written before the response score.
    */
   waitingSince?: string
+  /** UTC ISO instant this wait first reached the list, so a message Sky found late is not held against the evening. */
+  listedAt?: string
   screen?: NeedsResponseScreenVerdict
 }
 
@@ -128,6 +130,8 @@ export interface NeedsResponseItem {
   receivedLocal: string
   /** Time of the quoted request when a later follow-up determines the conversation time. */
   requestLocal?: string
+  /** True when it came in today, so tonight's moon waits on it. Older messages never do. */
+  today?: boolean
   /** Hours the sender has waited since the message Sky first flagged; a follow-up does not restart it. */
   ageHours: number
   /** What a reply earns right now: 100, 80, 60, 40, 20 or 0. */

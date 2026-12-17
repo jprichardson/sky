@@ -118,6 +118,7 @@ export function createReviewRuntime(
         throw new Error('Automatic day start is off. Use Start on the day page.')
       return idle.startAgain(day)
     },
+    lastLeft: () => (config.HEADLESS ? Promise.resolve(null) : idle.lastLeft()),
     recaps: async (ymd) => {
       const day = new PlainDate(ymd)
       return Promise.all(

@@ -19,6 +19,18 @@ import {
   summarizeEarned,
 } from './earned.ts'
 import { type GmailInboxClient, scanGmailInbox } from './gmailInbox.ts'
+import {
+  answeredSince,
+  countDays,
+  countsFrom,
+  emptyMoons,
+  firstMonth,
+  fullDays,
+  type Moon,
+  monthlyMoons,
+  type MoonsFile,
+  type NotebookDays,
+} from './moons.ts'
 import { calendarDayOf, type DayOf } from './notebookDay.ts'
 import { pendingRequests, type RequestCandidate, separateRequests } from './requests.ts'
 import {
@@ -59,6 +71,8 @@ export interface NeedsResponseHostOptions {
    * Without it, days are calendar days in the timezone.
    */
   getDayOf?: () => DayOf
+  /** When each day began and when the owner left it. Without it no day is counted and there are no moons. */
+  getDays?: () => Promise<NotebookDays>
   now?: () => Instant
   today?: () => PlainDate
   /** Optional live Gmail Inbox scanner (read-only across authorized accounts). */
@@ -75,6 +89,25 @@ export interface NeedsResponseHostOptions {
 /** How the owner cleared a message: the tick says it was answered, the X says it needs no reply. */
 export type NeedsResponseClear = 'responded' | 'dismissed'
 
+/** How tonight's moon stands. The messages it still waits on are the list's items marked `today`. */
+export interface Tonight {
+  /** The notebook's open day, `YYYY-MM-DD`. */
+  day: string
+  /** Messages that came in today and already have an answer. */
+  answered: number
+  /** Each month's moon won so far, oldest first. */
+  moons: Moon[]
+  /** `YYYY-MM`, the first month Sky counted. */
+  since: string
+}
+
+/** A day when everyone got an answer, for its summary. */
+export interface DayMoon {
+  answered: number
+  /** The full days before it, oldest first. */
+  earlier: string[]
+}
+
 export interface NeedsResponseList {
   items: NeedsResponseItem[]
   hasMissed?: boolean
@@ -83,6 +116,8 @@ export interface NeedsResponseList {
   todayPoints: number
   /** Points earned over the last 7 calendar days, today included. Above zero, Today keeps its link to the score. */
   weekPoints: number
+  /** Absent on a notebook with no started day. */
+  tonight?: Tonight
 }
 
 export interface NeedsResponseHost {
@@ -96,6 +131,8 @@ export interface NeedsResponseHost {
   undismiss: (id: string) => Promise<NeedsResponseList>
   /** Points earned per day, with no cap, and how long people waited. */
   score: () => Promise<ResponseScore>
+  /** The day's moon, or null when someone was left waiting, nobody wrote, or Sky did not count that day. */
+  moon: (day: string) => Promise<DayMoon | null>
   openInApp: (id: string) => Promise<void>
   /** Trigger a non-blocking refresh when no scan has happened within the 5-minute freshness window. */
   refreshIfStale: () => void
@@ -143,6 +180,15 @@ async function readEarned(file: string): Promise<EarnedEntry[]> {
   }
 }
 
+async function readMoons(file: string): Promise<MoonsFile> {
+  try {
+    const raw = await readJson<MoonsFile>(file)
+    return raw?.version === 1 && raw.days && typeof raw.days === 'object' ? raw : emptyMoons()
+  } catch {
+    return emptyMoons()
+  }
+}
+
 /** When an item's wait began. State written before the response score has only the latest message's time. */
 function waitingSinceOf(entry: StoredNeedsResponseEntry): string {
   return entry.waitingSince ?? entry.receivedAt
@@ -167,6 +213,7 @@ function toPublicItem(
   nowMs: number,
   resolved: ResolvedSender,
   timezone: string,
+  todayFrom: number | null,
 ): NeedsResponseItem {
   const sinceMs = Instant.from(waitingSinceOf(entry)).epochMilliseconds
   const ageHours = Math.max(0, (nowMs - sinceMs) / 3_600_000)
@@ -191,6 +238,7 @@ function toPublicItem(
     receivedAt: entry.receivedAt,
     receivedLocal: entry.receivedLocal,
     requestLocal: entry.requestLocal,
+    ...(todayFrom !== null && sinceMs > todayFrom ? { today: true } : {}),
     ageHours: Math.round(ageHours * 10) / 10,
     points,
     dropsInMinutes: dropsAt === null ? null : Math.max(0, Math.round((dropsAt - nowMs) / 60_000)),
@@ -207,6 +255,7 @@ export function createNeedsResponseHost(options: NeedsResponseHostOptions): Need
   const statePath = path.join(options.stateDir, 'state.json')
   // Kept beside the list's own state so a version of Sky without the response score leaves it alone.
   const earnedPath = path.join(options.stateDir, 'earned.json')
+  const moonsPath = path.join(options.stateDir, 'moons.json')
   const lockPath = path.join(options.stateDir, 'state.lock')
   const writeEarned = (entries: EarnedEntry[]) => writeJson(earnedPath, { version: 1, entries } satisfies EarnedFile, 2)
   const dayResolver = (): DayOf => options.getDayOf?.() ?? calendarDayOf(options.getTimezone())
@@ -217,7 +266,21 @@ export function createNeedsResponseHost(options: NeedsResponseHostOptions): Need
   let activeScan: Promise<NeedsResponseScanReport> | null = null
   let lastScanMs = 0
 
-  const projectItems = (state: NeedsResponseStateFile, entries = state.items): NeedsResponseItem[] => {
+  const eligible = (entry: StoredNeedsResponseEntry, resolved: ResolvedSender) =>
+    isSenderEligible({
+      registered: resolved.registered,
+      ownerParticipated: entry.ownerParticipated,
+      hasPriorHistory: entry.hasPriorHistory,
+      resolvedBeeperName: entry.resolvedBeeperName,
+    })
+  const senderOf = (entry: StoredNeedsResponseEntry, lookup: SenderLookup) =>
+    resolveSender({ name: entry.senderName, email: entry.senderEmail, phone: entry.senderPhone }, lookup)
+
+  const projectItems = (
+    state: NeedsResponseStateFile,
+    entries = state.items,
+    todayFrom: number | null = null,
+  ): NeedsResponseItem[] => {
     const nowMs = nowFn().epochMilliseconds
     const lookup = options.getSenderLookup()
     const timezone = options.getTimezone()
@@ -236,35 +299,40 @@ export function createNeedsResponseHost(options: NeedsResponseHostOptions): Need
       const ageHours = Math.max(0, (nowMs - receivedMs) / 3_600_000)
       if (isNeedsResponseExpired(ageHours, expiryDays)) continue
 
-      const resolved = resolveSender(
-        { name: entry.senderName, email: entry.senderEmail, phone: entry.senderPhone },
-        lookup,
-      )
-      if (
-        !isSenderEligible({
-          registered: resolved.registered,
-          ownerParticipated: entry.ownerParticipated,
-          hasPriorHistory: entry.hasPriorHistory,
-          resolvedBeeperName: entry.resolvedBeeperName,
-        })
-      ) {
-        continue
-      }
+      const resolved = senderOf(entry, lookup)
+      if (!eligible(entry, resolved)) continue
 
-      visible.push(toPublicItem(entry, nowMs, resolved, timezone))
+      visible.push(toPublicItem(entry, nowMs, resolved, timezone, todayFrom))
     }
 
     return sortNeedsResponseItems(visible)
   }
 
   const listOf = async (state: NeedsResponseStateFile): Promise<NeedsResponseList> => {
-    const points = recentPoints(await readEarned(earnedPath), todayFn().ymd)
+    const day = todayFn().ymd
+    const [earned, moons, days] = await Promise.all([
+      readEarned(earnedPath),
+      readMoons(moonsPath),
+      options.getDays?.() ?? null,
+    ])
+    const points = recentPoints(earned, day)
+    const from = days && countsFrom(moons, days, day, options.getTimezone())
     return {
-      items: projectItems(state),
+      items: projectItems(state, state.items, from),
       hasMissed: Object.values(state.skipped).some((entry) => state.dismissed[entry.id]?.version !== entry.version),
       lastScanAt: state.lastScanAt,
       todayPoints: points.today,
       weekPoints: points.week,
+      ...(from === null
+        ? {}
+        : {
+            tonight: {
+              day,
+              answered: answeredSince(earned, from),
+              moons: monthlyMoons(moons),
+              since: firstMonth(moons, day),
+            },
+          }),
     }
   }
 
@@ -299,7 +367,7 @@ export function createNeedsResponseHost(options: NeedsResponseHostOptions): Need
         summary: entry.summary,
         addedAt: nowFn().toString(),
       })
-      current.items[id] = entry
+      current.items[id] = { ...entry, listedAt: nowFn().toString() }
       delete current.skipped[id]
       await writeJson(statePath, current, 2)
       return current
@@ -547,7 +615,8 @@ export function createNeedsResponseHost(options: NeedsResponseHostOptions): Need
         waitingSince,
         screen: verdict ?? undefined,
       }
-      if (admitted) nextItems[candidate.id] = entry
+      const listedAt = priorItem && waitingSinceOf(priorItem) === waitingSince ? priorItem.listedAt : nowStr
+      if (admitted) nextItems[candidate.id] = { ...entry, listedAt }
       else skipped[candidate.id] = entry
     }
 
@@ -568,7 +637,7 @@ export function createNeedsResponseHost(options: NeedsResponseHostOptions): Need
       for (const correction of corrections) {
         const entry = skipped[correction.id]
         if (entry?.version !== correction.version) continue
-        nextItems[entry.id] = entry
+        nextItems[entry.id] = { ...entry, listedAt: latest.items[entry.id]?.listedAt ?? nowStr }
         delete skipped[entry.id]
       }
       // What this scan learned about waits that ended.
@@ -606,6 +675,20 @@ export function createNeedsResponseHost(options: NeedsResponseHostOptions): Need
           timezone,
           dayOf,
         })
+      }
+      const days = await options.getDays?.()
+      if (days) {
+        const moonsBefore = await readMoons(moonsPath)
+        const moons = countDays(moonsBefore, {
+          today: todayFn().ymd,
+          days,
+          timezone,
+          nowMs: now.epochMilliseconds,
+          listed: Object.values(initialState.items).filter((entry) => eligible(entry, senderOf(entry, senderLookup))),
+          dismissed: latest.dismissed,
+          earned,
+        })
+        if (JSON.stringify(moons) !== JSON.stringify(moonsBefore)) await writeJson(moonsPath, moons, 2)
       }
       earned = pruneEarned(earned, now.epochMilliseconds)
       if (JSON.stringify(earned) !== JSON.stringify(earnedBefore)) await writeEarned(earned)
@@ -690,6 +773,13 @@ export function createNeedsResponseHost(options: NeedsResponseHostOptions): Need
 
   const score = async () => summarizeEarned(await readEarned(earnedPath), { today: todayFn().ymd })
 
+  const moon = async (day: string): Promise<DayMoon | null> => {
+    const full = fullDays(await readMoons(moonsPath))
+    const own = full.find((record) => record.day === day)
+    if (!own) return null
+    return { answered: own.answered, earlier: full.filter((record) => record.day < day).map((record) => record.day) }
+  }
+
   const openInApp = async (id: string) => {
     const state = await readStateSafely(statePath)
     const entry = state.items[id]
@@ -708,5 +798,5 @@ export function createNeedsResponseHost(options: NeedsResponseHostOptions): Need
     void scan().catch(() => {})
   }
 
-  return { list, missed, addMissed, scan, dismiss, undismiss, score, openInApp, refreshIfStale }
+  return { list, missed, addMissed, scan, dismiss, undismiss, score, moon, openInApp, refreshIfStale }
 }

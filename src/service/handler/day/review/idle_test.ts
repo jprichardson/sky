@@ -269,3 +269,26 @@ test('input before the cutoff cancels that idle gap and zero disables automatic 
     await rm(dir, { recursive: true, force: true })
   }
 })
+
+test('the moment the owner left for the night outlasts their return', async () => {
+  const dir = await makeTempDir({ prefix: 'sky-last-left-' })
+  const evening = MIDNIGHT - HOUR
+  const idle = new ReviewIdle(dir, async () => {})
+  try {
+    await sample(idle, evening, 0)
+    const beforeTheStart = await idle.lastLeft()
+    await sample(idle, MIDNIGHT + 5 * HOUR, 6 * HOUR)
+    await waitForStart(idle)
+    const overnight = await idle.lastLeft()
+    await sample(idle, MIDNIGHT + 8 * HOUR, 0, { notebookDay: TODAY })
+    assert({
+      given: 'a last key press an hour before midnight, a day that starts on its own, and a morning back at the keys',
+      should: 'name the evening’s last input for the day it ended, through the return',
+      actual: [beforeTheStart, overnight, await idle.lastLeft()],
+      expected: [null, { day: DAY, at: evening }, { day: DAY, at: evening }],
+    })
+  } finally {
+    await waitForStart(idle)
+    await rm(dir, { recursive: true, force: true })
+  }
+})

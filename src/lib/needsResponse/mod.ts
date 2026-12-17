@@ -9,6 +9,7 @@ export {
   type ScanGmailInboxResult,
 } from './gmailInbox.ts'
 export { QUIET_HOURS, RESPONSE_MARK_HOURS, RESPONSE_POINTS } from './marks.ts'
+export { type AnsweredDay, type Moon, type MoonsFile, type NotebookDays } from './moons.ts'
 export { calendarDayOf, createDayResolver, type DayOf } from './notebookDay.ts'
 export {
   isNeedsResponseExpired,
@@ -29,10 +30,12 @@ export {
 } from './sender.ts'
 export {
   createNeedsResponseHost,
+  type DayMoon,
   type NeedsResponseClear,
   type NeedsResponseHost,
   type NeedsResponseHostOptions,
   type NeedsResponseList,
+  type Tonight,
 } from './store.ts'
 export type {
   AnsweredExchange,
