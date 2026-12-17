@@ -728,36 +728,25 @@ export function createPeopleStore(store: MarkdownStore, baseDir: string, dirs: s
       }
       for (const key of ['title', 'location', 'sector'] as const) if (next[key] !== previous[key]) set(key, next[key])
       if (input.met !== previous.met) set('met', input.met ? metValue(input.met) : undefined)
-      for (const [key, values, old] of [
-        ['personal', input.emailPersonal, previous.emailPersonal],
-        ['business', input.emailBusiness, previous.emailBusiness],
+      for (const [field, personal, business, oldPersonal, oldBusiness] of [
+        ['email', input.emailPersonal, input.emailBusiness, previous.emailPersonal, previous.emailBusiness],
+        ['phone', input.phonePersonal, input.phoneBusiness, previous.phonePersonal, previous.phoneBusiness],
       ] as const) {
-        if (same(values, old)) continue
-        if (typeof current.doc.yaml.email === 'string') yaml.set('email', { personal: previous.emailPersonal })
-        if (values.length) {
-          mapAt('email')
-          yaml.setIn(['email', key], values)
-        } else if (yaml.hasIn(['email', key])) yaml.deleteIn(['email', key])
-      }
-      dropEmpty(yaml, 'email')
-      for (const [key, values, old] of [
-        ['personal', input.phonePersonal, previous.phonePersonal],
-        ['business', input.phoneBusiness, previous.phoneBusiness],
-      ] as const) {
-        if (same(values, old)) continue
-        if (
-          typeof current.doc.yaml.phone === 'string' ||
-          typeof current.doc.yaml.phone === 'number' ||
-          Array.isArray(current.doc.yaml.phone)
-        ) {
-          yaml.set('phone', { personal: previous.phonePersonal })
+        if (same(personal, oldPersonal) && same(business, oldBusiness)) continue
+        // A legacy scalar or list holds personal contacts. Carry them into the new map even
+        // when only the business field changed. Existing maps keep comments and other keys.
+        const mapped = isMap(yaml.get(field, true))
+        if (!mapped) yaml.delete(field)
+        for (const [key, values, old] of [
+          ['personal', personal, oldPersonal],
+          ['business', business, oldBusiness],
+        ] as const) {
+          if (mapped && same(values, old)) continue
+          if (values.length) yaml.setIn([field, key], values)
+          else if (yaml.hasIn([field, key])) yaml.deleteIn([field, key])
         }
-        if (values.length) {
-          mapAt('phone')
-          yaml.setIn(['phone', key], values)
-        } else if (yaml.hasIn(['phone', key])) yaml.deleteIn(['phone', key])
+        dropEmpty(yaml, field)
       }
-      dropEmpty(yaml, 'phone')
       /** Set `key` where `other` stood when only that one exists; `other` goes either way. */
       const setInPlaceOf = (key: string, other: string, value: unknown) => {
         const map = yaml.contents

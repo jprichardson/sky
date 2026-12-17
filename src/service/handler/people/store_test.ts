@@ -1303,3 +1303,32 @@ test('References HTTP routes update old spellings, rename files after a name cha
     await f.close()
   }
 })
+
+test('Adding work contacts keeps legacy personal emails and phone numbers', async () => {
+  const f = await fixture()
+  try {
+    await f.seed(
+      'people/Jane.md',
+      '---\nname: Jane Doe\nemail: [jane@example.com, jane@atlas.example]\nphone: "212-555-0100"\n---\n',
+    )
+    const before = await f.profiles.detail('person', 'people/Jane.md')
+    const saved = await f.profiles.save({
+      ...before,
+      emailBusiness: ['jane@cedar.example'],
+      phoneBusiness: ['212-555-0101'],
+    })
+    assert({
+      given: 'a list of email addresses and a single phone number on an older profile',
+      should: 'add the new business contacts without dropping any previous contacts',
+      actual: [saved.emailPersonal, saved.emailBusiness, saved.phonePersonal, saved.phoneBusiness],
+      expected: [
+        ['jane@example.com', 'jane@atlas.example'],
+        ['jane@cedar.example'],
+        ['212-555-0100'],
+        ['212-555-0101'],
+      ],
+    })
+  } finally {
+    await f.close()
+  }
+})
