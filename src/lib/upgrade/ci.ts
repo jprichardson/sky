@@ -1,7 +1,6 @@
 import { mkdir, readdir, stat, unlink } from 'node:fs/promises'
 import * as path from 'node:path'
 import { readJson, writeJson } from '#lib/jobs/files.ts'
-import { env } from '#shared/sys/mod.ts'
 import { Instant } from '#universal/dates/nbdt/mod.ts'
 import { gitText, isCommit } from './git.ts'
 import { digest, nowMs, type UpdateMode } from './state.ts'
@@ -226,8 +225,10 @@ export function resultForGate(
   }
 }
 
-function resolveToken(explicit?: string | null): string | undefined {
+async function resolveToken(explicit?: string | null): Promise<string | undefined> {
   if (explicit === null) return undefined
+  // Recovery imports CI error types before the installed config (loaded by sys/env) is safe to read.
+  const { env } = await import('#shared/sys/mod.ts')
   const raw = explicit !== undefined ? explicit : env.get('GITHUB_TOKEN') || env.get('GH_TOKEN')
   const trimmed = raw?.trim()
   return trimmed ? trimmed : undefined
@@ -586,7 +587,7 @@ export async function verifyCI(code: string, target: string, options: VerifyCIOp
     signal: options.signal,
     cacheDir: options.cacheDir,
     fetchImpl: options.fetch ?? fetch,
-    token: resolveToken(options.token),
+    token: await resolveToken(options.token),
   }
 
   const runsUrl = new URL(`${API_BASE}actions/workflows/tests.yml/runs`)

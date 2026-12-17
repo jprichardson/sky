@@ -609,9 +609,12 @@ test('Independent recovery handles an interrupted write and a lost acknowledgmen
         const state = await journal(install.root)
         await rename(path.join(install.notebook, newName), path.join(snapshotDir(install, record.id), 'retired-0'))
         await writeJson(pausePath(install.root), { ...pause, owner: 2147483647 })
-        const result = await runCommand(process.execPath, ['--no-env-file', rescueFile(install.root), '--service'])
+        await note(install.home, '.sky/config.jsonc', JSON.stringify({ timezone: 'Invalid/Timezone' }))
+        const result = await runCommand(process.execPath, ['--no-env-file', rescueFile(install.root), '--service'], {
+          env: { HOME: install.home },
+        })
         assert({
-          given: 'a dead updater and a file already moved, before its replacement was published',
+          given: 'a dead updater, a partially moved file and an invalid installation config',
           should: 'refuse new workers and recover from the journal without the installed CLI',
           actual: [
             !!rejected,

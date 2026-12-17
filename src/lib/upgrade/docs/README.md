@@ -1,6 +1,6 @@
 ---
 created: 2026-12-13
-updated: 2026-12-13
+updated: 2026-12-17
 ---
 
 # Git updates and notebook verification
@@ -66,6 +66,8 @@ The approval ID is a digest of the whole plan.
 CLI approval applies only to that ID, and an automatic retry must recheck the policy before publishing.
 
 The isolated worktree installs both frozen lockfiles with a separate home and data directory.
+The notebook inventory excludes the top-level [agent directories](../../../../docs/nbfs.md#agent-directories).
+Each agent has its own build and checkpoint, so a parent migration cannot target an agent path.
 The verification processes get the notebook layout, time zone and headless setting in a minimal configuration.
 Sky omits the owner's credentials, dotenv files and custom command directories from that environment.
 These processes run trusted CI-approved code as the local user.
@@ -99,6 +101,8 @@ The Git tree and branch ref can switch separately, so recovery compares each aga
 
 Before publishing, Sky bundles a recovery program outside the checkout and starts a separate watcher.
 After a reboot the launcher can run the same program before importing application dependencies.
+Recovery must be able to take its locks even when `config.jsonc` is invalid.
+Resolve machine-local paths from the OS home and defer loading notebook settings and CI credentials until needed.
 A service under test binds with requests still paused and reports its actual SHA.
 Sky rechecks the checkout, branch and prior checkpoint after startup before advancing the checkpoint.
 Recovery rolls back an incomplete transaction or reopens the gate for an already committed one.
