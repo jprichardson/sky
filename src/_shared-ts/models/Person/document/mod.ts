@@ -7,6 +7,18 @@ import { stringify } from '#shared/yaml/mod.ts'
 import { REGEX_YM_EXACT, REGEX_YMD_EXACT } from '#universal/dates/mod.ts'
 import { PlainDate, PlainYear, PlainYearMonth } from '#universal/dates/nbdt/mod.ts'
 
+/** Structured affiliations accept one name or a list. The legacy top-level org stays separate. */
+export function orgsFromYaml(yaml: Record<string, unknown>): { current: string[]; past: string[] } {
+  const orgs = yaml['orgs']
+  if (!orgs || typeof orgs !== 'object' || Array.isArray(orgs)) return { current: [], past: [] }
+  const names = (value: unknown) =>
+    (Array.isArray(value) ? value : [value]).filter(
+      (name): name is string => typeof name === 'string' && name.trim() !== '',
+    )
+  const fields = orgs as Record<string, unknown>
+  return { current: names(fields['current']), past: names(fields['past']) }
+}
+
 export default class PersonDocument extends Document {
   constructor(yaml: Record<string, unknown> = {}, markdown = '', yamlError?: string) {
     // Normalize tags to string format if they're an array or other format
@@ -93,26 +105,7 @@ export default class PersonDocument extends Document {
    * Both current and past accept string or array of strings in YAML.
    */
   get orgs(): { current: string[]; past: string[] } {
-    const orgsRaw = this.yaml['orgs']
-    if (!orgsRaw || typeof orgsRaw !== 'object' || Array.isArray(orgsRaw)) {
-      return { current: [], past: [] }
-    }
-
-    const parseArray = (value: unknown): string[] => {
-      if (Array.isArray(value)) {
-        return value.filter((item): item is string => typeof item === 'string' && item.trim() !== '')
-      }
-      if (typeof value === 'string' && value.trim() !== '') {
-        return [value]
-      }
-      return []
-    }
-
-    const obj = orgsRaw as Record<string, unknown>
-    return {
-      current: parseArray(obj['current']),
-      past: parseArray(obj['past']),
-    }
+    return orgsFromYaml(this.yaml)
   }
 
   /**

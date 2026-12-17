@@ -509,6 +509,9 @@ const FILTER_TYPES: Record<string, FilterDef> = {
       nameContains: 'String',
       org: 'String',
       orgContains: 'String',
+      currentOrg: 'String # Organization name in org or orgs.current',
+      pastOrg: 'String # Organization name in orgs.past',
+      anyOrg: 'String # Current or past organization name',
       titleContains: 'String',
       locatedIn: 'String',
       tagsContains: 'String',
@@ -784,7 +787,8 @@ function generateSchema(): string {
   for (const typeName of Object.keys(DOCUMENT_TYPES)) {
     const pluralName = pluralize(typeName)
     const filterName = `${typeName}Filter`
-    lines.push(`  ${pluralName}(where: ${filterName}, limit: Int, orderBy: OrderBy): [${typeName}!]!`)
+    const paging = typeName === 'Person' ? ', offset: Int' : ''
+    lines.push(`  ${pluralName}(where: ${filterName}, limit: Int${paging}, orderBy: OrderBy): [${typeName}!]!`)
   }
   lines.push('')
   lines.push('  # Generic query across all document types')

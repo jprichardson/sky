@@ -1,4 +1,6 @@
 import type { Document } from '#shared/models/Markdown/mod.ts'
+import { orgsFromYaml } from '#shared/models/Person/document/mod.ts'
+import { normalizeName } from '#shared/models/Store/normalize.ts'
 import { matchesContains, matchesExact } from '../filters/mod.ts'
 import {
   type ActivityFilter,
@@ -20,9 +22,17 @@ export interface PersonFilter extends TagFilter, TextFilter, ActivityFilter {
   nameContains?: string
   org?: string
   orgContains?: string
+  currentOrg?: string
+  pastOrg?: string
+  anyOrg?: string
   titleContains?: string
   /** A place by name or reference: people located there or anywhere inside it */
   locatedIn?: string
+}
+
+function hasOrg(names: string[], org: string): boolean {
+  const key = normalizeName(org)
+  return names.some((name) => normalizeName(name) === key)
 }
 
 export function matchesPersonFilter(doc: Document, filter: PersonFilter, ctx?: ResolverContext): boolean {
@@ -31,22 +41,19 @@ export function matchesPersonFilter(doc: Document, filter: PersonFilter, ctx?: R
   if (filter.nameContains && !matchesContains(doc, 'name', filter.nameContains)) return false
   if (filter.org && !matchesExact(doc, 'org', filter.org)) return false
   if (filter.orgContains && !matchesContains(doc, 'org', filter.orgContains)) return false
+  if (filter.currentOrg != null || filter.pastOrg != null || filter.anyOrg != null) {
+    const { current, past } = orgsFromYaml(doc.yaml)
+    const primary = getOptionalStringField(doc, 'org')
+    if (primary?.trim()) current.push(primary)
+    if (filter.currentOrg != null && !hasOrg(current, filter.currentOrg)) return false
+    if (filter.pastOrg != null && !hasOrg(past, filter.pastOrg)) return false
+    if (filter.anyOrg != null && !hasOrg(current, filter.anyOrg) && !hasOrg(past, filter.anyOrg)) return false
+  }
   if (filter.titleContains && !matchesContains(doc, 'title', filter.titleContains)) return false
   if (!matchesTagFilter(doc, filter)) return false
   if (!matchesTextFilter(doc, filter)) return false
   if (!matchesActivityFilter(doc, filter)) return false
   return true
-}
-
-/** Org lists tolerate a bare string as well as the array the schema promises. */
-function parseOrgArray(value: unknown): string[] {
-  if (Array.isArray(value)) {
-    return value.filter((item): item is string => typeof item === 'string' && item.trim() !== '')
-  }
-  if (typeof value === 'string' && value.trim() !== '') {
-    return [value]
-  }
-  return []
 }
 
 export function docToPerson(doc: Document, path: string) {
@@ -62,23 +69,13 @@ export function docToPerson(doc: Document, path: string) {
       : []
   const met = getField(doc, 'met')
 
-  // Parse orgs structure: { current: string[], past: string[] }
-  const orgsRaw = getField(doc, 'orgs')
-  const orgs =
-    orgsRaw && typeof orgsRaw === 'object' && !Array.isArray(orgsRaw)
-      ? {
-          current: parseOrgArray((orgsRaw as Record<string, unknown>)['current']),
-          past: parseOrgArray((orgsRaw as Record<string, unknown>)['past']),
-        }
-      : { current: [], past: [] }
-
   return {
     // A list-name profile's name is its preferred entry, matching
     // PersonDocument.name — getStringField would blank every list-name row.
     name: names[0] ?? '',
     names,
     org: getOptionalStringField(doc, 'org'),
-    orgs,
+    orgs: orgsFromYaml(doc.yaml),
     title: getOptionalStringField(doc, 'title'),
     location: getOptionalStringField(doc, 'location'),
     met: met != null ? String(met) : null,

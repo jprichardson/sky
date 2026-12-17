@@ -15,7 +15,7 @@ type Query {
   videos(where: VideoFilter, limit: Int, orderBy: OrderBy): [Video!]!
   recaps(where: RecapFilter, limit: Int, orderBy: OrderBy): [Recap!]!
   messages(where: MessageFilter, limit: Int, orderBy: OrderBy): [Message!]!
-  people(where: PersonFilter, limit: Int, orderBy: OrderBy): [Person!]!
+  people(where: PersonFilter, limit: Int, offset: Int, orderBy: OrderBy): [Person!]!
   orgs(where: OrgFilter, limit: Int, orderBy: OrderBy): [Org!]!
   projects(where: ProjectFilter, limit: Int, orderBy: OrderBy): [Project!]!
   decisions(where: DecisionFilter, limit: Int, orderBy: OrderBy): [Decision!]!
@@ -512,6 +512,9 @@ input PersonFilter {
   nameContains: String
   org: String
   orgContains: String
+  currentOrg: String # Organization name in org or orgs.current
+  pastOrg: String # Organization name in orgs.past
+  anyOrg: String # Current or past organization name
   titleContains: String
   locatedIn: String
   tagsContains: String

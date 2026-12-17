@@ -395,7 +395,11 @@ interface TruncationSink {
 export function listResolver<F, R>(spec: EntitySpec<F, R>, ctx: ResolverContext) {
   const map = spec.mapper(ctx)
 
-  return (args: { where?: F; limit?: number; orderBy?: OrderBy }, gqlCtx?: unknown, info?: unknown): R[] => {
+  return (
+    args: { where?: F; limit?: number; offset?: number; orderBy?: OrderBy },
+    gqlCtx?: unknown,
+    info?: unknown,
+  ): R[] => {
     let results = ctx.domain.entriesByType(spec.type)
     const selects = spec.selects
     if (selects) results = results.filter(({ doc, path }) => selects(doc, path))
@@ -404,27 +408,40 @@ export function listResolver<F, R>(spec: EntitySpec<F, R>, ctx: ResolverContext)
       const where = args.where
       results = results.filter(({ doc, path }) => spec.matches(doc, where, path, ctx))
     }
+    // A count-only request needs the match count but no scores or document rows.
+    if (args.limit === 0) return map(limitResults(results, args, spec.type, gqlCtx, info))
     // RELEVANCE orders a text search by recency with a lift for strong hits
     // before the cap, so the limit keeps the best matches rather than the
     // newest (relevance.ts). Everything else keeps newest-first.
     if (args.orderBy === 'RELEVANCE') results = sortByRelevance(results, args.where, total)
     else if (spec.sortByDate) results = sortByDateDesc(results)
     else if (spec.rank) results = spec.rank(results, ctx)
-    const cap = args.limit ?? (hasDateBounds(args.where) ? Infinity : DEFAULT_QUERY_LIMIT)
-    if (results.length > cap) {
-      const sink = gqlCtx as TruncationSink | undefined
-      if (sink?.truncations) {
-        const i = info as { path?: { key?: string | number }; fieldName?: string } | undefined
-        sink.truncations.push({
-          field: String(i?.path?.key ?? i?.fieldName ?? spec.type),
-          matched: results.length,
-          returned: cap,
-          limit: cap,
-          defaulted: args.limit == null,
-        })
-      }
-      results = results.slice(0, cap)
-    }
-    return map(results)
+    return map(limitResults(results, args, spec.type, gqlCtx, info))
   }
+}
+
+function limitResults<T>(
+  results: T[],
+  args: { limit?: number; offset?: number; where?: unknown },
+  type: string,
+  gqlCtx?: unknown,
+  info?: unknown,
+): T[] {
+  const cap = args.limit ?? (hasDateBounds(args.where) ? results.length : DEFAULT_QUERY_LIMIT)
+  const offset = Math.max(0, args.offset ?? 0)
+  if (offset === 0 && results.length <= cap) return results
+  // Later pages also omit matches. Report the full count even on the last page.
+  const page = results.slice(offset, offset + cap)
+  const sink = gqlCtx as TruncationSink | undefined
+  if (sink?.truncations) {
+    const i = info as { path?: { key?: string | number }; fieldName?: string } | undefined
+    sink.truncations.push({
+      field: String(i?.path?.key ?? i?.fieldName ?? type),
+      matched: results.length,
+      returned: page.length,
+      limit: cap,
+      defaulted: args.limit == null,
+    })
+  }
+  return page
 }
