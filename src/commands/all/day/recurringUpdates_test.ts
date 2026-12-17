@@ -196,6 +196,9 @@ for (const startDay of [false, true]) {
     await withRecurringNotebook(async (notebook) => {
       const { config } = notebook.context
       const todayFile = path.join(config.DIR_TIME, dayFile(TODAY))
+      const futureFile = path.join(config.DIR_TIME, dayFile(FUTURE))
+      const plan = '- Existing plan\n\n  Review the draft.\n  \n  - Check the figures\n    - Check the totals'
+      await outputFile(futureFile, (await readTextFile(futureFile)).replace('- Existing plan', plan))
       const pastFile = path.join(config.DIR_TIME, dayFile(PAST))
       const pastBefore = await readTextFile(pastFile)
       await rm(todayFile)
@@ -218,18 +221,21 @@ for (const startDay of [false, true]) {
             })
           : await tasks.run('day:sr:update', { day: FUTURE })
         const expected = expectedLists('Future', true, true)
+        expected.professionalTodos[0] =
+          'Existing plan\n\nReview the draft.\n\n- Check the figures\n  - Check the totals'
         expected.professionalTodos.push('Scheduled task')
         expected.started = startDay
         const pastAfter = await readTextFile(pastFile)
         const pastLists = await lists(notebook, PAST)
         assert({
-          given: 'a selected future day and no file for the system date',
+          given: 'a future day with notes and nested bullets on a planned task and no file for the system date',
           should: startDay
             ? 'put recurring tasks, scheduled items and reminders on that day, roll past reminders, and not create today'
             : 'put recurring tasks, scheduled items and reminders on that day without creating today',
           actual: {
             status: result.status,
             lists: await lists(notebook, FUTURE),
+            planIntact: (await readTextFile(futureFile)).includes(plan),
             todayExists: await exists(todayFile),
             pastHandled: startDay
               ? pastLists.professionalTodos.join(',') === 'Existing plan' && pastLists.reminders.length === 0
@@ -239,6 +245,7 @@ for (const startDay of [false, true]) {
           expected: {
             status: 'success',
             lists: expected,
+            planIntact: true,
             todayExists: false,
             pastHandled: true,
             scheduleDrained: true,

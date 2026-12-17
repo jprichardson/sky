@@ -94,8 +94,8 @@ export default class ListDocument extends Document {
     // Splice into the document's own text — never rebuild it from its lists.
     // The rebuild dropped prose between and after lists, and lost the whole
     // header whenever the first list could not be string-matched.
-    const lines = this.toMarkdown({ links: false }).split('\n')
-    const titles = this._lists.map((l) => l.title)
+    const markdown = this.toMarkdown({ links: false })
+    const lines = markdown.split('\n')
     const listLines = listObj.toMarkdown().split('\n')
 
     let assembled: string[]
@@ -104,10 +104,10 @@ export default class ListDocument extends Document {
       while (lines.length > 0 && lines[lines.length - 1].trim() === '') lines.pop()
       assembled = [...lines, '', ...listLines, '']
     } else if (clampedIndex < this._lists.length) {
-      const region = locateList(lines, titles, clampedIndex)
+      const region = this.locateList(markdown, clampedIndex)
       assembled = [...lines.slice(0, region.heading), ...listLines, '', ...lines.slice(region.heading)]
     } else {
-      const region = locateList(lines, titles, this._lists.length - 1)
+      const region = this.locateList(markdown, this._lists.length - 1)
       assembled = [...lines.slice(0, region.last + 1), '', ...listLines, ...lines.slice(region.last + 1)]
     }
 
@@ -125,8 +125,9 @@ export default class ListDocument extends Document {
   public replaceList(listIndexOrTitle: number | string, newList: ItemList): this {
     const list = this.findListFromIndexOrTitle(listIndexOrTitle)
     const index = this._lists.indexOf(list)
-    const titles = this._lists.map((l) => l.title)
-    const newMarkdown = spliceList(this.toMarkdown(), titles, index, newList.toMarkdown())
+    const markdown = this.toMarkdown()
+    const region = this.locateList(markdown, index)
+    const newMarkdown = spliceList(markdown, region, newList.toMarkdown(region.list))
     const doc = (this.constructor as typeof ListDocument).fromMarkdown(newMarkdown) as this
 
     // replace links
@@ -162,12 +163,10 @@ export default class ListDocument extends Document {
     const itemList = this._lists.at(index)
     if (!itemList) throw new Error(`Cannot find list with index ${index}.`)
     const at = index < 0 ? this._lists.length + index : index
-    const titles = this._lists.map((l) => l.title)
-
-    // Take the region out by structure (see locateList), along with one
-    // adjacent blank line so the neighbours keep a single separator.
-    const lines = this.toMarkdown().split('\n')
-    const region = locateList(lines, titles, at)
+    const markdown = this.toMarkdown()
+    const lines = markdown.split('\n')
+    // Take one adjacent blank line so neighbours keep a single separator.
+    const region = this.locateList(markdown, at)
     let from = region.heading
     let to = region.last
     if (to + 1 < lines.length && lines[to + 1].trim() === '') to++
@@ -180,6 +179,33 @@ export default class ListDocument extends Document {
       throw new Error(`removeList(): the document did not drop the "${itemList.title}" list`)
     }
     return doc
+  }
+
+  /**
+   * Use the same heading/list token pairs as the reader. A list can contain
+   * paragraphs, nested lists and blank lines before its final item ends.
+   */
+  private locateList(markdown: string, index: number): ListRegion {
+    const tokens = this.markdownTokens
+    // The rendered document includes frontmatter. Marked's tokens cover the body only.
+    let cursor = markdown.length - splitYamlMarkdown(markdown).markdown.length
+    let ordinal = 0
+    for (const [i, token] of tokens.entries()) {
+      // The frontmatter splitter consumes any leading blank lines in the body.
+      if (token.type === 'space') continue
+      const start = markdown.indexOf(token.raw, cursor)
+      if (start < 0) break
+      cursor = start + token.raw.length
+      if (!isListHeading(tokens, i) || ordinal++ !== index) continue
+
+      const list = tokens[i + 1] as marked.Tokens.List
+      if (!markdown.startsWith(list.raw, cursor)) break
+      const heading = markdown.slice(0, start).split('\n').length - 1
+      const first = heading + token.raw.split('\n').length - 1
+      const last = first + list.raw.trimEnd().split('\n').length - 1
+      return { heading, first, last, list }
+    }
+    throw new Error(`Cannot locate list ${index} ("${this._lists[index]?.title}") in the document`)
   }
 
   public findListIndex(predicate: (list: ItemList) => boolean): number {
@@ -214,66 +240,16 @@ export default class ListDocument extends Document {
   }
 }
 
-const LIST_HEADING = /^##\s+(.+?)\s*$/
-const BULLET_LINE = /^\s*[-*+](\s|$)/
-
 interface ListRegion {
-  /** Line index of the `##` heading */
   heading: number
-  /** Line index of the first bullet */
   first: number
-  /** Line index of the last bullet */
   last: number
+  list: marked.Tokens.List
 }
 
-/**
- * Locate the `index`-th list — its `##` heading line through its last
- * bullet — in rendered markdown, by structure rather than by string match.
- *
- * String-matching `ItemList.toMarkdown()` (which renders no blank line
- * after the heading) silently missed any file spelled the ordinary
- * hand-written way, and callers then reported success over an unchanged
- * document. The Nth heading-whose-next-content-is-a-bullet region is the
- * Nth parsed list; a blank run stays inside the region only when more
- * bullets follow (a hand-written loose list is one region); a list that
- * cannot be located is an error, never a no-op.
- */
-function locateList(lines: string[], titles: string[], index: number): ListRegion {
-  const isBlank = (line: string) => line.trim() === ''
-
-  let ordinal = -1
-  for (let i = 0; i < lines.length; i++) {
-    const heading = lines[i].match(LIST_HEADING)
-    if (!heading) continue
-    // A list heading is one whose next non-blank line is a bullet.
-    let first = i + 1
-    while (first < lines.length && isBlank(lines[first])) first++
-    if (first >= lines.length || !BULLET_LINE.test(lines[first])) continue
-    ordinal++
-    if (ordinal < index) continue
-    if (heading[1].trim() !== titles[index]?.trim()) break
-
-    let last = first
-    let probe = first + 1
-    while (probe < lines.length) {
-      if (BULLET_LINE.test(lines[probe])) {
-        last = probe
-        probe++
-        continue
-      }
-      if (isBlank(lines[probe])) {
-        let ahead = probe
-        while (ahead < lines.length && isBlank(lines[ahead])) ahead++
-        if (ahead < lines.length && BULLET_LINE.test(lines[ahead])) {
-          probe = ahead
-          continue
-        }
-      }
-      break
-    }
-    return { heading: i, first, last }
-  }
-  throw new Error(`Cannot locate list ${index} ("${titles[index]}") in the document`)
+function isListHeading(tokens: marked.TokensList, index: number): boolean {
+  const token = tokens[index]
+  return token.type === 'heading' && token.depth === 2 && tokens[index + 1]?.type === 'list'
 }
 
 /**
@@ -281,9 +257,8 @@ function locateList(lines: string[], titles: string[], index: number): ListRegio
  * the document alone — the file's own spelling between heading and first
  * bullet included.
  */
-function spliceList(markdown: string, titles: string[], index: number, replacement: string): string {
+function spliceList(markdown: string, region: ListRegion, replacement: string): string {
   const lines = markdown.split('\n')
-  const region = locateList(lines, titles, index)
   const gap = lines.slice(region.heading + 1, region.first)
   const [newHeading, ...newItems] = replacement.split('\n')
   return [...lines.slice(0, region.heading), newHeading, ...gap, ...newItems, ...lines.slice(region.last + 1)].join(
@@ -295,7 +270,7 @@ function parseItemListsFromTokens(tokens: marked.TokensList): ItemList[] {
   const items: ItemList[] = []
 
   tokens.forEach((token, i) => {
-    if (token.type === 'heading' && token.depth === 2 && tokens[i + 1]?.type === 'list') {
+    if (isListHeading(tokens, i)) {
       const dic = ItemList.fromMarkdownTokens([token, tokens[i + 1]] as marked.TokensList)
       items.push(dic)
       return

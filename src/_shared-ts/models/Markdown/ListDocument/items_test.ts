@@ -114,6 +114,61 @@ Closing prose stays put.
   })
 })
 
+const TASK_WITH_NOTES = `- Review Atlas
+
+  Read the [brief](https://example.com/brief).
+
+  - Check the outline
+    - Check the examples
+
+  Bring questions.`
+
+const PLAN_WITH_NOTES = `# Plans
+
+## Tasks
+
+${TASK_WITH_NOTES}
+- Book a room
+
+Closing prose stays put.
+
+## Calls
+- Call Jane Doe
+`
+
+test('ListDocument.addItem keeps notes and nested bullets with their parent task', () => {
+  const updated = ListDocument.fromMarkdown(PLAN_WITH_NOTES).addItem('Tasks', 'Send invitations')
+  assert({
+    given: 'a task with paragraphs and nested bullets followed by another task and prose',
+    should: 'append one top-level task and preserve the existing Markdown',
+    actual: updated.toMarkdown({ yaml: false }),
+    expected: PLAN_WITH_NOTES.replace('- Book a room', '- Book a room\n- Send invitations'),
+  })
+})
+
+test('ListDocument.removeItem removes the full task block', () => {
+  const updated = ListDocument.fromMarkdown(PLAN_WITH_NOTES).removeItem('Tasks', 0)
+  assert({
+    given: 'a task with notes and nested bullets',
+    should: 'leave the next task and the rest of the document intact',
+    actual: updated.toMarkdown({ yaml: false }),
+    expected: PLAN_WITH_NOTES.replace(`${TASK_WITH_NOTES}\n`, ''),
+  })
+})
+
+test('ListDocument.insertItem indents new notes and keeps the list marker', () => {
+  const doc = ListDocument.fromMarkdown('## Tasks\n* Book a room\n')
+  const item = 'Review Atlas\n\nRead the brief.\n\n- Check the outline\n  - Check the examples'
+  const updated = doc.insertItem('Tasks', item, 0)
+  assert({
+    given: 'a new multiline item inserted into a list that uses asterisks',
+    should: 'keep both tasks in the same list with the nested notes under the first',
+    actual: updated.toMarkdown({ yaml: false }),
+    expected:
+      '## Tasks\n* Review Atlas\n\n  Read the brief.\n\n  - Check the outline\n    - Check the examples\n* Book a room\n',
+  })
+})
+
 test({ name: 'ListDocument.replaceList - canonical spelling round-trips byte for byte' }, () => {
   const canonical = `---
 date: 2026-01-27

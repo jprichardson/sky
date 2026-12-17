@@ -1,6 +1,6 @@
 ---
 created: 2026-08-29
-updated: 2026-12-13
+updated: 2026-12-17
 ---
 
 # Markdown models
@@ -68,7 +68,7 @@ Shortcut references (`[site]` alone) are outside both collectors on purpose;
 neither `fetchLinksFromTokens` nor `extractReferenceLabels` matches a single
 bracket pair.
 
-## replaceList finds its list by structure, never by string match
+## replaceList uses the parsed list boundaries
 
 Every item mutation on a `ListDocument` — `addItem`, `insertItem`,
 `removeItem` — lands in `replaceList`, which swaps one list's markdown for
@@ -79,18 +79,14 @@ and return the document unchanged, with no error. Callers wrote the
 unchanged text back and reported success; `day:items:done` answered "Done"
 over an unwritten file.
 
-The swap now locates the Nth heading-with-bullets region by line structure
-(`locateList`), keeps the file's own spelling between heading and first
-bullet, includes blank runs inside a loose list, and throws when the list
-cannot be located or the reparse does not hold the new list — a failed
-write is an error, never a silent no-op. `removeList` removes by the same
-locator (one adjacent separator collapsed), and `insertList` splices into
-the document's own text instead of rebuilding it as header-plus-lists — the
-rebuild dropped prose between and after lists, and lost the whole header
-whenever the first list could not be string-matched. Canonical
-machine-written files round-trip byte for byte.
-`ListDocument/_regressions/blank-line-list-spelling_test.ts` pins the
-shapes.
+`locateList` uses the same heading and list tokens as the reader.
+A list can contain paragraphs, blank lines and nested bullets inside a single item.
+Marked removes the parent bullet's indentation from `item.text`, so `ItemList.toMarkdown` reuses unchanged blocks
+and restores that indentation when writing new or changed items.
+
+`replaceList`, `removeList` and `insertList` splice the document at those boundaries to preserve surrounding prose.
+A missing region or a replacement that fails to parse as intended raises an error before the caller can save it.
+`ListDocument/items_test.ts` covers these cases.
 
 ## Import graph: siblings import each other directly, never the barrel
 

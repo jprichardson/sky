@@ -179,14 +179,24 @@ export default class ItemList implements ItemListProps {
 
   // TODO: consider an option to include reference (label) links
   // this assumes if this class as links as a property
-  toMarkdown(): string {
+  toMarkdown(original?: marked.Tokens.List): string {
     const markdown = [`## ${this._title}`]
 
     if (this._items.length === 0) {
       markdown.push('-')
     } else {
-      this._items.forEach((item) => {
-        markdown.push(`- ${item}`.trim())
+      const marker = original?.raw.match(/^ *[-*+](?=\s|$)/)?.[0] ?? '-'
+      const indent = ' '.repeat(marker.length + 1)
+      this._items.forEach((item, i) => {
+        // Preserve unchanged blocks verbatim, including whitespace within notes.
+        const previous = original?.items[i]
+        if (previous?.text === item && !original?.ordered) {
+          markdown.push(previous.raw.replace(/\n$/, ''))
+          return
+        }
+        // Marked strips the parent bullet's indentation from item.text.
+        // Restore it on continuation lines so paragraphs and sublists stay attached.
+        markdown.push(`${marker} ${item.replace(/\n(?=.)/g, `\n${indent}`)}`.trimEnd())
       })
     }
 
