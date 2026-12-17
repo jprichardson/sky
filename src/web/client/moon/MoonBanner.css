@@ -1,0 +1,209 @@
+/*
+ * Tonight's moon over Needs response. The page itself is the ground it rises from.
+ * MoonBanner.tsx places the stars and shares these sizes: 148px tall with a 104px moon, 138 and 92 on a phone.
+ */
+
+.sky-moon-banner {
+  container: sky-moon-banner / inline-size;
+  margin: 0 0 8px;
+}
+
+.sky-moon-banner-sky {
+  position: relative;
+  isolation: isolate;
+  height: 148px;
+  overflow: hidden;
+  border-radius: 16px 16px 0 0;
+  color: #fff;
+  background: linear-gradient(#0d2046, #1b3a70 38%, #3f619d 60%, #a487b4 76%, #ee93ba 86%, #f7aec9 93%, #dca3c6);
+}
+
+/* Night, over the dusk, once nobody is waiting. */
+.sky-moon-banner-sky::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  opacity: 0;
+  background: linear-gradient(#050b1d, #0d1d42 48%, #24457c 78%, #8a7fae 92%, #e889b3);
+  transition: opacity 260ms ease-out;
+}
+
+.sky-moon-banner[data-clear] .sky-moon-banner-sky::before {
+  opacity: 1;
+}
+
+.sky-moon-banner-stars {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.sky-moon-banner-moon {
+  position: absolute;
+  right: 92px;
+  bottom: 0;
+  width: 104px;
+  height: 104px;
+  transform: translateY(var(--sky-moon-sunk));
+}
+
+.sky-moon-banner-light {
+  position: absolute;
+  inset: -70%;
+  border-radius: 50%;
+  background: radial-gradient(closest-side, rgba(214, 232, 255, 0.5), rgba(214, 232, 255, 0.12) 52%, transparent);
+  opacity: 0.8;
+}
+
+/* A moon low in the sky is warm, and cools as it climbs clear. */
+.sky-moon-banner-haze {
+  position: absolute;
+  inset: auto 0 0;
+  height: 64px;
+  background: linear-gradient(to top, rgba(247, 160, 196, 0.72), rgba(238, 147, 186, 0.34) 46%, transparent);
+  pointer-events: none;
+  transition: opacity 500ms ease-out;
+}
+
+.sky-moon-banner[data-clear] .sky-moon-banner-haze {
+  opacity: 0.35;
+}
+
+.sky-moon-banner-ground {
+  position: absolute;
+  inset: auto -12% -46px;
+  height: 64px;
+  border-radius: 50%;
+  background: var(--sky-bg);
+  box-shadow: 0 -1px 10px rgba(255, 190, 215, 0.55);
+}
+
+.sky-moon-banner-words {
+  position: absolute;
+  left: 26px;
+  top: 24px;
+  max-width: calc(100% - 250px);
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 16px;
+  line-height: 1.45;
+  color: rgba(255, 255, 255, 0.9);
+  text-shadow: 0 1px 14px rgba(5, 11, 29, 0.35);
+  text-wrap: balance;
+}
+
+.sky-moon-banner-words strong {
+  font-size: 36px;
+  font-weight: 600;
+  line-height: 1.08;
+  letter-spacing: -0.035em;
+  color: #fff;
+}
+
+.sky-moon-banner-count {
+  display: inline-block;
+  font-variant-numeric: tabular-nums;
+}
+
+.sky-moon-banner-open {
+  position: absolute;
+  right: 92px;
+  bottom: 28px;
+  width: 104px;
+  height: 104px;
+  border: 0;
+  padding: 0;
+  border-radius: 50%;
+  background: none;
+  cursor: pointer;
+}
+
+.sky-moon-banner-open:focus-visible {
+  outline: 2px solid #fff;
+  outline-offset: 5px;
+}
+
+.sky-moon-spark {
+  position: fixed;
+  left: 0;
+  top: 0;
+  z-index: 60;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow:
+    0 0 0 3px rgba(255, 32, 158, 0.55),
+    0 0 22px 8px rgba(255, 32, 158, 0.6);
+  offset-rotate: 0deg;
+  pointer-events: none;
+}
+
+@container sky-moon-banner (max-width: 480px) {
+  .sky-moon-banner-sky {
+    height: 138px;
+    border-radius: 14px 14px 0 0;
+  }
+
+  .sky-moon-banner-moon,
+  .sky-moon-banner-open {
+    right: 26px;
+    width: 92px;
+    height: 92px;
+  }
+
+  .sky-moon-banner-words {
+    left: 18px;
+    top: 20px;
+    max-width: 168px;
+    font-size: 15.5px;
+    line-height: 1.35;
+    text-wrap: pretty;
+  }
+
+  .sky-moon-banner-words strong {
+    font-size: 32px;
+    white-space: nowrap;
+  }
+
+  .sky-moon-banner[data-clear] .sky-moon-banner-words strong {
+    font-size: 26px;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .sky-moon-banner-moon {
+    transition: transform 900ms cubic-bezier(0.22, 1.35, 0.36, 1);
+  }
+
+  .sky-moon-banner-count[data-changed] {
+    animation: sky-moon-count 320ms cubic-bezier(0.16, 1, 0.3, 1);
+  }
+
+  /* One left: it can't hold still. */
+  .sky-moon-banner[data-last] .sky-moon-banner-light {
+    animation: sky-moon-breathe 1.15s ease-in-out infinite alternate;
+  }
+
+  @keyframes sky-moon-count {
+    from {
+      transform: translateY(60%);
+      opacity: 0;
+    }
+  }
+
+  @keyframes sky-moon-breathe {
+    from {
+      transform: scale(0.9);
+      opacity: 0.7;
+    }
+    to {
+      transform: scale(1.22);
+      opacity: 1;
+    }
+  }
+}

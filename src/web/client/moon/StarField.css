@@ -1,0 +1,15 @@
+@media (prefers-reduced-motion: no-preference) {
+  .sky-star[data-new] {
+    animation: sky-star-land 620ms cubic-bezier(0.16, 1, 0.3, 1) var(--sky-star-wait, 0ms) backwards;
+  }
+
+  @keyframes sky-star-land {
+    from {
+      transform: scale(5);
+      opacity: 0;
+    }
+    30% {
+      opacity: 1;
+    }
+  }
+}

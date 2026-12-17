@@ -1,0 +1,39 @@
+.sky-moon {
+  position: relative;
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
+/* The light round a moon, and the ring ice draws in the cold months. Both sit behind it. */
+.sky-moon-glow,
+.sky-moon-ring {
+  position: absolute;
+  border-radius: 50%;
+  pointer-events: none;
+}
+
+.sky-moon-glow {
+  inset: -80%;
+  background: radial-gradient(
+    closest-side,
+    rgba(206, 227, 255, 0.62) 37%,
+    rgba(160, 196, 246, 0.26) 47%,
+    rgba(120, 166, 230, 0.1) 64%,
+    rgba(120, 166, 230, 0.03) 82%,
+    transparent
+  );
+}
+
+.sky-moon-ring {
+  inset: var(--sky-moon-ring-reach, -25%);
+  background: radial-gradient(
+    closest-side,
+    transparent 92.4%,
+    rgba(255, 190, 212, 0.2) 94.4%,
+    rgba(240, 246, 255, 0.34) 96.2%,
+    rgba(150, 194, 255, 0.2) 98%,
+    transparent
+  );
+}

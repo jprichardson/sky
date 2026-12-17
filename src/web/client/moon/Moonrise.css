@@ -1,0 +1,290 @@
+/* The whole screen, once nobody from today is waiting. It unfolds from the banner and folds back into it. */
+
+.mantine-Modal-content.sky-moonrise {
+  overflow: hidden;
+  border-radius: 0;
+  background: #040918;
+}
+
+.mantine-Modal-body.sky-moonrise-sky {
+  --sky-moonrise-size: min(46dvh, 29vw);
+  --sky-moonrise-ground: 164px;
+  position: relative;
+  height: 100dvh;
+  padding: 0;
+  overflow: hidden;
+  color: #fff;
+  background: linear-gradient(#040918, #0a1736 40%, #17305f 72%, #3a5a95 88%, #c98bb4 97%);
+}
+
+.sky-moonrise-stars {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.sky-moonrise-trail {
+  stroke: #ff9ccb;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  opacity: 0;
+}
+
+.sky-moonrise-moon {
+  position: absolute;
+  left: 71.5%;
+  top: 36%;
+  width: var(--sky-moonrise-size);
+  height: var(--sky-moonrise-size);
+  margin: calc(var(--sky-moonrise-size) / -2) 0 0 calc(var(--sky-moonrise-size) / -2);
+}
+
+.sky-moonrise-moon-rise {
+  position: absolute;
+  inset: 0;
+}
+
+.sky-moonrise-flash {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 220vmax;
+  height: 220vmax;
+  margin: -110vmax 0 0 -110vmax;
+  border-radius: 50%;
+  background: radial-gradient(
+    closest-side,
+    #fff,
+    rgba(226, 239, 255, 0.85) 12%,
+    rgba(255, 115, 179, 0.3) 30%,
+    transparent 56%
+  );
+  opacity: 0;
+  pointer-events: none;
+}
+
+.sky-moonrise-ground {
+  position: absolute;
+  inset: auto -75vw;
+  top: calc(100% - var(--sky-moonrise-ground));
+  height: 120vh;
+  border-radius: 50% 50% 0 0 / 24% 24% 0 0;
+  background: #030711;
+  box-shadow:
+    0 -1px 0 rgba(255, 166, 206, 0.75),
+    0 -14px 70px rgba(255, 115, 179, 0.5);
+}
+
+.sky-moonrise-words {
+  position: absolute;
+  left: 7.5vw;
+  top: 17%;
+  width: min(560px, 40vw);
+}
+
+.sky-moonrise-words .mantine-Modal-title {
+  margin: 0 0 20px;
+  font-size: clamp(48px, 5.6vw, 84px);
+  font-weight: 600;
+  line-height: 1.02;
+  letter-spacing: -0.046em;
+  text-wrap: balance;
+  color: #fff;
+}
+
+.sky-moonrise-words p {
+  margin: 0 0 28px;
+  max-width: 27em;
+  font-size: 20px;
+  line-height: 1.5;
+  color: #d6e2f6;
+  text-wrap: pretty;
+}
+
+.sky-moonrise-words button {
+  border: 0;
+  padding: 11px 20px;
+  border-radius: var(--sky-action-radius);
+  background: rgba(255, 255, 255, 0.16);
+  color: #fff;
+  font: inherit;
+  font-size: 16px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.sky-moonrise-words button:hover {
+  background: rgba(255, 255, 255, 0.24);
+}
+
+/* Safari rings a button focused for the person; under a finger that only looks like a mistake. */
+.sky-moonrise-words button:focus-visible {
+  outline: none;
+}
+
+@media (pointer: fine) {
+  .sky-moonrise-words button:focus-visible {
+    outline: 2px solid #ff73b3;
+    outline-offset: 3px;
+  }
+}
+
+.sky-moonrise-year {
+  position: absolute;
+  inset: auto 7.5vw max(30px, env(safe-area-inset-bottom));
+}
+
+@media (max-width: 900px) {
+  /* The strips above and below a phone's page take the page's own color (see MoonMark.css). */
+  body:has(.sky-moonrise-sky[data-covering]) {
+    background-color: #040918;
+  }
+
+  .mantine-Modal-body.sky-moonrise-sky {
+    --sky-moonrise-size: min(60vw, 30dvh);
+    --sky-moonrise-ground: calc(76px + max(16px, env(safe-area-inset-bottom)));
+  }
+
+  .sky-moonrise-moon {
+    left: 50%;
+    top: max(25.5%, calc(env(safe-area-inset-top) + var(--sky-moonrise-size) * 0.7));
+  }
+
+  .sky-moonrise-words {
+    inset: 49% 24px auto;
+    width: auto;
+  }
+
+  .sky-moonrise-words .mantine-Modal-title {
+    margin-bottom: 12px;
+    font-size: 44px;
+  }
+
+  .sky-moonrise-words p {
+    margin-bottom: 18px;
+    font-size: 17.5px;
+  }
+
+  .sky-moonrise-year {
+    inset: auto 16px max(20px, env(safe-area-inset-bottom));
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .sky-moonrise-sky {
+    animation: sky-moonrise-unfold 820ms cubic-bezier(0.16, 1, 0.3, 1) backwards;
+  }
+
+  .mantine-Modal-content.sky-moonrise {
+    background: none;
+    box-shadow: none;
+  }
+
+  .sky-moonrise-moon-rise {
+    animation: sky-moonrise-rise 1250ms cubic-bezier(0.16, 0.9, 0.3, 1) backwards;
+  }
+
+  .sky-moonrise .sky-moon-ring {
+    animation: sky-moonrise-ring 1300ms cubic-bezier(0.16, 1, 0.3, 1) 900ms backwards;
+  }
+
+  .sky-moonrise-flash {
+    animation: sky-moonrise-flash 900ms ease-out 430ms;
+  }
+
+  .sky-moonrise-star {
+    animation: sky-moonrise-throw 780ms cubic-bezier(0.2, 0.75, 0.25, 1) var(--sky-star-wait) backwards;
+  }
+
+  .sky-moonrise-trail {
+    animation: sky-moonrise-trail 620ms ease-out var(--sky-star-wait);
+  }
+
+  .sky-moonrise-words > * {
+    animation: sky-moonrise-words 760ms cubic-bezier(0.16, 1, 0.3, 1) 820ms backwards;
+  }
+
+  .sky-moonrise-words > p {
+    animation-delay: 1000ms;
+  }
+
+  .sky-moonrise-words > button {
+    animation-delay: 1160ms;
+  }
+
+  .sky-moonrise-year {
+    animation: sky-moonrise-words 760ms cubic-bezier(0.16, 1, 0.3, 1) 1350ms backwards;
+  }
+
+  @keyframes sky-moonrise-unfold {
+    from {
+      clip-path: var(--sky-moonrise-from, inset(50%));
+    }
+    to {
+      clip-path: inset(0px round 0px);
+    }
+  }
+
+  @keyframes sky-moonrise-rise {
+    from {
+      transform: translate(var(--sky-moonrise-x, 0), var(--sky-moonrise-y, 0)) scale(var(--sky-moonrise-scale, 0.2));
+    }
+    72% {
+      transform: translate(calc(var(--sky-moonrise-x, 0px) * 0.1), -1.5vh) scale(1.07);
+      animation-timing-function: ease-in-out;
+    }
+    to {
+      transform: none;
+    }
+  }
+
+  @keyframes sky-moonrise-ring {
+    from {
+      transform: scale(0.55);
+      opacity: 0;
+    }
+  }
+
+  @keyframes sky-moonrise-flash {
+    from {
+      opacity: 0;
+      transform: scale(0.04);
+    }
+    30% {
+      opacity: 0.95;
+      transform: scale(0.3);
+    }
+    to {
+      opacity: 0;
+      transform: none;
+    }
+  }
+
+  @keyframes sky-moonrise-throw {
+    from {
+      transform: translate(var(--sky-star-x), var(--sky-star-y)) scale(0.3);
+      opacity: 0;
+    }
+    25% {
+      opacity: 1;
+    }
+    to {
+      transform: none;
+      opacity: 1;
+    }
+  }
+
+  @keyframes sky-moonrise-trail {
+    40% {
+      opacity: 0.75;
+    }
+  }
+
+  @keyframes sky-moonrise-words {
+    from {
+      transform: translateY(26px);
+      opacity: 0;
+    }
+  }
+}

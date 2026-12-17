@@ -123,6 +123,14 @@ So the moon asks about one day's messages, and leaves the rest of the list out o
   The day someone starts using Sky is the first one watched.
   Judging earlier days would call them full for want of evidence.
 
+Each month keeps one in the year's row: the full day with the most answers.
+A quiet Sunday can win a month, and a busier day can take it over, so there is something to beat all month.
+
+On Today the moon climbs as that day's messages are answered, and the last answer takes the whole screen.
+It does so again only after five more answers (`useMoonrise.ts`), or a message that trickles in would set it off
+every time.
+It also waits while someone is typing or has a dialog open.
+
 ## Where it is kept
 
 - `state/needs-response/state.json` is the list itself, rebuilt on every scan.

@@ -105,6 +105,14 @@
   content: '· ';
 }
 
+.sky-nr-older {
+  margin: 14px 0 2px;
+  padding-top: 16px;
+  border-top: 1px solid var(--sky-border-soft);
+  font-size: 14.5px;
+  color: var(--sky-dim);
+}
+
 .sky-nr-clear {
   margin: 0;
   padding: 8px 0;
@@ -114,6 +122,11 @@
 @media (max-width: 900px) {
   .sky-nr-soon {
     display: none;
+  }
+
+  /* Under the moon the next box to tick comes up right where a phone's Undo would sit. Keep it at the foot. */
+  .sky-undo.sky-nr-undo {
+    bottom: 12px;
   }
 }
 

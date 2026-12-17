@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import type { Tonight } from '#lib/needsResponse/store.ts'
 import type { NeedsResponseItem } from '#lib/needsResponse/types.ts'
 
 const POLL_MS = 60_000
@@ -7,12 +8,13 @@ const REMOVE_ANIM_MS = 220
 
 export type NeedsResponseDismissKind = 'responded' | 'dismissed'
 
-/** What the service sends back: the list as it now stands, and the points earned today. */
+/** What the service sends back: the list as it now stands, the points earned today, and how tonight's moon stands. */
 interface NeedsResponseUpdate {
   items?: NeedsResponseItem[]
   hasMissed?: boolean
   todayPoints?: number
   weekPoints?: number
+  tonight?: Tonight
 }
 
 export interface NeedsResponseUndo {
@@ -27,6 +29,7 @@ export function useNeedsResponse(enabled: boolean) {
   const [hasMissed, setHasMissed] = useState(false)
   const [todayPoints, setTodayPoints] = useState(0)
   const [weekPoints, setWeekPoints] = useState(0)
+  const [tonight, setTonight] = useState<Tonight | null>(null)
   const [removing, setRemoving] = useState<Record<string, boolean>>({})
   const [undo, setUndo] = useState<NeedsResponseUndo | null>(null)
   const [openError, setOpenError] = useState<string | null>(null)
@@ -41,6 +44,7 @@ export function useNeedsResponse(enabled: boolean) {
     setHasMissed(Boolean(data.hasMissed))
     if (typeof data.todayPoints === 'number') setTodayPoints(data.todayPoints)
     if (typeof data.weekPoints === 'number') setWeekPoints(data.weekPoints)
+    setTonight(data.tonight ?? null)
   }, [])
 
   const load = useCallback(async () => {
@@ -61,6 +65,7 @@ export function useNeedsResponse(enabled: boolean) {
       setHasMissed(false)
       setTodayPoints(0)
       setWeekPoints(0)
+      setTonight(null)
       return
     }
     let alive = true
@@ -95,6 +100,20 @@ export function useNeedsResponse(enabled: boolean) {
     }
   }, [])
 
+  const armUndo = useCallback(() => {
+    if (undoTimer.current) clearTimeout(undoTimer.current)
+    undoTimer.current = setTimeout(() => setUndo(null), UNDO_MS)
+  }, [])
+
+  /** While something covers the page, Undo keeps; its seconds start over when the page is back. */
+  const holdUndo = useCallback(() => {
+    if (undoTimer.current) clearTimeout(undoTimer.current)
+    return () => {
+      setUndo((now) => now && { ...now, key: `${now.id}:${++undoSeq.current}` })
+      armUndo()
+    }
+  }, [armUndo])
+
   const clearItem = useCallback(
     async (item: NeedsResponseItem, how: NeedsResponseDismissKind) => {
       setOpenError(null)
@@ -113,8 +132,7 @@ export function useNeedsResponse(enabled: boolean) {
           take(data)
           const key = `${item.id}:${++undoSeq.current}`
           setUndo({ key, id: item.id, sender: item.sender, how })
-          if (undoTimer.current) clearTimeout(undoTimer.current)
-          undoTimer.current = setTimeout(() => setUndo(null), UNDO_MS)
+          armUndo()
         }
       } finally {
         setRemoving((prev) => {
@@ -124,7 +142,7 @@ export function useNeedsResponse(enabled: boolean) {
         })
       }
     },
-    [take],
+    [take, armUndo],
   )
 
   const revertUndo = useCallback(async () => {
@@ -169,12 +187,14 @@ export function useNeedsResponse(enabled: boolean) {
     onAdded: take,
     todayPoints,
     weekPoints,
+    tonight,
     removing,
     undo,
     openError,
     clearItem,
     revertUndo,
     dismissUndo,
+    holdUndo,
     openInApp,
   }
 }

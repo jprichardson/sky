@@ -1,0 +1,89 @@
+.sky-moon-year {
+  display: grid;
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.sky-moon-year li {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+  text-align: center;
+  font-size: 13.5px;
+  line-height: 1.3;
+  color: #8c9ab8;
+}
+
+.sky-moon-year li[data-won] {
+  color: #fff;
+}
+
+.sky-moon-year small {
+  display: block;
+  font-size: 12.5px;
+  color: #a9b8d6;
+}
+
+.sky-moon-year-disc {
+  position: relative;
+  width: 46px;
+  height: 46px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 36% 30%, #18223a, #0b1120 70%);
+  box-shadow:
+    inset 0 0 0 1px rgba(150, 172, 214, 0.26),
+    inset 5px 4px 10px rgba(170, 195, 240, 0.08);
+}
+
+.sky-moon-year li[data-now] .sky-moon-year-disc::after {
+  content: '';
+  position: absolute;
+  inset: -7px;
+  border: 1.5px solid #ff73b3;
+  border-radius: 50%;
+}
+
+/* A phone has room for the moons but not for their names, which stay for a screen reader. */
+@media (max-width: 900px) {
+  .sky-moon-year {
+    gap: 2px;
+  }
+
+  .sky-moon-year-disc {
+    width: 24px;
+    height: 24px;
+  }
+
+  .sky-moon-year li[data-now] .sky-moon-year-disc::after {
+    inset: -4px;
+  }
+
+  .sky-moon-year-words {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .sky-moon-year-disc[data-rising] > .sky-moon {
+    animation: sky-moon-year-rise 640ms cubic-bezier(0.22, 1.2, 0.36, 1) 2250ms backwards;
+  }
+
+  @keyframes sky-moon-year-rise {
+    from {
+      transform: scale(0);
+    }
+    55% {
+      transform: scale(1.35);
+    }
+  }
+}

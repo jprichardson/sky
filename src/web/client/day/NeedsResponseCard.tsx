@@ -1,7 +1,10 @@
 import { Button, UnstyledButton } from '@mantine/core'
-import { useEffect, useState } from 'react'
+import { Fragment, useCallback, useEffect, useRef, useState } from 'react'
 import type { NeedsResponseItem } from '#lib/needsResponse/types.ts'
 import { fileHref } from '../explorer/explorer.tsx'
+import { MoonBanner, type MoonBannerHandle } from '../moon/MoonBanner.tsx'
+import { Moonrise } from '../moon/Moonrise.tsx'
+import { useMoonrise } from '../moon/useMoonrise.ts'
 import { ResponseScoreLink } from '../responseScore/ResponseScoreLink.tsx'
 import { ScoreDots } from '../responseScore/ScoreDots.tsx'
 import { Block, Cross } from './day.tsx'
@@ -69,7 +72,8 @@ function NeedsResponseRow({
 }: {
   item: NeedsResponseItem
   removing: boolean
-  onClear: (item: NeedsResponseItem, how: NeedsResponseDismissKind) => void
+  /** `from` is where the tick sits, for the star it becomes */
+  onClear: (item: NeedsResponseItem, how: NeedsResponseDismissKind, from?: DOMRect) => void
   onOpenInApp: (item: NeedsResponseItem) => void
 }) {
   const swipe = useSwipeToDelete(() => onClear(item, 'dismissed'))
@@ -121,7 +125,7 @@ function NeedsResponseRow({
           aria-label={`Mark ${item.sender} responded`}
           aria-pressed={removing}
           disabled={removing}
-          onClick={() => onClear(item, 'responded')}
+          onClick={(event) => onClear(item, 'responded', event.currentTarget.getBoundingClientRect())}
         >
           <span className="sky-check-box" data-on={removing}>
             {removing && <TickIcon />}
@@ -181,11 +185,13 @@ export function NeedsResponseCard({
     onAdded,
     todayPoints,
     weekPoints,
+    tonight,
     removing,
     undo,
     openError,
     clearItem,
     revertUndo,
+    holdUndo,
     openInApp,
   } = useNeedsResponse(enabled)
   const [showAll, setShowAll] = useState(false)
@@ -197,12 +203,25 @@ export function NeedsResponseCard({
     return () => onUndoActive(false)
   }, [undoActive, onUndoActive])
 
+  // Tonight's moon waits on the messages that came in today. Once the day has one, they come first.
+  const banner = useRef<MoonBannerHandle>(null)
+  const place = useCallback(() => banner.current?.place() ?? null, [])
+  const ofToday = items.filter((item) => item.today)
+  const moonrise = useMoonrise(tonight, tonight && ofToday.length)
+  useEffect(() => (moonrise.open ? holdUndo() : undefined), [moonrise.open, holdUndo])
+  const showMoon = tonight !== null && (ofToday.length > 0 || tonight.answered > 0)
+
   // With points earned this week the card stays even when nothing is waiting: it holds the only link to the score.
   const scoring = weekPoints > 0
-  const showCard = items.length > 0 || scoring || hasMissed || adding
+  const showCard = items.length > 0 || scoring || hasMissed || adding || showMoon
   if (!enabled || (!showCard && !undo)) return null
 
-  const visible = showAll ? items : items.slice(0, 5)
+  const ordered = showMoon ? [...ofToday, ...items.filter((item) => !item.today)] : items
+  const visible = showAll ? ordered : ordered.slice(0, 5)
+  const clear = (item: NeedsResponseItem, how: NeedsResponseDismissKind, from?: DOMRect) => {
+    if (how === 'responded' && item.today && from) banner.current?.send(from)
+    void clearItem(item, how)
+  }
   const mini = items.length > 0 ? `${items.length > 5 && !showAll ? 'Top 5 · ' : ''}${items.length} waiting` : undefined
 
   const soon = items.filter((item) => item.dropsInMinutes !== null && item.dropsInMinutes <= SOON_MINUTES).length
@@ -230,16 +249,21 @@ export function NeedsResponseCard({
               {openError}
             </p>
           )}
-          {items.length === 0 && <p className="sky-nr-clear">No replies flagged.</p>}
+          {showMoon && <MoonBanner ref={banner} tonight={tonight} left={ofToday.length} onOpen={moonrise.show} />}
+          {items.length === 0 && !showMoon && <p className="sky-nr-clear">No replies flagged.</p>}
           <div className="sky-nr-list">
-            {visible.map((item) => (
-              <NeedsResponseRow
-                key={item.id}
-                item={item}
-                removing={Boolean(removing[item.id])}
-                onClear={clearItem}
-                onOpenInApp={openInApp}
-              />
+            {visible.map((item, index) => (
+              <Fragment key={item.id}>
+                {showMoon && !item.today && (index === 0 || visible[index - 1].today) && (
+                  <p className="sky-nr-older">From before today. These don’t count against tonight.</p>
+                )}
+                <NeedsResponseRow
+                  item={item}
+                  removing={Boolean(removing[item.id])}
+                  onClear={clear}
+                  onOpenInApp={openInApp}
+                />
+              </Fragment>
             ))}
           </div>
           <div className="sky-nr-footer">
@@ -261,6 +285,7 @@ export function NeedsResponseCard({
           </div>
         </Block>
       )}
+      {moonrise.open && tonight && <Moonrise tonight={tonight} place={place} onClose={moonrise.close} />}
       {adding && (
         <MissedRepliesDialog
           onClose={() => setAdding(false)}
@@ -272,7 +297,7 @@ export function NeedsResponseCard({
         />
       )}
       {undo && (
-        <div className="sky-undo" key={undo.key}>
+        <div className="sky-undo sky-nr-undo" key={undo.key}>
           <span className="sky-undo-tick" data-how={undo.how === 'dismissed' ? 'deleted' : 'cleared'}>
             {undo.how === 'dismissed' ? <Cross /> : <TickIcon />}
           </span>
