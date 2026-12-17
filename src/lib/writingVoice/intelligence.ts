@@ -49,18 +49,13 @@ export function createVoiceIntelligence(model: () => ResolvedModel = writingVoic
     selected = model(),
   ): Promise<T> {
     const file = PROMPTS[kind]
-    const deadline = AbortSignal.timeout(kind === 'draft' ? 240_000 : 120_000)
-    const abortSignal = signal ? AbortSignal.any([signal, deadline]) : deadline
+    const abortSignal = kind === 'draft' ? signal : AbortSignal.timeout(120_000)
     const result = await generateText({
       ...selected,
       output: Output.object({ schema }),
       instructions: `You are ${toolDisplayName('me_voice')}, the notebook owner's drafting agent.\n\n${renderPromptFile(await readPromptFile(file), file, {}).output}`,
       prompt: JSON.stringify(input),
       abortSignal,
-    }).catch((error: unknown) => {
-      if (kind === 'draft' && deadline.aborted && abortSignal.reason === deadline.reason)
-        throw new Error('Ghostwriter timed out after four minutes.')
-      throw error
     })
     return result.output
   }

@@ -32,10 +32,10 @@ const question = {
   options: ['I prefer direct updates.', 'This recipient already has the context.'],
 }
 
-test('the draft deadline and the chat Stop both cancel the provider request', async () => {
+test('drafting honors Stop without a deadline while learning still times out', async () => {
   const deadline = new AbortController()
   const timeout = spyOn(AbortSignal, 'timeout').mockImplementation(() => deadline.signal)
-  let started = Promise.withResolvers<void>()
+  const started = Promise.withResolvers<void>()
   const model = new MockLanguageModelV4({
     doGenerate: async ({ abortSignal }) => {
       started.resolve()
@@ -57,18 +57,13 @@ test('the draft deadline and the chat Stop both cancel the provider request', as
     stop.abort(new Error('Stopped by owner.'))
     const stopped = await pending
 
-    started = Promise.withResolvers<void>()
-    const timed = failure(writer.draft({ meaning: 'Draft an update.', rules: '', lessons: [], examples: [] }))
-    await started.promise
     deadline.abort(new DOMException('Deadline elapsed.', 'TimeoutError'))
-    const timedMessage = await timed
-    // The elapsed deadline also ends the learning request immediately.
-    await failure(writer.question(example))
+    const learningError = await failure(writer.question(example))
     assert({
-      given: 'a stopped chat tool, a writer reaching its deadline, and a learning question',
-      should: 'abort both draft calls at the provider and keep the shorter learning deadline',
-      actual: [stopped.success, stopped.error, timedMessage, timeout.mock.calls.map(([ms]) => ms)],
-      expected: [false, 'Stopped by owner.', 'Ghostwriter timed out after four minutes.', [240_000, 240_000, 120_000]],
+      given: 'a draft stopped in chat and a learning question',
+      should: 'cancel the draft at the provider and set a deadline only for learning',
+      actual: [stopped.success, stopped.error, learningError, timeout.mock.calls.map(([ms]) => ms)],
+      expected: [false, 'Stopped by owner.', 'Deadline elapsed.', [120_000]],
     })
   } finally {
     timeout.mockRestore()
