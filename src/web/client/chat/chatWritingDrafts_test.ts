@@ -35,6 +35,23 @@ test('framed drafts replace only matching top-level writer quotes and preserve s
   })
 })
 
+test('identical wording from different models can locate a draft without identifying its writer', () => {
+  const record = {
+    ...draft,
+    versions: [
+      { text: 'Ready.', agentModel: { model: 'writer-one' } },
+      { text: 'Ready for review.' },
+      { text: 'Ready.', agentModel: { model: 'writer-two' } },
+    ],
+  } as WritingDraftView
+  assert({
+    given: 'a quote that matches two versions with different writers',
+    should: 'keep the frame and omit uncertain attribution',
+    actual: splitWritingDrafts('> Ready.', [record]),
+    expected: [{ draftId: record.id, text: 'Ready.' }],
+  })
+})
+
 test('draft frames recognize the same writing after Markdown presentation changes', () => {
   const original = 'Atlas update\n============\n\nPlease review **the plan** by Friday.'
   const revised = 'Atlas update\n============\n\nPlease review **the plan** by Monday.'

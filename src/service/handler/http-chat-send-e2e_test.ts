@@ -907,7 +907,10 @@ test(
           await host.writingDrafts.revise(
             draft.id,
             revision,
-            revision === 4 ? message : 'Atlas revision ' + revision,
+            {
+              draft: revision === 4 ? message : 'Atlas revision ' + revision,
+              agentModel: { model: 'claude-opus-5-5', effort: 'xhigh' },
+            },
             'sky',
           )
 
@@ -918,6 +921,10 @@ test(
         await suggesting
         const card = page.locator('.sky-split-main .sky-writing-draft').first()
         await card.getByRole('button', { name: 'Use this version' }).waitFor()
+        await card
+          .locator('.sky-writing-draft-head')
+          .getByText('Ghostwriter · Claude Opus 5.5 · X-high effort')
+          .waitFor()
         await maybeScreenshot(card, 'ghostwriter-revision.png', { animations: 'disabled' })
         await card.getByRole('button', { name: 'Send via Email' }).click()
         await page.getByRole('menuitem', { name: 'Email · ' + mailbox }).click()

@@ -95,6 +95,76 @@
   }
 }
 
+/* Size Ghostwriter to its chat column, including when it's in a narrow discussion pane. */
+.sky-tool-run:has(> .sky-tool-chip[data-writer]) {
+  container: writer-run / inline-size;
+}
+.sky-tool-chip[data-writer] {
+  padding: 8px 16px;
+  gap: 9px;
+  font-size: 15px;
+  line-height: 1.4;
+}
+.sky-tool-chip[data-writer] .sky-tool-name {
+  font-size: 16px;
+  font-weight: 600;
+}
+.sky-tool-writer {
+  flex: none;
+  max-width: 52%;
+  padding-inline-start: 11px;
+  margin-inline-start: 2px;
+  border-inline-start: 1px solid color-mix(in srgb, currentColor 24%, transparent);
+  color: color-mix(in srgb, var(--sky-accent) 36%, var(--sky-text-2));
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 1.2;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.sky-tool-chip[data-writer] .sky-tool-subject {
+  color: var(--sky-text-2);
+  opacity: 1;
+}
+.sky-tool-chip[data-writer] .sky-tool-subject::before {
+  content: '— ';
+  color: var(--sky-dim);
+}
+.sky-tool-chip[data-writer] .sky-tool-meta {
+  margin-inline-start: auto;
+  font-family: inherit;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  opacity: 1;
+}
+.sky-tool-chip[data-writer] .sky-tool-meta + .sky-tool-meta {
+  margin-inline-start: -4px;
+}
+@container writer-run (max-width: 560px) {
+  .sky-tool-chip[data-writer] {
+    flex-wrap: wrap;
+    border-radius: 14px;
+    row-gap: 2px;
+    text-align: start;
+  }
+  .sky-tool-chip .sky-tool-writer {
+    order: 1;
+    flex-basis: 100%;
+    max-width: 100%;
+    padding-inline-start: 0;
+    margin-inline-start: 0;
+    border: 0;
+    line-height: 1.5;
+  }
+  .sky-tool-run[data-running] .sky-tool-writer {
+    padding-inline-start: 16px;
+  }
+  .sky-tool-chip[data-writer] .sky-tool-subject {
+    display: none;
+  }
+}
+
 /* Which Google account the call used, after the tool's name — never cut short: it is the part that must be read */
 .sky-tool-account {
   flex: none;
@@ -436,6 +506,7 @@
 
 .sky-tool-group .sky-tool-runs {
   margin-top: 0;
+  align-self: stretch;
 }
 
 /* The addresses a reply drew on, folded under it. */

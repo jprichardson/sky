@@ -15,6 +15,7 @@ import {
 import type { TrashReviewRow } from '#commands/lib/chat/gmailTrashBatch.ts'
 import type { CalendarPreparedDraft } from '#lib/calendarScheduler/types.ts'
 import type { WritingDraftView } from '#lib/writingVoice/draftTypes.ts'
+import type { WriterModel } from '#lib/writingVoice/types.ts'
 import type { ThreadSettings } from '#service/handler/chat/mod.ts'
 import type { ConversationMessage } from '#shared/models/Chat/type.d.ts'
 import { splitChatFiles } from '#universal/ai/chatFiles.ts'
@@ -45,6 +46,7 @@ import { RunMade } from '../made/RunMade.tsx'
 import { focusRaisesKeyboard } from '../shell/focusRaisesKeyboard.ts'
 import { useKeyboardFrame } from '../shell/useKeyboardFrame.ts'
 import { VoiceButton, VoiceStatus, VoiceTranscript } from '../voice/voice.tsx'
+import { writerLabel } from '../writing/writerLabel.ts'
 import { ChatActivity, type TurnQueries } from './chatActivity.tsx'
 import { agentModelDetails } from './chatAgentModel.ts'
 import { calendarActivitySummary, calendarRunLabel } from './chatCalendarActivity.ts'
@@ -155,6 +157,7 @@ export interface Answered extends Approval {
 
 /** One tool call at work, with what it printed — kept with the reply it belongs to. */
 export interface Run {
+  writerModel?: WriterModel
   filePath?: ToolFilePath
   callId?: string
   input?: unknown
@@ -1744,7 +1747,8 @@ function RunView({ run }: { run: Run }) {
   const last = lastLine === undefined ? undefined : compactLine(lastLine)
   const folded = !running && count > 0
   const file = run.filePath
-  const subject = file?.label ?? run.subject
+  const writer = run.writerModel && writerLabel(run.writerModel)
+  const subject = file?.label ?? (writer && run.subject === 'draft' ? undefined : run.subject)
   const label = toolDisplayName(run.tool)
   const button = (
     <button
@@ -1753,8 +1757,11 @@ function RunView({ run }: { run: Run }) {
       data-act="true"
       data-open={open}
       data-file-path={file ? true : undefined}
+      data-writer={writer ? true : undefined}
       onClick={() => setOpen((o) => !o)}
       aria-expanded={open}
+      title={writer}
+      aria-description={writer}
       aria-label={file ? `${label} details · ${file.label}${file.date ? ` (${file.date})` : ''}` : `${label} details`}
     >
       {folded && (
@@ -1763,8 +1770,9 @@ function RunView({ run }: { run: Run }) {
         </span>
       )}
       {running && <span className="sky-tool-pulse" role="progressbar" aria-label={`${label} progress`} />}
-      <span className={folded ? 'sky-tool-fold-name' : undefined}>{label}</span>
+      <span className={folded ? 'sky-tool-fold-name' : 'sky-tool-name'}>{label}</span>
       {run.account && <span className="sky-tool-account">{run.account}</span>}
+      {writer && <span className="sky-tool-writer">{writer}</span>}
       {(!folded || file) && subject && (
         <span className="sky-tool-subject">
           {subject}
@@ -2342,7 +2350,7 @@ export function ThreadColumn({
             key={draft.id}
             chatId={state.id}
             draft={draft}
-            snapshot={draftAt(draft) >= 0 ? draft.versions[0]!.text : undefined}
+            snapshot={draftAt(draft) >= 0 ? draft.versions[0] : undefined}
             disabled={busy}
             onChange={writing.update}
             delivery={delivery}

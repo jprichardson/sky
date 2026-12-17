@@ -3,9 +3,10 @@ import { Fragment, useEffect, useMemo, useState } from 'react'
 import type { WritingDraftView } from '#lib/writingVoice/draftTypes.ts'
 import { renderStatic } from '../editor/wysiwyg/render.ts'
 import { RenderedHtml } from '../lib/renderedHtml.tsx'
+import { DraftHeading } from '../writing/DraftHeading.tsx'
 import { WritingDraftEditor } from '../writing/writingDraft.tsx'
 import { chatLinkHref } from './chatLinks.ts'
-import { splitWritingDrafts, writingDraftRequest } from './chatWritingDrafts.ts'
+import { splitWritingDrafts, writingDraftRequest, type DraftSnapshot } from './chatWritingDrafts.ts'
 import { SendMessage } from './SendMessage.tsx'
 import type { MessageDelivery } from './useMessageDelivery.ts'
 
@@ -21,14 +22,14 @@ export function ChatWritingDraft({
 }: {
   chatId: string
   draft: WritingDraftView
-  snapshot?: string
+  snapshot?: DraftSnapshot
   disabled?: boolean
   /** The first use saves an unsaved draft under its own id; `shownId` names the frame it replaces. */
   onChange: (draft: WritingDraftView, shownId?: string) => void
   onAsk?: (draft: WritingDraftView) => void
   delivery: MessageDelivery
 }) {
-  if (snapshot !== undefined) return <WritingDraftSnapshot draft={draft} text={snapshot} />
+  if (snapshot) return <WritingDraftSnapshot draft={draft} snapshot={snapshot} />
   return (
     <WritingDraftEditor
       {...props}
@@ -50,7 +51,8 @@ export function ChatWritingDraft({
   )
 }
 
-function WritingDraftSnapshot({ draft, text }: { draft: WritingDraftView; text: string }) {
+function WritingDraftSnapshot({ draft, snapshot }: { draft: WritingDraftView; snapshot: DraftSnapshot }) {
+  const { text, agentModel } = snapshot
   const html = useMemo(() => renderStatic(text, chatLinkHref), [text])
   const [copy, setCopy] = useState<'idle' | 'copied' | 'failed'>('idle')
   useEffect(() => {
@@ -64,13 +66,7 @@ function WritingDraftSnapshot({ draft, text }: { draft: WritingDraftView; text: 
       aria-label={`Earlier draft${draft.input.recipient ? ` to ${draft.input.recipient}` : ''}`}
     >
       <header className="sky-writing-draft-head">
-        <div>
-          <strong>Draft</strong>
-          <span>
-            {draft.input.medium}
-            {draft.input.recipient ? ` · ${draft.input.recipient}` : ''}
-          </span>
-        </div>
+        <DraftHeading input={draft.input} agentModel={agentModel} />
         <span className="sky-writing-draft-version">Earlier version</span>
       </header>
       <RenderedHtml className="sky-writing-draft-body sky-rendered" html={html} />
@@ -124,7 +120,7 @@ export function WritingDraftReply({
   const parts = useMemo(() => splitWritingDrafts(content, drafts), [content, drafts])
   const placedIds = new Set(placed.map((draft) => draft.id))
   const shown = new Set<string>()
-  const card = (draft: WritingDraftView, snapshot?: string) => (
+  const card = (draft: WritingDraftView, snapshot?: DraftSnapshot) => (
     <ChatWritingDraft
       chatId={chatId}
       draft={draft}
@@ -150,7 +146,7 @@ export function WritingDraftReply({
           if (!replyMode || current) {
             if (shown.has(draft.id)) return null
             shown.add(draft.id)
-            return <Fragment key={draft.id}>{card(draft, current ? undefined : part.text)}</Fragment>
+            return <Fragment key={draft.id}>{card(draft, current ? undefined : part)}</Fragment>
           }
           return (
             <p key={`draft-${index}`} className="sky-writing-draft-reference">
@@ -167,9 +163,7 @@ export function WritingDraftReply({
         .filter((draft) => placedIds.has(draft.id) || (!replyMode && draft.turn * 2 - 1 === turnIndex))
         .filter((draft) => !shown.has(draft.id))
         .map((draft) => (
-          <Fragment key={draft.id}>
-            {card(draft, placedIds.has(draft.id) ? undefined : draft.versions[0]!.text)}
-          </Fragment>
+          <Fragment key={draft.id}>{card(draft, placedIds.has(draft.id) ? undefined : draft.versions[0])}</Fragment>
         ))}
     </>
   )

@@ -7,6 +7,8 @@ import { MarkdownField } from '../editor/markdownEditor.tsx'
 import { renderStatic } from '../editor/wysiwyg/render.ts'
 import { RenderedHtml } from '../lib/renderedHtml.tsx'
 import { BeeperReceipt } from './BeeperReceipt.tsx'
+import { DraftHeading } from './DraftHeading.tsx'
+import { writerLabel } from './writerLabel.ts'
 import { writingDraftDiffHtml } from './writingDraftDiff.ts'
 import { WritingVoiceQuestions } from './writingVoice.tsx'
 import './writingDraft.css'
@@ -256,7 +258,14 @@ export function WritingDraftEditor<T extends WritingDraft>({
         allowDeselect={false}
         data={draft.versions.toReversed().map((v) => ({
           value: String(v.version),
-          label: `Version ${v.version} · ${v.author === 'you' ? 'You' : 'Sky'}${v.restoredFrom ? ` · Restored from ${v.restoredFrom}` : ''}${v.version === draft.revision ? ' · Current' : ''}`,
+          label: [
+            `Version ${v.version}`,
+            v.author === 'you' ? 'You' : v.agentModel ? writerLabel(v.agentModel) : 'Sky',
+            v.restoredFrom && `Restored from ${v.restoredFrom}`,
+            v.version === draft.revision && 'Current',
+          ]
+            .filter(Boolean)
+            .join(' · '),
         }))}
       />
       {comparisonHtml ? (
@@ -306,13 +315,7 @@ export function WritingDraftEditor<T extends WritingDraft>({
       aria-label={`Draft${draft.input.recipient ? ` to ${draft.input.recipient}` : ''}`}
     >
       <header className="sky-writing-draft-head">
-        <div>
-          <strong>Draft</strong>
-          <span>
-            {draft.input.medium}
-            {draft.input.recipient ? ` · ${draft.input.recipient}` : ''}
-          </span>
-        </div>
+        <DraftHeading input={draft.input} agentModel={current.agentModel} />
         {withDelivery && !edit ? <div className="sky-writing-versions">{versions}</div> : versionLabel}
       </header>
       {withDelivery && !edit && historyPanel}

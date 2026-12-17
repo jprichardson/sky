@@ -811,6 +811,8 @@ test(
     const subject = 'Atlas update\n============\n\n'
     const SHORT_DRAFT = 'Hi Jane,\n\nPlease review the Atlas draft by Friday.\n\nThanks.'
     const present = (text: string) => text.replace(subject, '**Atlas update**\n\n')
+    const finishRevision = Promise.withResolvers<void>()
+    const revisionMeaning = 'A warm invitation to review the Atlas launch plan and share feedback with the team.'
     let answered = 0
     let host!: ReturnType<typeof writingDraftTestHost>
     await runWysiwygE2e(
@@ -821,13 +823,18 @@ test(
         day: true,
         chat: (root) =>
           (host = writingDraftTestHost(root, {
-            draft: (input) =>
-              subject +
-              (/shorter/i.test(input.instruction ?? '')
-                ? SHORT_DRAFT
-                : /warmer/i.test(input.instruction ?? '')
-                  ? WARM_DRAFT
-                  : ORIGINAL_DRAFT),
+            revisionMeaning,
+            writerModel: (input) =>
+              /warmer/i.test(input.instruction ?? '')
+                ? { model: 'gemini-4-neon', effort: 'xhigh' }
+                : { model: 'claude-opus-5-5', effort: 'high' },
+            draft: async (input) => {
+              if (/warmer/i.test(input.instruction ?? '')) {
+                await finishRevision.promise
+                return subject + WARM_DRAFT
+              }
+              return subject + (/shorter/i.test(input.instruction ?? '') ? SHORT_DRAFT : ORIGINAL_DRAFT)
+            },
             reply: (text) =>
               ++answered === 3
                 ? 'Done. It is shorter now.'
@@ -837,6 +844,9 @@ test(
       async ({ page, origin, errors }) => {
         try {
           await page.context().grantPermissions(['clipboard-read', 'clipboard-write'])
+          await page.route('**/settings/_api/settings', (route) =>
+            route.fulfill({ json: { theme: 'system', textSize: 'default' } }),
+          )
           await page.setViewportSize({ width: 1440, height: 1100 })
           const first = await page.request.post(`${origin}/chat/main/messages`, {
             data: { message: 'Draft a message to Jane.', profile: 'test-thread-model', saves: true },
@@ -851,8 +861,51 @@ test(
 
           await composer.fill('Make this warmer.')
           await composer.press('Enter')
+          const running = main.locator('.sky-tool-run[data-running="true"] .sky-tool-chip')
+          await running.getByText(/Gemini 4 Neon · X-high effort/).waitFor({ timeout: 6000 })
+          for (const width of [1440, 840, 640, 375, 320]) {
+            await page.setViewportSize({ width, height: 800 })
+            await maybeScreenshot(running, `ghostwriter-running-${width}.png`)
+            const layout = await running.evaluate((chip) => {
+              const model = chip.querySelector<HTMLElement>('.sky-tool-writer')!
+              const preview = chip.querySelector<HTMLElement>('.sky-tool-subject')!
+              return [
+                chip.scrollWidth <= chip.clientWidth,
+                model.scrollWidth <= model.clientWidth,
+                model.clientHeight <= Math.ceil(parseFloat(getComputedStyle(model).lineHeight)),
+                !preview.clientWidth || preview.scrollWidth > preview.clientWidth,
+              ]
+            })
+            assert({
+              given: `a long Ghostwriter request with X-high effort at ${width}px`,
+              should: 'keep the full model and effort on one line while shortening the preview first',
+              actual: layout,
+              expected: [true, true, true, true],
+            })
+          }
+          await page.emulateMedia({ colorScheme: 'dark' })
+          await page.locator('html[data-mantine-color-scheme="dark"]').waitFor({ timeout: 5000 })
+          await maybeScreenshot(running, 'ghostwriter-running-dark.png')
+          await running.click()
+          await main.getByText(revisionMeaning, { exact: true }).waitFor({ timeout: 4000 })
+          await running.click()
+          await page.emulateMedia({ colorScheme: 'light' })
+          await page.setViewportSize({ width: 1440, height: 1100 })
+          finishRevision.resolve()
           const second = replies.nth(1).locator('.sky-writing-draft')
           await second.getByRole('button', { name: 'Edit', exact: true }).waitFor()
+          assert({
+            given: 'a second model revised a draft whose earlier quote was reformatted',
+            should: 'label each frame and tool call with its own writer and effort',
+            actual: [
+              await main.locator('.sky-writing-draft-head .sky-writing-draft-model').allTextContents(),
+              await main.locator('.sky-tool-chip .sky-tool-writer').allTextContents(),
+            ],
+            expected: [
+              ['Ghostwriter · Claude Opus 5.5 · High effort', 'Ghostwriter · Gemini 4 Neon · X-high effort'],
+              ['Claude Opus 5.5 · High effort', 'Gemini 4 Neon · X-high effort'],
+            ],
+          })
           assert({
             given: 'Ghostwriter saves an underlined subject and Sky presents it in bold',
             should: 'frame both appearances and place the sole editor on the latest reply without duplicate quotes',
@@ -885,6 +938,12 @@ test(
           await second.getByRole('button', { name: 'Save edit', exact: true }).click()
           await second.getByText('The Atlas draft is ready. Please review it by Friday.', { exact: true }).waitFor()
           await second.getByRole('button', { name: 'Versions · 3', exact: true }).waitFor()
+          assert({
+            given: 'the owner saved an edit',
+            should: 'leave the owner’s words unattributed to a model',
+            actual: await second.locator('.sky-writing-draft-model').count(),
+            expected: 0,
+          })
 
           // A third reply that does not quote the draft still carries the sole editor and full version history.
           await composer.fill('Make it shorter.')
@@ -893,6 +952,10 @@ test(
           await latest.getByRole('button', { name: 'Edit', exact: true }).waitFor()
           await page.reload()
           await latest.getByRole('button', { name: 'Edit', exact: true }).waitFor()
+          await latest
+            .locator('.sky-writing-draft-head')
+            .getByText('Ghostwriter · Claude Opus 5.5 · High effort')
+            .waitFor()
           await latest.getByRole('button', { name: 'Copy', exact: true }).click()
           assert({
             given: 'a revision whose reply omits the quote followed by a reload',
@@ -908,6 +971,7 @@ test(
             expected: [1, 1, 1, subject + SHORT_DRAFT, 1, []],
           })
         } finally {
+          finishRevision.resolve()
           await host.writingDrafts.idle()
         }
       },

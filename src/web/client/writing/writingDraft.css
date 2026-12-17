@@ -21,7 +21,15 @@
 .sky-writing-draft-head > div {
   display: flex;
   flex-wrap: wrap;
-  gap: 12px;
+  gap: 4px 12px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.sky-writing-draft-model {
+  flex-basis: 100%;
+  font-size: 13px;
+  letter-spacing: -0.015em;
+  text-wrap: pretty;
 }
 .sky-writing-draft-head strong {
   color: var(--sky-text);

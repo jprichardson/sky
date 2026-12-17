@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import type { WritingDraftView } from '#lib/writingVoice/draftTypes.ts'
+import type { DraftVersion, WritingDraftView } from '#lib/writingVoice/draftTypes.ts'
 import type { Node } from '../editor/wysiwyg/model.ts'
 import { contextFor, renderExport, renderStatic } from '../editor/wysiwyg/render.ts'
 import { serializeChildren } from '../editor/wysiwyg/serializer.ts'
@@ -7,7 +7,8 @@ import type { Run, Turn } from './chat.tsx'
 import { chatLinkHref } from './chatLinks.ts'
 import { legacySlackDraftMarkdown, parseChatMarkdown } from './chatMarkdown.ts'
 
-export type DraftReplyPart = { html: string } | { draftId: string; text: string }
+export type DraftSnapshot = Pick<DraftVersion, 'text' | 'agentModel'>
+export type DraftReplyPart = { html: string } | ({ draftId: string } & DraftSnapshot)
 
 function draftMatchHtml(text: string): string {
   // A writer's subject line, underlined or plain, is often presented as bold text in the review quote.
@@ -25,10 +26,9 @@ export function splitWritingDrafts(source: string, drafts: WritingDraftView[]): 
   let blocks: Node[] = []
   let matched = false
   const normalize = (value: string) => value.replaceAll('\r\n', '\n').trim()
-  const candidates = drafts.map((draft) => ({
-    draft,
-    texts: draft.versions.map((version) => normalize(version.text)),
-  }))
+  const candidates = drafts.flatMap(({ id, versions }) =>
+    versions.map(({ text, agentModel }) => ({ draftId: id, text: normalize(text), agentModel })),
+  )
   const flush = () => {
     if (blocks.length)
       parts.push({ html: renderExport(blocks, { ...contextFor(doc), resolveLink: chatLinkHref, rawAsText: true }) })
@@ -36,15 +36,20 @@ export function splitWritingDrafts(source: string, drafts: WritingDraftView[]): 
   }
   for (const block of doc.blocks) {
     const text = block.type === 'blockquote' ? normalize(serializeChildren(block).join('\n')) : null
-    let matches = text ? candidates.filter((entry) => entry.texts.includes(text)) : []
+    let matches = text ? candidates.filter((entry) => entry.text === text) : []
     if (text && !matches.length) {
       const html = draftMatchHtml(text)
-      matches = candidates.filter((entry) => entry.texts.some((version) => draftMatchHtml(version) === html))
+      matches = candidates.filter((entry) => draftMatchHtml(entry.text) === html)
     }
-    const draft = matches.length === 1 ? matches[0]!.draft : undefined
-    if (draft) {
+    const match = matches[0]
+    if (match && matches.every((entry) => entry.draftId === match.draftId)) {
       flush()
-      parts.push({ draftId: draft.id, text: text! })
+      // Repeated wording can identify the draft without identifying a unique writer.
+      const { draftId, agentModel } = match
+      const sameWriter = matches.every(
+        (entry) => entry.agentModel?.model === agentModel?.model && entry.agentModel?.effort === agentModel?.effort,
+      )
+      parts.push({ draftId, text: text!, ...(sameWriter && agentModel && { agentModel }) })
       matched = true
     } else blocks.push(block)
   }
