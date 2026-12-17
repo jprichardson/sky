@@ -1,5 +1,6 @@
 import { spawn, type ChildProcess } from 'node:child_process'
 import { once } from 'node:events'
+import { existsSync } from 'node:fs'
 import { access, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import * as path from 'node:path'
@@ -204,7 +205,7 @@ test('spawn failures settle and inherited environment is never copied into job f
     const job = createProcessJob<Input, boolean>({
       ...f.options,
       module: new URL(`file://${f.module}`).href,
-      env: { SKY_SYNTHETIC_JOB_TOKEN: 'synthetic-token' },
+      env: { HOME: f.root, SKY_DATA_DIR: f.root, SKY_SYNTHETIC_JOB_TOKEN: 'synthetic-token' },
     })
     const record = await job.start(f.input)
     assert({
@@ -212,6 +213,12 @@ test('spawn failures settle and inherited environment is never copied into job f
       should: 'reach the worker',
       actual: await job.wait(record.id),
       expected: true,
+    })
+    assert({
+      given: 'the worker sees the launcher’s job directory under its own data root',
+      should: 'share the launcher’s lock without creating a second one in its own home',
+      actual: existsSync(path.join(f.root, '.sky', 'locks')),
+      expected: false,
     })
     assert({
       given: 'environment is passed to a worker',

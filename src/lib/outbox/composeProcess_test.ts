@@ -53,7 +53,7 @@ async function fixture() {
   const local = { ...config, ...overrides }
   const state = outboxStateDir(local)
   const store = new OutboxStore(state, state)
-  const env = { ENV_FILE_LOADED: '1', SKY_COMPOSE_TEST_ROOT: root, SKY_COMPOSE_TEST_STATE: state }
+  const env = { HOME: root, ENV_FILE_LOADED: '1', SKY_COMPOSE_TEST_ROOT: root, SKY_COMPOSE_TEST_STATE: state }
   const review = new OutboxReview(
     store,
     new SavedMessages(local.DIR_BASE, { Slack: [], Email: [] }),
@@ -438,14 +438,15 @@ test(
       DIR_AUTOMATIONS: path.join(root, 'notebook', 'automations'),
     }
     const { store } = createOutboxRuntime(local)
-    const checkProcess = createCheckProcess(local, { ENV_FILE_LOADED: '1' }, store)
+    const env = { HOME: root, ENV_FILE_LOADED: '1' }
+    const checkProcess = createCheckProcess(local, env, store)
     try {
       await setupOutbox(local.DIR_AUTOMATIONS, store.stateDir, '2025-03-15')
       const selected = await store.scanRange('2025-03-15')
       await store.saveScanRange(selected.value, selected.revision, '2025-03-15')
       await checkProcess.start()
       // A replacement web host has no in-memory handle to the original command.
-      const reconnected = createCheckProcess(local, { ENV_FILE_LOADED: '1' }, store)
+      const reconnected = createCheckProcess(local, env, store)
       let status = await reconnected.status()
       for (let attempt = 0; status?.running && attempt < 150; attempt++) {
         await delay(100)

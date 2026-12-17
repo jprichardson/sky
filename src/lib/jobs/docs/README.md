@@ -1,6 +1,6 @@
 ---
 created: 2026-09-08
-updated: 2026-09-08
+updated: 2026-12-17
 ---
 
 # Detached process jobs
@@ -11,4 +11,20 @@ The launcher persists a run and current-run pointer before spawning a detached p
 
 `status()` reads durable state and `wait(id)` follows a specific run, so clients can reconnect after service restarts. Task modules persist their own domain progress when needed. Completion and import/task errors are atomically written before the worker exits. A dead worker becomes a failed run on the next read, permitting an explicit retry; its work is never automatically replayed. Old run results remain available after subsequent starts. This survives service restarts, not machine reboots or worker termination.
 
-The lock directory must stay outside synchronized notebook data: PID ownership applies only on this machine. Lock owners appear atomically as symlinks. Released live locks are removed, but dead owners remain immutable and select a common successor lock. Removing a stale lock after checking its owner would allow two reapers to delete a new owner's lock. Successor markers remember confirmed deaths even after PID reuse. These small crash remnants must only be removed when no clients or workers are using the directory.
+## Process locks
+
+PID ownership applies only on this machine.
+Callers can name a lock beside the record it protects.
+For keys under the notebook or data [storage roots](../../../../docs/nbfs.md#storage-roots),
+`localLockPath` hashes the absolute path into `~/.sky/locks/`.
+The full path distinguishes records with the same name in different notebooks.
+Explicit paths outside those roots, such as upgrade admission locks, stay in place.
+The launcher passes the resolved lock directory to the worker so a different environment cannot split the handoff
+across two locks.
+
+Lock owners appear atomically as symlinks.
+Released live locks are removed, but dead owners remain immutable and select a common successor lock.
+Removing a stale lock after checking its owner would allow two reapers to delete a new owner's lock.
+Successor markers remember confirmed deaths even after PID reuse.
+Stop old clients and workers before switching lock locations.
+Sky leaves existing lock remnants in place.

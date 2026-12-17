@@ -1,13 +1,14 @@
 import * as path from 'node:path'
 import process from 'node:process'
 import { participate } from '#lib/upgrade/gate.ts'
-import { readJson, withProcessLock, writeJson } from './files.ts'
+import { localLockPath, readJson, withProcessLockAt, writeJson } from './files.ts'
 import { errorMessage, jobFile, jobLock, type JobRecord } from './mod.ts'
 
 async function run(): Promise<void> {
-  const [dir, id, module] = process.argv.slice(2)
+  const [dir, id, module, launcherLock] = process.argv.slice(2)
   if (!dir || !id || !module) throw new Error('Missing background worker arguments.')
-  const record = await withProcessLock(jobLock(dir), async () => {
+  const lock = launcherLock ?? (await localLockPath(jobLock(dir)))
+  const record = await withProcessLockAt(lock, async () => {
     const current = await readJson<{ id: string }>(path.join(dir, 'current.json'))
     const reserved = await readJson<JobRecord<unknown>>(jobFile(dir, id))
     if (current?.id !== id || reserved?.status !== 'running') return null
@@ -25,12 +26,12 @@ async function run(): Promise<void> {
     record.result = await implementation.default(record.input)
     record.status = 'complete'
     // Persist before exit, including failures loading the task module or serializing its result.
-    await withProcessLock(jobLock(dir), () => writeJson(jobFile(dir, id), record))
+    await withProcessLockAt(lock, () => writeJson(jobFile(dir, id), record))
   } catch (error) {
     record.status = 'failed'
     delete record.result
     record.error = errorMessage(error)
-    await withProcessLock(jobLock(dir), () => writeJson(jobFile(dir, id), record))
+    await withProcessLockAt(lock, () => writeJson(jobFile(dir, id), record))
   }
 }
 

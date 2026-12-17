@@ -3,6 +3,7 @@ import { mkdir, open, readFile, readlink, rename, symlink, unlink } from 'node:f
 import * as path from 'node:path'
 import process from 'node:process'
 import { setTimeout as delay } from 'node:timers/promises'
+import { DIR_SKY_LOCAL } from '#shared/config/roots.ts'
 
 export const missing = (error: unknown): boolean => (error as NodeJS.ErrnoException)?.code === 'ENOENT'
 
@@ -54,9 +55,33 @@ export async function writeJson(
   }
 }
 
-/** Short cross-process transactions. The directory must be local to this machine. */
-export async function withProcessLock<T>(dir: string, run: () => Promise<T>): Promise<T> {
-  await mkdir(dir, { recursive: true })
+/**
+ * Callers name locks beside their records. Keep PID symlinks out of both portable trees.
+ * The full path distinguishes two notebooks or data roots with the same relative filenames.
+ * Explicit local paths (including the upgrade gate and temporary test stores) stay in place.
+ */
+export async function localLockPath(key: string): Promise<string> {
+  const absolute = path.resolve(key)
+  const inside = (root: string) => {
+    const relative = path.relative(root, absolute)
+    return relative !== '..' && !relative.startsWith('..' + path.sep) && !path.isAbsolute(relative)
+  }
+  // Standalone recovery has to open its local locks even if the installed config cannot load.
+  if (inside(DIR_SKY_LOCAL)) return key
+  const { DIR_USER_DATA, DIR_BASE } = await import('#config')
+  if (!inside(DIR_USER_DATA) && !inside(DIR_BASE)) return key
+  return path.join(DIR_SKY_LOCAL, 'locks', createHash('sha256').update(absolute).digest('hex'))
+}
+
+/** Short cross-process transactions keyed by the logical lock directory. */
+export async function withProcessLock<T>(key: string, run: (dir: string) => Promise<T>): Promise<T> {
+  const dir = await localLockPath(key)
+  return withProcessLockAt(dir, () => run(dir))
+}
+
+/** Use the launcher's resolved directory even when the worker has its own storage overrides. */
+export async function withProcessLockAt<T>(dir: string, run: () => Promise<T>): Promise<T> {
+  await mkdir(dir, { recursive: true, mode: 0o700 })
   const token = `${process.pid}:${randomUUID()}`
   let file = path.join(dir, 'owner')
   const readOwner = async (entry: string): Promise<string | null> =>

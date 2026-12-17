@@ -61,7 +61,7 @@ export function createProcessJob<TInput, TResult>(options: ProcessJobOptions) {
     status: (): Promise<JobRecord<TResult, TInput> | null> => withProcessLock(jobLock(dir), readCurrent),
 
     start: (input: TInput): Promise<JobRecord<TResult, TInput>> =>
-      withProcessLock(jobLock(dir), async () => {
+      withProcessLock(jobLock(dir), async (lock) => {
         const active = await readCurrent()
         if (active?.status === 'running') return active
 
@@ -71,7 +71,7 @@ export function createProcessJob<TInput, TResult>(options: ProcessJobOptions) {
         try {
           const child = spawn(
             process.execPath,
-            [fileURLToPath(new URL('./worker.ts', import.meta.url)), dir, record.id, module],
+            [fileURLToPath(new URL('./worker.ts', import.meta.url)), dir, record.id, module, lock],
             {
               cwd: options.cwd,
               env: { ...process.env, ...options.env },

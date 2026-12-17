@@ -1,6 +1,6 @@
 ---
 created: 2026-09-06
-updated: 2026-11-09
+updated: 2026-12-17
 ---
 
 # Outbox — decisions prepared from saved conversations
@@ -52,7 +52,15 @@ The check establishes the intended reply, then the shared writer applies the cur
 
 ## Files and concurrency
 
-All Outbox-owned records live under `<userDataDir>/state/outbox/<notebook-key>/`, where the notebook key remains the first 16 hex characters of the SHA-256 of `DIR_BASE`. Decisions are `items/<id>.md`, in either id shape described under "Human review and native handoff"; `search.md`, legacy `preferences.md`, scanner JSON, worker jobs, and locks share that root. This directory contains durable human state: dismissals, owner directions, review history, recorded sends, native draft references, and follow-up relationships. Include it in backups and notebook moves; it must not be cleared as a disposable cache. A damaged checkpoint is an error, not permission to reset the baseline and replay work.
+All Outbox-owned records live under `<userDataDir>/state/outbox/<notebook-key>/`.
+The notebook key is the first 16 hex characters of the SHA-256 of `DIR_BASE`.
+Decisions in `items/<id>.md` use either ID shape described under "Human review and native handoff".
+`search.md`, legacy `preferences.md`, scanner JSON and worker jobs share that root.
+[Process locks](../../jobs/docs/README.md#process-locks) stay on this machine.
+
+Include this directory in backups and notebook moves.
+It holds dismissals, owner directions, review history, recorded sends, native draft references and follow-up relationships.
+A damaged checkpoint must stop the scan so Sky cannot silently reset the baseline and replay work.
 
 Decision frontmatter retains the situation, reasoning, questions, source snapshots, original draft, approved pairs, and native draft reference. Once the owner has used a reply, `draftId` and the Markdown body link to the canonical notebook `me/voice/drafts/<id>.md` record. Until then the item's body holds the words itself and no notebook file exists; opening an item never creates one. A link whose file the owner deleted falls back to the last approved wording, or Sky's original, and is dropped at the next write. The [shared draft contract](../../writingVoice/docs/README.md#shared-drafts-in-chat-and-outbox) owns naming, history, editing, learning, and concurrency with chat. Source messages, automation charters, and shared writing records keep their notebook owners.
 

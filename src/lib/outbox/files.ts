@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { lstat, mkdir, open, readFile, readlink, rename, stat, symlink, unlink } from 'node:fs/promises'
 import * as path from 'node:path'
 import process from 'node:process'
-import { shouldSyncWrites, withProcessLock } from '#lib/jobs/files.ts'
+import { localLockPath, shouldSyncWrites, withProcessLock } from '#lib/jobs/files.ts'
 import { OutboxError } from './types.ts'
 
 export { shouldSyncWrites }
@@ -36,8 +36,9 @@ export async function atomicWrite(file: string, content: string, options?: { syn
 }
 
 /** A scanner may also run from the CLI. Locks live on this machine, outside the synced notebook. */
-export async function withLock<T>(file: string, run: () => Promise<T>, wait = true): Promise<T> {
-  await mkdir(path.dirname(file), { recursive: true })
+export async function withLock<T>(key: string, run: () => Promise<T>, wait = true): Promise<T> {
+  const file = await localLockPath(key)
+  await mkdir(path.dirname(file), { recursive: true, mode: 0o700 })
   const token = `${process.pid}:${randomUUID()}`
   const readOwner = async (): Promise<string | undefined> => {
     try {
