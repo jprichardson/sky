@@ -150,7 +150,7 @@ test('Every writing-voice operation uses arrays accepted by the Anthropic struct
   assert({
     given: 'the production question, lesson, compaction, and draft schemas pass through the provider adapter',
     should: 'return usable results with two choices and no unsupported arrays, including nested compaction arrays',
-    actual: [rejected, generatedQuestion, generatedLesson, generatedCompaction, generatedDraft],
+    actual: [rejected, generatedQuestion, generatedLesson, generatedCompaction, generatedDraft.draft],
     expected: [[true, false, false, false, false], question, lesson, compaction, 'The Atlas draft is ready.'],
   })
 })
@@ -207,6 +207,8 @@ test('A saved draft whose edit carries two answer choices remains readable', asy
 
 test('The voice model receives writing rules as instructions and only returns the structured draft', async () => {
   const model = new MockLanguageModelV4({
+    modelId: 'gemini-4-neon',
+    provider: 'google.generative-ai',
     doGenerate: {
       content: [{ type: 'text', text: JSON.stringify({ draft: 'The draft is ready.' }) }],
       finishReason: { unified: 'stop', raw: 'stop' },
@@ -217,7 +219,10 @@ test('The voice model receives writing rules as instructions and only returns th
       warnings: [],
     },
   })
-  const writer = createVoiceIntelligence(() => ({ model }))
+  const writer = createVoiceIntelligence(() => ({
+    model,
+    providerOptions: { google: { thinkingConfig: { thinkingLevel: 'low' }, unrelated: 'private' } },
+  }))
   const draft = await writer.draft({
     meaning: 'The draft is ready.',
     medium: 'Email',
@@ -238,6 +243,11 @@ test('The voice model receives writing rules as instructions and only returns th
     given: 'the real structured model adapter with a scripted model',
     should: 'pass system instructions and current rules while exposing no action tools',
     actual: [draft, system.content.length > 0, input.rules, call.tools?.length ?? 0],
-    expected: ['The draft is ready.', true, 'Use a direct opening.', 0],
+    expected: [
+      { draft: 'The draft is ready.', agentModel: { model: 'gemini-4-neon', effort: 'low' } },
+      true,
+      'Use a direct opening.',
+      0,
+    ],
   })
 })

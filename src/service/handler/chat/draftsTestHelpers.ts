@@ -3,10 +3,12 @@ import type { ModelMessage } from 'ai'
 import { WritingVoice } from '#lib/writingVoice/agent.ts'
 import { WRITING_DRAFT_CHAT_INSTRUCTIONS, writingDraftList, writingDraftTools } from '#lib/writingVoice/draftChat.ts'
 import { WritingDraftStore } from '#lib/writingVoice/drafts.ts'
+import { reportWriterModel } from '#lib/writingVoice/model.ts'
 import { WritingVoiceStore } from '#lib/writingVoice/store.ts'
 import { intelligence } from '#lib/writingVoice/testHelpers.ts'
 import { createWritingVoiceTools } from '#lib/writingVoice/tools.ts'
-import type { VoiceDraftInput } from '#lib/writingVoice/types.ts'
+import type { VoiceDraftInput, WriterModel } from '#lib/writingVoice/types.ts'
+import { ToolProgress } from '#shared/models/Chat/ChatEngine/toolExecution.ts'
 import { unsavedDraftsOf } from './drafts.ts'
 import { replyThreadTestHost } from './replyThreadsTestHelpers.ts'
 
@@ -44,6 +46,8 @@ export function writingDraftTestHost(
     /** What each model request held: the system prompt's parts and the conversation. */
     requests?: { instructions: string[]; messages: ModelMessage[] }[]
     draft?: (input: VoiceDraftInput, signal?: AbortSignal) => string | Promise<string>
+    writerModel?: (input: VoiceDraftInput) => WriterModel
+    revisionMeaning?: string
     reply?: (text: string) => string
     /** Another me_voice call in the same turn, built from the result before it: Sky correcting its own draft. */
     followUp?: (result: Record<string, unknown>) => Record<string, unknown> | undefined
@@ -53,7 +57,11 @@ export function writingDraftTestHost(
     ...intelligence,
     draft: async (input, signal) => {
       calls.inputs?.push(input)
-      return calls.draft?.(input, signal) ?? (/warmer/i.test(input.instruction ?? '') ? WARM_DRAFT : input.meaning)
+      const agentModel = calls.writerModel?.(input)
+      if (agentModel) reportWriterModel(agentModel)
+      const draft = await (calls.draft?.(input, signal) ??
+        (/warmer/i.test(input.instruction ?? '') ? WARM_DRAFT : input.meaning))
+      return { draft, ...(agentModel && { agentModel }) }
     },
     question: async (example) => ({
       before: example.original.slice(0, 499),
@@ -63,7 +71,7 @@ export function writingDraftTestHost(
     }),
   })
   const drafts = new WritingDraftStore(voice, undefined, async () => 'Atlas Review')
-  let execute: (input: unknown) => Promise<Record<string, unknown>>
+  let execute: (input: unknown, call: { toolCallId: string }) => Promise<Record<string, unknown>>
   let currentId: string | undefined
   let currentRevision: number | undefined
   let words = ''
@@ -78,6 +86,7 @@ export function writingDraftTestHost(
         )(hooks.writingDrafts?.list() ?? [], hooks.context.conversation)
       const tools = createWritingVoiceTools(drafts, {
         source: 'chat:fixture',
+        onModel: (callId, model) => thread.onEvent({ type: 'tool-model', tool: 'me_voice', callId, model }),
         drafts: writingDraftTools(hooks, drafts, unsaved),
       })
       execute = (tools.me_voice as { execute: typeof execute }).execute
@@ -109,7 +118,11 @@ export function writingDraftTestHost(
         recipient: calls.recipient ?? 'Jane Doe',
         instruction: direction,
         ...(currentId
-          ? { draftId: currentId, draftRevision: currentRevision }
+          ? {
+              draftId: currentId,
+              draftRevision: currentRevision,
+              ...(calls.revisionMeaning && { meaning: calls.revisionMeaning }),
+            }
           : {
               newDraft: true,
               meaning: ORIGINAL_DRAFT,
@@ -117,17 +130,11 @@ export function writingDraftTestHost(
               ...(calls.gmailReplyTo && { gmailReplyTo: calls.gmailReplyTo }),
             }),
       }
+      const progress = new ToolProgress(report)
       const call = async (input: Record<string, unknown>, toolCallId: string) => {
-        report({
-          type: 'tool-execution-start',
-          toolName: 'me_voice',
-          toolCallId,
-          input,
-          phase: 'running',
-          started: 1000,
-        })
-        const result = await execute(input)
-        report({ type: 'tool-execution-end', toolName: 'me_voice', toolCallId, output: result, finished: 2000 })
+        progress.start(toolCallId, 'me_voice', 'running', input)
+        const result = await execute(input, { toolCallId })
+        progress.end(toolCallId, 'me_voice', { output: result })
         if (!result.success && typeof result.draft !== 'string') throw new Error(String(result.error))
         return { input, toolCallId, result }
       }

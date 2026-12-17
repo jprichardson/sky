@@ -24,6 +24,7 @@ import type { LegalReviewStore } from '#lib/legalReview/store.ts'
 import type { MadeObserver } from '#lib/made/observe.ts'
 import type { MessageHost } from '#lib/messaging/send.ts'
 import type { WritingDraftStore } from '#lib/writingVoice/drafts.ts'
+import { WriterModelSchema, type WriterModel } from '#lib/writingVoice/types.ts'
 import type { ModelProfile as ModelConfig, ResolvedModel } from '#shared/ai/models.ts'
 import type { TokenUsage } from '#shared/ai/usage.ts'
 import { runWithUsageSource } from '#shared/ai/usageLog.ts'
@@ -134,6 +135,7 @@ export type AskApproval = (card: ApprovalCard, reviseCalendar?: ReviseCalendarAp
  */
 export type ToolOutputEvent =
   | { type: 'tool-started'; tool: string }
+  | { type: 'tool-model'; tool: string; callId: string; model: WriterModel }
   | { type: 'tool-line'; tool: string; text: string; level: 'log' | 'error' }
   | { type: 'tool-finished'; tool: string; status: 'success' | 'fail' | 'error' }
   | { type: 'tool-summary'; tool: string; text: string }
@@ -141,6 +143,8 @@ export type ToolOutputEvent =
 /** One tool call at work, kept with the thread like the cards — the page shows it under the reply it belongs to. */
 export interface ToolRun {
   callId?: string
+  /** While Ghostwriter is running. Completed drafts carry the same identity in their result. */
+  writerModel?: WriterModel
   /** An explicit retry applied the outstanding draft edit, including when the text already matched. */
   editRetried?: true
   input?: unknown
@@ -520,6 +524,14 @@ function recordToolOutput(thread: Thread, event: ToolOutputEvent): WireEvent | n
   const at = thread.session.turns.length
   const open = thread.runs.findLast((run) => run.tool === event.tool && run.status === null)
   switch (event.type) {
+    case 'tool-model': {
+      const run = thread.runs.findLast(
+        (entry) => entry.callId === event.callId && entry.tool === event.tool && entry.status === null,
+      )
+      if (!run) return null
+      run.writerModel = event.model
+      return { type: 'tool-updated', run }
+    }
     case 'tool-started': {
       if (open) return null
       // A call that asked first was recorded before it ran: that record becomes the run.
@@ -659,6 +671,9 @@ async function savedBranchesOf(saved: string | null, baseDir: string): Promise<S
 }
 
 function wireRun(run: ToolRun, baseDir: string, attachmentsRoot?: string) {
+  if (run.tool === 'me_voice' && run.output && typeof run.output === 'object' && 'agentModel' in run.output) {
+    return { ...run, writerModel: WriterModelSchema.safeParse(run.output.agentModel).data }
+  }
   const filePath = toolFilePath(run.tool, run.input, run.output, baseDir, attachmentsRoot)
   return filePath ? { ...run, filePath } : run
 }
@@ -803,6 +818,7 @@ export function createChatRoutes(
             }
             if (
               event.type === 'tool-started' ||
+              event.type === 'tool-model' ||
               event.type === 'tool-line' ||
               event.type === 'tool-finished' ||
               event.type === 'tool-summary'

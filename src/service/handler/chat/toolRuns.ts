@@ -67,6 +67,7 @@ export function recordToolExecution(runs: ToolRun[], at: number, event: ToolExec
       run.subject = callSubject(run.input)
     }
   } else {
+    delete run.writerModel
     run.output = inspectablePayload(event.output)
     run.account = runAccount(run.tool, run.output)
     if (run.account) run.subject = chipSubject(run.input, run.account)

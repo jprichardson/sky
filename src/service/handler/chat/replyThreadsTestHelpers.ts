@@ -12,7 +12,7 @@ import { loadResumeSession } from '#shared/models/Chat/ChatStore/mod.ts'
 import { setUserSpeakerLabel } from '#shared/models/Chat/document/mod.ts'
 import { PlainDate, PlainDateTime } from '#universal/dates/nbdt/mod.ts'
 import { interruptedOf } from './interrupted.ts'
-import type { ChatRoutesOptions, ThreadRestore, ToolRun } from './mod.ts'
+import type { ChatRoutesOptions, ThreadRestore, ToolOutputEvent, ToolRun } from './mod.ts'
 import { restoreToolRuns } from './toolRuns.ts'
 
 export const REPLY_TEST_DAY = new PlainDate('2026-02-04')
@@ -36,7 +36,12 @@ export function replyThreadTestHost(
     /** `thread` gives a tool factory what the production one gets: the thread's id, recorded runs and start. */
     tools?: (
       hooks: Parameters<ToolFactory>[0],
-      thread: { id: string; runs: () => readonly ToolRun[]; started: string },
+      thread: {
+        id: string
+        runs: () => readonly ToolRun[]
+        started: string
+        onEvent: (event: ToolOutputEvent) => void
+      },
     ) => ReturnType<ToolFactory>
     /** A scripted model reports the tools it runs, as the engine does for a real one. */
     invokeModel?: (
@@ -130,7 +135,7 @@ export function replyThreadTestHost(
         ambient: { today: { date: REPLY_TEST_DAY.ymd, dayOfWeek: 'Wednesday' }, health: [], prices: [] },
         systemPrompt: async () => over.systemPrompt ?? 'Synthetic chat for thread verification.',
         tools: over.tools
-          ? (hooks) => over.tools!(hooks, { id, runs, started: (restore?.startTime ?? START).toString() })
+          ? (hooks) => over.tools!(hooks, { id, runs, started: (restore?.startTime ?? START).toString(), onEvent })
           : async () => ({ tools: {}, toolApproval: {} }),
         approvalHandler: async ({ toolName }) => ask({ toolName, lines: ['Synthetic document update'] }),
         autosavePath: snapshotPath(id, restore?.startTime ?? START),

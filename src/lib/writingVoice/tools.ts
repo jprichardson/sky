@@ -1,6 +1,6 @@
 import { tool } from 'ai'
 import { z } from 'zod'
-import { runWithUsageSource } from '#shared/ai/usageLog.ts'
+import type { ResolvedModel } from '#shared/ai/models.ts'
 import { apiErrorMessage } from '#shared/models/Chat/ChatEngine/turnErrorMessage.ts'
 import { PRIORITIES_SECTION } from '#shared/models/Person/format.ts'
 import { toolDisplayName } from '#universal/ai/toolDisplay.ts'
@@ -8,7 +8,8 @@ import { DraftRevisionFailure, standaloneDraft } from './draftChat.ts'
 import { WritingDraftId } from './draftId.ts'
 import type { WritingDraftStore } from './drafts.ts'
 import { ChatDraftInputSchema, type WritingDraftToolHost } from './draftTypes.ts'
-import { EditId, EditInputSchema, type VoiceDraft, type VoiceEditRecord } from './types.ts'
+import { runGhostwriter } from './model.ts'
+import { EditId, EditInputSchema, type VoiceDraft, type VoiceEditRecord, type WriterModel } from './types.ts'
 
 export const WRITING_VOICE_TOOL = 'me_voice'
 const AGENT_NAME = toolDisplayName(WRITING_VOICE_TOOL)
@@ -67,11 +68,17 @@ export function createWritingVoiceTools(
   store: WritingDraftStore,
   options: {
     source: string
+    parentModel?: ResolvedModel
+    onModel?: (callId: string, model: WriterModel) => void
     drafts?: WritingDraftToolHost
     onQuestion?: (edit: VoiceEditRecord) => Promise<{ option?: number; text?: string } | undefined>
   },
 ): Record<string, unknown> {
   const { voice, learning } = store
+  const writerCall = (id?: string) => ({
+    parent: options.parentModel,
+    onModel: id ? options.onModel?.bind(undefined, id) : undefined,
+  })
   const terminalDrafts = new Map<
     string,
     (VoiceDraft & { success: true }) | { success: false; draft: string; error: string; outstandingEdit?: string }
@@ -81,7 +88,7 @@ export function createWritingVoiceTools(
       description: `${AGENT_NAME} drafts and revises only the owner's personal communications in their own writing voice: emails, messages, letters, personal posts, and scripts they will deliver. UI copy, product copy, mockups, specifications, documentation, sample dialogue, and other general writing belong directly in chat; do not draft, revise, accept, or learn from them here. Learn only from the owner's accepted edits to their own communications by saving one original/revised example and asking one question with two answer choices. The same rules and confirmed lessons serve Chat and Outbox. Refer to this agent as ${AGENT_NAME}.`,
       inputSchema: ToolInput,
       execute: async (raw, call) =>
-        runWithUsageSource('me:voice', async () => {
+        runGhostwriter(writerCall(call?.toolCallId), async () => {
           try {
             const input = Input.parse(raw)
             switch (input.action) {

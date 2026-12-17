@@ -1,14 +1,21 @@
 import { currentDraftVersion, type WritingDraft } from './draftTypes.ts'
-import { DraftInputSchema, MAX_WRITING_CHARS, WritingVoiceError, type VoiceDraftInput } from './types.ts'
+import {
+  DraftInputSchema,
+  MAX_WRITING_CHARS,
+  WritingVoiceError,
+  type VoiceDraftInput,
+  type WrittenText,
+} from './types.ts'
 
 export function reviseDraft(
   draft: WritingDraft,
-  text: string,
+  writing: string | WrittenText,
   author: 'sky' | 'you',
   now: string,
   direction = '',
   input?: VoiceDraftInput,
 ): void {
+  const { draft: text, agentModel } = typeof writing === 'string' ? { draft: writing } : writing
   if (!text.trim() || text.length > MAX_WRITING_CHARS)
     throw new WritingVoiceError('Enter a nonempty draft within 40,000 characters.')
   if (currentDraftVersion(draft).text === text) return
@@ -16,6 +23,7 @@ export function reviseDraft(
     version: draft.revision + 1,
     text,
     author,
+    ...(author === 'sky' && agentModel ? { agentModel } : {}),
     created: now,
     direction,
     accepted: author === 'you',
@@ -30,8 +38,8 @@ export function reviseDraft(
  * Sky revising its own new draft before the turn that wrote it ends. Nobody has used the draft,
  * so it stays unsaved. The version keeps the draft's own time, so every read lists it alike.
  */
-export function reviseUnsaved(draft: WritingDraft, text: string): void {
-  reviseDraft(draft, text, 'sky', draft.created)
+export function reviseUnsaved(draft: WritingDraft, writing: WrittenText): void {
+  reviseDraft(draft, writing, 'sky', draft.created)
 }
 
 export function acceptDraft(draft: WritingDraft, now: string, explanation = ''): void {
@@ -57,6 +65,7 @@ export function restoreDraft(draft: WritingDraft, from: number, now: string): vo
     direction: '',
     accepted: true,
     restoredFrom: from,
+    ...(previous.agentModel && { agentModel: previous.agentModel }),
   })
   draft.revision++
   draft.updated = now

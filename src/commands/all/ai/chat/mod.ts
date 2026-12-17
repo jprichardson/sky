@@ -680,6 +680,7 @@ export default class AiChatTask extends Command {
             send_message: messageTool.tool,
             google_email_trash_batch: trashBatch.tool,
             ...createWritingVoiceTools(createWritingLessons(context.config), {
+              parentModel: session.resolvedModel,
               source: `chat:terminal:${startTime.toString()}`,
               onQuestion: async (edit) => {
                 const question = edit.question!

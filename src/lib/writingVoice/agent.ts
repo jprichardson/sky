@@ -49,7 +49,7 @@ export class WritingVoice {
     ])
     signal?.throwIfAborted()
     const relevant = learned.toSorted((a, b) => Number(b.medium === value.medium) - Number(a.medium === value.medium))
-    const draft = await this.intelligence.draft(
+    const written = await this.intelligence.draft(
       {
         ...value,
         ...(priorities ? { recipientPriorities: priorities } : {}),
@@ -64,10 +64,10 @@ export class WritingVoice {
       signal,
     )
     signal?.throwIfAborted()
-    if (!draft.trim() || draft.length > MAX_WRITING_CHARS)
+    if (!written.draft.trim() || written.draft.length > MAX_WRITING_CHARS)
       throw new WritingVoiceError('The writing agent returned an invalid draft.')
     this.scheduleCompaction()
-    return { draft, rulesRevision: rules.revision }
+    return { ...written, rulesRevision: rules.revision }
   }
 
   /** Fold lessons into the rules. Their drafts keep them as history and stop being read for them. */

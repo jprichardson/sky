@@ -38,7 +38,7 @@ test('a slow AI revision cannot overwrite an owner edit and compaction preserves
     draft: async () => {
       started!()
       return new Promise((resolve) => {
-        finish = resolve
+        finish = (draft) => resolve({ draft })
       })
     },
   })
@@ -208,7 +208,7 @@ test('asking Sky to revise an unsaved draft is its first use, and a failed revis
   const f = await voiceFixture({
     draft: async (input) => {
       if (fail) throw new Error('The model is temporarily unavailable.')
-      return `${input.meaning} Thank you for your patience.`
+      return { draft: `${input.meaning} Thank you for your patience.` }
     },
   })
   const store = new WritingDraftStore(f.voice, undefined, async () => 'Atlas Reply')
@@ -347,7 +347,7 @@ test('words given to revise reach the writer in chat and in a terminal, with the
   const f = await voiceFixture({
     draft: async (input) => {
       inputs.push(input)
-      return 'The proposal is ready, and I would value your review.'
+      return { draft: 'The proposal is ready, and I would value your review.' }
     },
   })
   const store = new WritingDraftStore(f.voice, undefined, async () => 'Atlas Reply')

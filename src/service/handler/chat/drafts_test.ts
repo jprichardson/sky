@@ -32,7 +32,12 @@ const send = async (app: App, id: string, message: string) => {
 test('chat draft edits, thread revisions and accepted explanations share durable history', async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), 'sky-chat-writing-'))
   const briefs: string[] = []
-  let host = writingDraftTestHost(root, { briefs })
+  const firstWriter = { model: 'claude-opus-5-5', effort: 'high' } as const
+  const nextWriter = { model: 'gemini-4-neon', effort: 'low' } as const
+  let host = writingDraftTestHost(root, {
+    briefs,
+    writerModel: (input) => (/warmer/i.test(input.instruction ?? '') ? nextWriter : firstWriter),
+  })
   try {
     let app = createChatRoutes(host)
     await send(app, 'main', 'Draft an email to Jane.')
@@ -125,6 +130,12 @@ test('chat draft edits, thread revisions and accepted explanations share durable
     })
     const restoredDraft = ((await restored.json()) as { draft: WritingDraftView }).draft
     await host.writingDrafts.idle()
+    assert({
+      given: 'two writers, a manual edit, and a restoration after the service restarted',
+      should: 'preserve the writer with each generated version and its restored copy only',
+      actual: restoredDraft.versions.map((version) => version.agentModel),
+      expected: [firstWriter, undefined, nextWriter, firstWriter],
+    })
     assert({
       given: 'a server restart and restoring an earlier version',
       should:

@@ -10,7 +10,7 @@ import { WritingDraftId } from './draftId.ts'
 import { DraftLearning } from './draftLearning.ts'
 import { createDraftName, draftSlug, draftStamp, type DraftName } from './draftName.ts'
 import { currentDraftVersion, WritingDraftSchema, type DraftVersion, type WritingDraft } from './draftTypes.ts'
-import { DraftInputSchema, WritingVoiceError, type VoiceDraftInput } from './types.ts'
+import { DraftInputSchema, WritingVoiceError, type VoiceDraftInput, type WrittenText } from './types.ts'
 
 /**
  * The owner's drafts: their words, every version, and what Sky learned from each change.
@@ -175,7 +175,7 @@ export class WritingDraftStore {
   async revise(
     id: string,
     revision: number,
-    text: string,
+    writing: string | WrittenText,
     author: 'sky' | 'you',
     direction = '',
     input?: VoiceDraftInput,
@@ -185,7 +185,7 @@ export class WritingDraftStore {
       if (expectedInput && JSON.stringify(draft.input) !== JSON.stringify(expectedInput))
         throw new WritingVoiceError('The draft context changed while Sky was writing. Review it and try again.', 409)
       await this.beforeChange(draft, author)
-      reviseDraft(draft, text, author, this.clock(), direction, input)
+      reviseDraft(draft, writing, author, this.clock(), direction, input)
       await save()
       return draft
     })

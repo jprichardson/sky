@@ -175,7 +175,7 @@ test('An interrupted fold-in finishes only for lessons the rules durably recorde
     const inputs: Parameters<typeof intelligence.draft>[0][] = []
     f.voice.intelligence.draft = async (input) => {
       inputs.push(input)
-      return input.meaning
+      return { draft: input.meaning }
     }
     await f.voice.draft({ meaning: 'The draft is ready.', medium: 'Email' })
     await f.voice.compact(false)

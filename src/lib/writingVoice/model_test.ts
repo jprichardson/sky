@@ -2,13 +2,15 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import * as path from 'node:path'
 import { MockLanguageModelV4 } from 'ai/test'
-import { PROFILES, type ModelProfile } from '#shared/ai/models.ts'
+import { PROFILES, resolveProfile, type ModelProfile } from '#shared/ai/models.ts'
 import { loadSkyConfig } from '#shared/config/loader.ts'
 import type { SkyConfig } from '#shared/config/types.ts'
 import { setConfigValue } from '#shared/config/write.ts'
 import { assert, test } from '#test'
 import { createVoiceIntelligence } from './intelligence.ts'
-import { createWritingVoiceModel, DEFAULT_WRITING_VOICE_PROFILE } from './model.ts'
+import { createWritingVoiceModel, DEFAULT_WRITING_VOICE_PROFILE, reportWriterModel, writerModel } from './model.ts'
+import { voiceFixture } from './testHelpers.ts'
+import { createWritingVoiceTools } from './tools.ts'
 import { EditSchema } from './types.ts'
 
 const defaultModel = PROFILES[DEFAULT_WRITING_VOICE_PROFILE].model
@@ -16,6 +18,62 @@ const defaultModel = PROFILES[DEFAULT_WRITING_VOICE_PROFILE].model
 const baseAI: SkyConfig['ai'] = {
   models: { strong: 'mock/strong', fast: 'mock/fast', transcription: 'mock/transcription' },
 }
+
+test('Ghostwriter records the effort actually passed to each provider', () => {
+  const models = ['default-gemini-4-neon', 'default-gpt-6.1-sol-ultrafast', 'default-opus-5.5'] as const
+  assert({
+    given: 'Gemini, OpenAI and Anthropic presets with per-tool overrides',
+    should: 'read the override from each adapter and leave unrelated settings out of the draft',
+    actual: models.map((name) => writerModel(resolveProfile(PROFILES[name], { effort: 'low' }))),
+    expected: [
+      { model: 'gemini-4-neon', effort: 'low' },
+      { model: 'gpt-6.1-sol', effort: 'low' },
+      { model: 'claude-opus-5-5', effort: 'low' },
+    ],
+  })
+})
+
+test('simultaneous Ghostwriter calls inherit their own chats while a standalone draft keeps its writing preset', async () => {
+  const ai: SkyConfig['ai'] = { ...baseAI, writingVoiceProfile: 'default-opus-5.5' }
+  const resolve = createWritingVoiceModel(() => ({ ai }))
+  const fixture = await voiceFixture({
+    draft: async () => {
+      const agentModel = writerModel(resolve())
+      reportWriterModel(agentModel)
+      return { draft: 'Ready.', agentModel }
+    },
+  })
+  try {
+    const reports = new Map<string, string>()
+    const draft = (modelId: string) => {
+      const tools = createWritingVoiceTools(fixture.drafts, {
+        source: 'chat:sample',
+        parentModel: { model: new MockLanguageModelV4({ modelId }) },
+        onModel: (id, model) => reports.set(id, model.model),
+      })
+      const tool = tools.me_voice as {
+        execute: (input: unknown, call: { toolCallId: string }) => Promise<{ agentModel: { model: string } }>
+      }
+      return (toolCallId: string) => tool.execute({ action: 'draft', meaning: 'Write an update.' }, { toolCallId })
+    }
+    const first = draft('first-chat')
+    const second = draft('second-chat')
+    const calls = await Promise.all([first('a'), second('b'), fixture.voice.draft({ meaning: 'Write an update.' })])
+    ai.toolAssignments = { me_voice: { kind: 'preset', value: 'default-sonnet-5.5' } }
+    const changed = await first('c')
+    assert({
+      given: 'two chats sharing the same writer with a standalone call, then an assignment change',
+      should: 'isolate callers and pick up the new tool preset without rebuilding the writer',
+      actual: [[...calls, changed].map((call) => call.agentModel?.model), ['a', 'b', 'c'].map((id) => reports.get(id))],
+      expected: [
+        ['first-chat', 'second-chat', 'claude-opus-5-5', 'claude-sonnet-5-5'],
+        ['first-chat', 'second-chat', 'claude-sonnet-5-5'],
+      ],
+    })
+  } finally {
+    await fixture.dispose()
+  }
+})
 
 test('An existing writing agent uses the current model selection and definition for every operation', async () => {
   let ai = { ...baseAI }

@@ -21,12 +21,17 @@ commitments. Its model has no tools or delivery authority. Chat exposes it as
 communications call the same writer. Chat's shared system prompt routes personal
 drafting and accepted revisions to this tool, including when a built-in prompt is customized.
 
-Settings > Writing Voice selects `ai.writingVoiceProfile` in the app configuration.
-It defaults to `default-fable-5.2-high` and applies to drafting, question generation,
-lesson extraction, and compaction. `model.ts` reads the selection and custom profile
-definition on every call, then uses the shared registry's `resolveProfile`.
-Do not replace that read with the registry's cached `getProfile`: configurations
-created or edited during a running chat must take effect on its next voice call.
+Settings → AI → Models → By tool selects the [chat tool model](../../../_shared-ts/ai/docs/README.md) for Ghostwriter.
+The draft store serves many conversations and Outbox at once.
+`runGhostwriter` scopes the calling model to a single tool invocation or retry so simultaneous chats can inherit
+different models without changing the shared writer.
+The writer reports the resolved model and effort to the running tool call and returns them alongside the text.
+Chat keeps that identity on each generated version so a later assignment change leaves earlier drafts accurate.
+Restoring a version preserves its writer. A manual edit or an older draft without a recorded model has no model label.
+
+Settings → Me → Writing style selects `ai.writingVoiceProfile` for other calls, including Outbox and writing practice.
+It defaults to `default-fable-5.2-high`.
+`model.ts` reads the selection and custom profile definition on every call.
 An unavailable selection reports the setting to repair.
 A selection saved on a built-in that was since retired is not unavailable: it runs on the built-in
 that replaced it (`RETIRED_PROFILES` in the registry), and Settings shows that replacement as selected.

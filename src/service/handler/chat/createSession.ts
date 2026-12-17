@@ -624,6 +624,8 @@ export function createChatHost(config: typeof ConfigModule, env: Record<string, 
             send_message: messageTool.tool,
             google_email_trash_batch: trashBatch.tool,
             ...createWritingVoiceTools(writingDrafts, {
+              parentModel: session.resolvedModel,
+              onModel: (callId, model) => onEvent({ type: 'tool-model', tool: 'me_voice', callId, model }),
               source: `chat:${id}`,
               drafts: writingDraftTools(hooks, writingDrafts, unsaved),
             }),

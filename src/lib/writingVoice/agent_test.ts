@@ -13,7 +13,7 @@ test('Drafts read current recipient priorities without learning them as owner ru
     {
       draft: async (input) => {
         seen.push(input.recipientPriorities)
-        return input.meaning
+        return { draft: input.meaning }
       },
     },
     async (recipient) => {
@@ -131,7 +131,7 @@ test('Every draft loads current shared rules and confirmed lessons, including wi
   const f = await voiceFixture({
     draft: async (input) => {
       inputs.push(input)
-      return input.meaning
+      return { draft: input.meaning }
     },
   })
   try {
@@ -274,7 +274,7 @@ test('starting a new draft needs meaning, even when a revision instruction is pr
   const f = await voiceFixture({
     draft: async () => {
       generated++
-      return 'Sample message.'
+      return { draft: 'Sample message.' }
     },
   })
   try {
@@ -304,7 +304,7 @@ test('terminal chat keeps the available words after a failed correction and wait
     draft: async () => {
       attempts++
       if (attempts === 2) throw new Error('Writer unavailable.')
-      return attempts === 1 ? SAMPLE.original : SAMPLE.revised
+      return { draft: attempts === 1 ? SAMPLE.original : SAMPLE.revised }
     },
   })
   try {

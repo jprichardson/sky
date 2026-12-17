@@ -40,7 +40,7 @@ export function sampleOutboxItem(): OutboxRecord {
 }
 
 export const intelligence: VoiceIntelligence = {
-  draft: async (input) => input.meaning,
+  draft: async (input) => ({ draft: input.meaning }),
   question: async () => ({
     before: 'I wanted to let you know that the draft is ready.',
     after: 'The draft is ready.',

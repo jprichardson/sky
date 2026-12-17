@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { GmailReplySource } from '#lib/messaging/email.ts'
+import { EFFORTS } from '#universal/ai/effort.ts'
 
 export const MAX_WRITING_CHARS = 40_000
 /** One edit of one draft: `<draft id>:<version>`. Everything Sky learns belongs to a draft's version. */
@@ -75,7 +76,10 @@ export type VoiceEdit = z.infer<typeof EditSchema>
 /** `revision` names the edit's learning state, so an answer to a question that has since changed is refused. */
 export type VoiceEditRecord = VoiceEdit & { revision: string }
 export type VoiceDraftInput = z.input<typeof DraftInputSchema>
-export type VoiceDraft = { draft: string; rulesRevision: string }
+export const WriterModelSchema = z.object({ model: Text, effort: z.enum(EFFORTS).optional() })
+export type WriterModel = z.infer<typeof WriterModelSchema>
+export type WrittenText = { draft: string; agentModel?: WriterModel }
+export type VoiceDraft = WrittenText & { rulesRevision: string }
 export type VoiceWriter = (input: VoiceDraftInput) => Promise<VoiceDraft>
 export type VoiceCompaction = z.infer<typeof CompactionSchema>
 /** `folding`: edits whose lessons the rules now hold, until their drafts are marked. */

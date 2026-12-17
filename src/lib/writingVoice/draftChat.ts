@@ -213,20 +213,12 @@ export function writingDraftTools(
     if (waiting && last?.unsaved) {
       // The page lists this result as the same draft's next version, still unsaved.
       const next = structuredClone(waiting)
-      reviseUnsaved(next, unquotedDraft(result.draft))
+      reviseUnsaved(next, { ...result, draft: unquotedDraft(result.draft) })
       return remember({ ...result, draftId: next.id, draftRevision: next.revision, unsaved: true })
     }
     // Only a finished revision saves the record: a failed one leaves the words where they were.
     const target = waiting ? await save(waiting) : before
-    const saved = await store.revise(
-      target.id,
-      target.revision,
-      result.draft,
-      'sky',
-      direction(),
-      writing,
-      target.input,
-    )
+    const saved = await store.revise(target.id, target.revision, result, 'sky', direction(), writing, target.input)
     store.learn(target.id)
     return remember({ ...result, draftId: target.id, draftRevision: saved.revision })
   }

@@ -12,7 +12,8 @@ import { writingDraftTools } from '#lib/writingVoice/draftChat.ts'
 import { WritingDraftId } from '#lib/writingVoice/draftId.ts'
 import type { WritingDraftStore } from '#lib/writingVoice/drafts.ts'
 import { currentDraftVersion, unquotedDraft, type WritingDraftView } from '#lib/writingVoice/draftTypes.ts'
-import { MAX_WRITING_CHARS, WritingVoiceError } from '#lib/writingVoice/types.ts'
+import { runGhostwriter } from '#lib/writingVoice/model.ts'
+import { MAX_WRITING_CHARS, WriterModelSchema, WritingVoiceError } from '#lib/writingVoice/types.ts'
 import { decisionModel } from '#shared/ai/decisions.ts'
 import { runWithUsageSource } from '#shared/ai/usageLog.ts'
 import { readSkyConfigFile } from '#shared/config/loader.ts'
@@ -62,6 +63,7 @@ function unsavedDrafts(
       continue
     const turn = Math.floor(run.at / 2) + 1
     const text = unquotedDraft(output.draft)
+    const agentModel = WriterModelSchema.safeParse(output.agentModel).data
     // A saved record of these words, in this turn, already owns the frame.
     if (
       linked.some(
@@ -76,7 +78,7 @@ function unsavedDrafts(
     // Sky revised that draft before its turn ended: the same draft, one version on.
     const earlier = named ? drafts.find((draft) => draft.id === named) : undefined
     if (earlier) {
-      reviseUnsaved(earlier, text)
+      reviseUnsaved(earlier, { draft: text, agentModel })
       continue
     }
     const id = named ?? hash(JSON.stringify([chatId, run.callId, run.at, output.draft])).slice(0, 32)
@@ -104,6 +106,7 @@ function unsavedDrafts(
     draft.created = thread.started
     draft.updated = draft.created
     draft.versions[0]!.created = draft.created
+    if (agentModel) draft.versions[0]!.agentModel = agentModel
     const view = { ...draft, turn, unsaved: true }
     // Recover the source before adoption, including when the first edit happens in a draft discussion.
     view.input.gmailReplyTo = gmailReplyHint(view, thread.turns, thread.runs)
@@ -359,7 +362,7 @@ export function registerWritingDraftRoutes(
                 session.startTime.toString(),
               )(session.writingDraftLinks, session.turns),
           )
-          const result = await runWithUsageSource('me:voice', () =>
+          const result = await runGhostwriter({ parent: session.resolvedModel }, () =>
             tools.draft(pending.input, AbortSignal.any([stop.signal, c.req.raw.signal]), shown.input),
           )
           pending.run.editRetried = true
