@@ -1,14 +1,20 @@
 import { z } from 'zod'
-import { slackSourceUrl } from '#shared/models/Message/slack/files.ts'
 import { slackMessageId } from '#shared/models/Message/slack/write.ts'
 import { messageLink } from '../../land/lib/links.ts'
-import { slackConnection } from '../../lib/agentSlack.ts'
 import { SlackConnectionError, type SlackCredentials } from '../../lib/connection.ts'
 import formatSlackTimestamp from '../../lib/formatSlackTimestamp.ts'
 import mapLimit from '../../lib/mapLimit.ts'
 import { pickUserName } from '../../lib/resolveNames.ts'
 import { requestSlackApi, requestSlackEdgeApi, SlackApiError } from '../../lib/slack-api.ts'
 import type { ConversationType } from '../../lib/types.ts'
+import {
+  extractSlackMessageAttachments,
+  readSlackCredentials,
+  type SlackImageReadInput,
+  type SlackReadAttachment,
+} from './slackImages.ts'
+
+export { readSlackCredentials, type SlackImageReadInput, type SlackReadAttachment }
 
 export const DEFAULT_CONVERSATION_LIMIT = 5
 export const MAX_CONVERSATION_LIMIT = 50
@@ -49,16 +55,20 @@ export const slackMessageRowSchema = z.object({
   reply_count: z.number().int().nonnegative().nullish(),
   latest_reply: timestampSchema.nullish(),
   files: z
-    .array(z.object({ title: z.string().nullish(), name: z.string().nullish(), permalink: z.string().nullish() }))
+    .array(
+      z.looseObject({
+        id: z.string().nullish(),
+        title: z.string().nullish(),
+        name: z.string().nullish(),
+        permalink: z.string().nullish(),
+      }),
+    )
     .nullish(),
+  blocks: z.array(z.unknown()).nullish(),
+  attachments: z.array(z.unknown()).nullish(),
 })
 
 export type SlackRawMessage = z.infer<typeof slackMessageRowSchema>
-
-export type SlackReadAttachment = {
-  name: string
-  link?: string
-}
 
 export type SlackReadMessage = {
   ts: string
@@ -104,25 +114,17 @@ export class SlackTargetResolutionError extends Error {
   }
 }
 
-export async function readSlackCredentials(
-  explicitWorkspace?: string,
-  linkWorkspace?: string,
-): Promise<SlackCredentials> {
-  try {
-    return await slackConnection.credentials(explicitWorkspace ?? linkWorkspace)
-  } catch (error) {
-    // An Enterprise Grid session can read a team link even when only the org is saved in Sky.
-    if (
-      !explicitWorkspace &&
-      linkWorkspace &&
-      error instanceof SlackConnectionError &&
-      error.issue.reason === 'missing' &&
-      !error.issue.workspace
-    ) {
-      return slackConnection.credentials()
-    }
-    throw error
-  }
+/** Measure only the compact fields we actually deliver, not raw Block Kit JSON. */
+export function slackRowBudgetSize(row: SlackRawMessage, workspace: string): number {
+  const attachments = extractSlackMessageAttachments(row, workspace)
+  return JSON.stringify({
+    ts: row.ts,
+    text: row.text ?? '',
+    user: row.user,
+    username: row.username,
+    bot: row.bot_profile?.name ?? row.bot_id,
+    ...(attachments.length > 0 ? { attachments } : {}),
+  }).length
 }
 
 export function formatSlackReadError(error: unknown): string {
@@ -271,10 +273,7 @@ export function mapSlackMessageRow(
   },
 ): SlackReadMessage {
   const { workspace, channelId, threadTs, timezone, userNames } = options
-  const attachments = row.files?.map((file) => ({
-    name: file.name || file.title || 'Slack attachment',
-    link: slackSourceUrl(file.permalink ?? undefined),
-  }))
+  const attachments = extractSlackMessageAttachments(row, workspace)
   return {
     ts: row.ts,
     time: formatSlackTimestamp(row.ts, timezone),
@@ -287,8 +286,17 @@ export function mapSlackMessageRow(
     userId: row.user ?? undefined,
     text: formatSlackMessageText(row.text ?? '', userNames),
     link: messageLink(workspace, channelId, row.ts, threadTs),
-    ...(attachments && attachments.length > 0 ? { attachments } : {}),
+    ...(attachments.length > 0 ? { attachments } : {}),
   }
+}
+
+export function formatSlackAttachmentLine(attachment: SlackReadAttachment): string {
+  const details = [
+    attachment.title && attachment.title !== attachment.name ? attachment.title : undefined,
+    attachment.mediaType,
+    attachment.id,
+  ].filter(Boolean)
+  return details.length > 0 ? `${attachment.name} (${details.join(', ')})` : attachment.name
 }
 
 export function conversationMessageId(channelId: string, ts: string): string {
@@ -311,12 +319,13 @@ export function formatConversationOutput(
   }
   for (const message of result.messages) {
     log(`\n${message.time}  ${message.author}\n${message.text}`)
-    for (const attachment of message.attachments ?? []) log(`  Attached: ${attachment.name}`)
+    for (const attachment of message.attachments ?? []) log(`  Attached: ${formatSlackAttachmentLine(attachment)}`)
     if (message.replies && message.replies.length > 0) {
       for (const reply of message.replies) {
         const indented = reply.text.replace(/\n/g, '\n    ')
         log(`  ↳ ${reply.time}  ${reply.author}\n    ${indented}`)
-        for (const attachment of reply.attachments ?? []) log(`      Attached: ${attachment.name}`)
+        for (const attachment of reply.attachments ?? [])
+          log(`      Attached: ${formatSlackAttachmentLine(attachment)}`)
       }
       if (message.repliesComplete === false && message.threadNext) {
         const { thread, workspace, after } = message.threadNext

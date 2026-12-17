@@ -1,6 +1,6 @@
 ---
 created: 2026-01-18
-updated: 2026-12-14
+updated: 2026-12-17
 ---
 
 # Slack Tasks
@@ -21,6 +21,8 @@ thread replies.
 `slack:read:dm` takes person name(s), `"self"`, a DM URL, or a DM/user ID with the same default limit and inline thread
 replies.
 All three read on demand, independently of the channel cache and landings, and leave Slack's read state alone.
+They surface image attachments from `files[]`, Block Kit image blocks, and legacy/shared attachments with `read_image`
+inputs (`slackFile`, `workspace`), which `read_image` downloads over the same saved Slack session without a browser.
 
 ## Channel cache
 

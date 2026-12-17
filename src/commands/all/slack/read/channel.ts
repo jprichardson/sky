@@ -46,7 +46,9 @@ export default class SlackReadChannel extends Command {
       `most recent top-level messages by default (pass limit up to ${MAX_CONVERSATION_LIMIT}), with each message's ` +
       `thread replies included inline unless threads=false. When complete is false, call again with next.before to ` +
       `page further back; if an individual thread has repliesComplete=false, call slack:read:thread with its ` +
-      `threadNext arguments. Read-only; uses the connected Slack account and never marks anything read.`,
+      `threadNext arguments. Image attachments (uploads, image blocks, and shared attachments) include read_image ` +
+      `inputs (slackFile and workspace) so you can inspect them directly with read_image. Read-only; uses the ` +
+      `connected Slack account and never marks anything read.`,
     usage: [
       'sky slack:read:channel atlas',
       'sky slack:read:channel "#atlas" --limit 10',

@@ -11,6 +11,7 @@ import {
   readSlackCredentials,
   resolveSlackUserNames,
   slackMessageRowSchema,
+  slackRowBudgetSize,
   type SlackReadMessage,
 } from './common.ts'
 import { replyParent, type ThreadTarget } from './targets.ts'
@@ -83,7 +84,7 @@ export async function readSlackThread(input: {
   let remaining = PAGE_CHARS
   const selected: typeof rows = []
   for (const row of rows) {
-    const size = JSON.stringify(row).length
+    const size = slackRowBudgetSize(row, workspace)
     if (selected.length > 0 && size > remaining) break
     selected.push(row)
     remaining -= size

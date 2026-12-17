@@ -48,8 +48,9 @@ export default class SlackReadDm extends Command {
       `your self-DM, a Slack DM URL, or a DM/user ID. Returns the ${DEFAULT_CONVERSATION_LIMIT} most recent top-level ` +
       `messages by default (pass limit up to ${MAX_CONVERSATION_LIMIT}), with thread replies included inline unless ` +
       `threads=false. When complete is false, call again with next.before to page further back; if a thread has ` +
-      `repliesComplete=false, call slack:read:thread with its threadNext arguments. Read-only; uses the connected ` +
-      `Slack account and never marks anything read.`,
+      `repliesComplete=false, call slack:read:thread with its threadNext arguments. Image attachments (uploads, ` +
+      `image blocks, and shared attachments) include read_image inputs (slackFile and workspace) so you can inspect ` +
+      `them directly with read_image. Read-only; uses the connected Slack account and never marks anything read.`,
     usage: [
       'sky slack:read:dm "Jane Doe"',
       'sky slack:read:dm self --limit 10',

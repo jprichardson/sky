@@ -1,7 +1,7 @@
 import { AIChatTool } from '#commands/lib/AIChatTool.ts'
 import { Arg, Command, CommandResult, Flag } from '#commands/mod.ts'
 import type { CommandArgs, CommandDescription, InferParams } from '#commands/mod.ts'
-import { formatSlackReadError, slackReadTimestamp } from './lib/common.ts'
+import { formatSlackAttachmentLine, formatSlackReadError, slackReadTimestamp } from './lib/common.ts'
 import { readSlackThread, type SlackThreadResult } from './lib/readThread.ts'
 import { parseThreadTarget } from './lib/targets.ts'
 
@@ -28,9 +28,10 @@ export default class SlackReadThread extends Command {
       'Read one specific thread live from Slack, including already-read messages and new replies. Accepts a Slack ' +
       'message link, a Sky Slack message ID, or a thread timestamp with its channel or DM ID. Returns the opening ' +
       'message and replies in time order with authors and Slack source links. When complete is false, call again ' +
-      'with the arguments in next before claiming a full read. To browse recent messages in a channel or DM without ' +
-      'a message link, use slack:read:channel or slack:read:dm instead. Read-only; uses the connected Slack account ' +
-      'and never marks anything read.',
+      'with the arguments in next before claiming a full read. Image attachments (uploads, image blocks, and shared ' +
+      'attachments) include read_image inputs (slackFile and workspace) to inspect them directly with read_image. ' +
+      'To browse recent messages in a channel or DM without a message link, use slack:read:channel or slack:read:dm ' +
+      'instead. Read-only; uses the connected Slack account and never marks anything read.',
     usage: [
       'sky slack:read:thread "https://atlas.slack.com/archives/C0ATLAS0001/p1739447467000123"',
       'sky slack:read:thread message-slack-C0ATLAS0001-1739447467-000123',
@@ -61,7 +62,8 @@ export default class SlackReadThread extends Command {
       output.log(result.link)
       for (const message of result.messages) {
         output.log(`\n${message.time}  ${message.author}\n${message.text}`)
-        for (const attachment of message.attachments ?? []) output.log(`  Attached: ${attachment.name}`)
+        for (const attachment of message.attachments ?? [])
+          output.log(`  Attached: ${formatSlackAttachmentLine(attachment)}`)
       }
       if (result.next) {
         const { thread, workspace, after: nextAfter } = result.next

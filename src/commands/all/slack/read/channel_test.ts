@@ -387,3 +387,120 @@ test('slack_read_channel validates limits and handles permissions and aborts cle
     },
   )
 })
+
+test('slack_read_channel surfaces Block Kit image attachments in roots and replies without raw-block budget bloat', async () => {
+  const root = {
+    ts: '1700000100.000000',
+    text: '.',
+    bot_profile: { name: 'Atlas Charts' },
+    reply_count: 1,
+    blocks: [
+      {
+        type: 'image',
+        slack_file: { id: 'F0CHART0001' },
+        image_url: 'https://files.slack.com/files-pri/T0ATLAS0001-F0CHART0001/daily-1.png',
+        alt_text: 'Image',
+        image_width: 1920,
+        image_height: 3600,
+        image_bytes: 320000,
+      },
+      {
+        type: 'image',
+        slack_file: { id: 'F0CHART0002' },
+        image_url: 'https://files.slack.com/files-pri/T0ATLAS0001-F0CHART0002/daily-2.png',
+        title: { type: 'plain_text', text: 'Active Users' },
+        alt_text: 'Active Users',
+        image_bytes: 180000,
+      },
+      // Large non-image rich_text block must not push subsequent messages out of PAGE_CHARS.
+      {
+        type: 'rich_text',
+        elements: [{ type: 'rich_text_section', elements: [{ type: 'text', text: 'x'.repeat(55_000) }] }],
+      },
+    ],
+  }
+  const older = { ts: '1700000090.000000', text: 'Earlier note', user: 'U0JANE0001' }
+  const reply = {
+    ts: '1700000105.000000',
+    thread_ts: root.ts,
+    text: '.',
+    bot_profile: { name: 'Atlas Charts' },
+    blocks: [
+      {
+        type: 'image',
+        slack_file: { id: 'F0CHART0003' },
+        image_url: 'https://files.slack.com/files-pri/T0ATLAS0001-F0CHART0003/weekly.png',
+        title: { type: 'plain_text', text: 'Weekly Activations' },
+        alt_text: 'Weekly Activations',
+        image_bytes: 64000,
+      },
+    ],
+  }
+
+  await withChannelSlack(
+    {
+      roster: [{ id: channelId, name: 'atlas-charts' }],
+      respond(method) {
+        if (method === 'conversations.history')
+          return Response.json({ ok: true, messages: [root, older], has_more: false })
+        if (method === 'conversations.replies')
+          return Response.json({ ok: true, messages: [root, reply], has_more: false })
+        if (method === 'users.info')
+          return Response.json({ ok: true, user: { id: 'U0JANE0001', profile: { real_name: 'Jane Doe' } } })
+        throw new Error(`Unexpected method ${method}`)
+      },
+    },
+    async ({ call }) => {
+      const result = (await call({ channel: '#atlas-charts', limit: 2 })) as unknown as SlackConversationResult & {
+        success: boolean
+      }
+      const chartRoot = result.messages.find((m) => m.ts === root.ts)
+      assert({
+        given: 'a bot posting dot-only messages with Block Kit images and a huge non-image block',
+        should: 'keep older messages in budget and return ready-to-use read_image inputs on root and reply attachments',
+        actual: {
+          success: result.success,
+          count: result.messages.length,
+          rootAttachments: chartRoot?.attachments,
+          replyAttachments: chartRoot?.replies?.[0]?.attachments,
+        },
+        expected: {
+          success: true,
+          count: 2,
+          rootAttachments: [
+            {
+              id: 'F0CHART0001',
+              name: 'daily-1.png',
+              mediaType: 'image/png',
+              bytes: 320000,
+              width: 1920,
+              height: 3600,
+              link: 'https://files.slack.com/files-pri/T0ATLAS0001-F0CHART0001/daily-1.png',
+              read_image: { slackFile: 'F0CHART0001', workspace },
+            },
+            {
+              id: 'F0CHART0002',
+              name: 'daily-2.png',
+              title: 'Active Users',
+              mediaType: 'image/png',
+              bytes: 180000,
+              link: 'https://files.slack.com/files-pri/T0ATLAS0001-F0CHART0002/daily-2.png',
+              read_image: { slackFile: 'F0CHART0002', workspace },
+            },
+          ],
+          replyAttachments: [
+            {
+              id: 'F0CHART0003',
+              name: 'weekly.png',
+              title: 'Weekly Activations',
+              mediaType: 'image/png',
+              bytes: 64000,
+              link: 'https://files.slack.com/files-pri/T0ATLAS0001-F0CHART0003/weekly.png',
+              read_image: { slackFile: 'F0CHART0003', workspace },
+            },
+          ],
+        },
+      })
+    },
+  )
+})

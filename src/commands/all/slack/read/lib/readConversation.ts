@@ -14,6 +14,7 @@ import {
   PAGE_MESSAGES,
   resolveSlackUserNames,
   slackMessageRowSchema,
+  slackRowBudgetSize,
   type SlackConversationMessage,
   type SlackConversationResult,
   type SlackRawMessage,
@@ -142,7 +143,7 @@ export async function readSlackConversation(input: {
   let remainingBudget = PAGE_CHARS
   const fittedNewestFirst: SlackRawMessage[] = []
   for (const row of selectedNewestFirst) {
-    const size = JSON.stringify(row).length
+    const size = slackRowBudgetSize(row, workspace)
     if (fittedNewestFirst.length > 0 && size > remainingBudget) break
     fittedNewestFirst.push(row)
     remainingBudget = Math.max(0, remainingBudget - size)
@@ -181,7 +182,7 @@ export async function readSlackConversation(input: {
 
   // Fit thread replies within remaining char budget using water-fill allocation.
   const threadEntries = [...fetchedThreads.entries()].map(([rootTs, thread]) => {
-    const replySizes = thread.replies.map((reply) => JSON.stringify(reply).length)
+    const replySizes = thread.replies.map((reply) => slackRowBudgetSize(reply, workspace))
     return { rootTs, replySizes, totalSize: replySizes.reduce((sum, n) => sum + n, 0) }
   })
   const budgets = allocateThreadBudgets(threadEntries, remainingBudget)
@@ -194,7 +195,7 @@ export async function readSlackConversation(input: {
     let allowance = budgets.get(rootTs) ?? 0
     const kept: SlackRawMessage[] = []
     for (const reply of thread.replies) {
-      const size = JSON.stringify(reply).length
+      const size = slackRowBudgetSize(reply, workspace)
       if (size > allowance) break
       kept.push(reply)
       allowance -= size
