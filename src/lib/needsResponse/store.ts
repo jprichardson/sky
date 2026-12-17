@@ -20,6 +20,7 @@ import {
 } from './earned.ts'
 import { type GmailInboxClient, scanGmailInbox } from './gmailInbox.ts'
 import { calendarDayOf, type DayOf } from './notebookDay.ts'
+import { pendingRequests, type RequestCandidate, separateRequests } from './requests.ts'
 import {
   isNeedsResponseExpired,
   NEEDS_RESPONSE_EXPIRY_DAYS,
@@ -125,6 +126,7 @@ async function readStateSafely(file: string): Promise<NeedsResponseStateFile> {
       corrections: raw.corrections ?? [],
       dismissed: raw.dismissed ?? {},
       screens: raw.screens ?? {},
+      groupings: raw.groupings ?? {},
       gmailThreads: raw.gmailThreads ?? {},
     }
   } catch {
@@ -146,11 +148,11 @@ function waitingSinceOf(entry: StoredNeedsResponseEntry): string {
   return entry.waitingSince ?? entry.receivedAt
 }
 
-function screenCacheKey(candidate: NeedsResponseCandidate, screenVersion: string): string {
+function screenCacheKey(candidate: RequestCandidate, screenVersion: string): string {
   // An earlier message can arrive late, or disappear when the owner clears it during a scan.
   // The version used for dismissal still belongs to the latest message.
   const exchange = candidate.unanswered.map(({ version, body }) => [version, body])
-  return hash(JSON.stringify([candidate.id, candidate.version, screenVersion, exchange])).slice(0, 24)
+  return hash(JSON.stringify([candidate.conversationId, candidate.version, screenVersion, exchange])).slice(0, 24)
 }
 
 function slackHref(link: string): string {
@@ -331,6 +333,9 @@ export function createNeedsResponseHost(options: NeedsResponseHostOptions): Need
     ])
     const senderLookup = options.getSenderLookup()
     const initialState = await readStateSafely(statePath)
+    const screen = options.createScreen ? await options.createScreen() : null
+    const pending =
+      screen?.group || Object.keys(initialState.groupings ?? {}).length ? pendingRequests(initialState) : undefined
     const errors: string[] = []
 
     // 1. Scan captured Slack & Beeper conversations in actions/messages/.
@@ -343,6 +348,7 @@ export function createNeedsResponseHost(options: NeedsResponseHostOptions): Need
         timeDir: options.timeDir,
         slackDmsDir: options.slackDmsDir,
         slackFollowActiveDir: options.slackFollowActiveDir,
+        pending,
         today,
         now,
         timezone,
@@ -364,6 +370,7 @@ export function createNeedsResponseHost(options: NeedsResponseHostOptions): Need
       const gmailResult = await scanGmailInbox({
         client: options.gmail,
         previousCache: initialState.gmailThreads,
+        pending,
         now,
         timezone,
         ownerNames,
@@ -395,17 +402,10 @@ export function createNeedsResponseHost(options: NeedsResponseHostOptions): Need
       ) {
         continue
       }
-      const dismissed = initialState.dismissed[candidate.id]
-      let unanswered = candidate.unanswered
-      if (dismissed && dismissed.version !== candidate.version) {
-        const cleared = unanswered.findIndex((message) => message.version === (dismissed.through ?? dismissed.version))
-        if (cleared >= 0 && cleared < unanswered.length - 1) unanswered = unanswered.slice(cleared + 1)
-      }
-      candidateById.set(candidate.id, { ...candidate, unanswered })
+      candidateById.set(candidate.id, candidate)
     }
 
     // 4. Screen candidates with Jev, reusing cached verdicts for unchanged versions.
-    const screen = options.createScreen ? await options.createScreen() : null
     const ownerName = ownerNames[0] ?? 'Owner'
     const nowStr = now.toString()
     const pruneBeforeMs = now.epochMilliseconds - CACHE_RETENTION_DAYS * 24 * 3_600_000
@@ -430,25 +430,47 @@ export function createNeedsResponseHost(options: NeedsResponseHostOptions): Need
       if (recent(receipt.checkedAt)) nextScreens[key] = receipt
     }
 
-    // The first reply sent after a wait began ends that wait.
-    const replyTo = (id: string, since: string): AnsweredExchange | undefined => {
+    const groupings: NonNullable<NeedsResponseStateFile['groupings']> = {}
+    const matchedReplies = new Map<string, string | null>()
+    const nextItems: Record<string, StoredNeedsResponseEntry> = {}
+    const skipped: Record<string, StoredNeedsResponseEntry> = {}
+    const requests: RequestCandidate[] = []
+    for (const conversation of candidateById.values()) {
+      const result = await separateRequests(conversation, initialState, screen, ownerName)
+      if (!result) {
+        // A failed grouping must never collapse existing requests or count a partial reply for all of them.
+        const previous = initialState.groupings?.[conversation.id]
+        if (previous) groupings[conversation.id] = previous
+        for (const id of previous?.ids ?? [conversation.id]) {
+          if (initialState.items[id]) nextItems[id] = initialState.items[id]
+          if (initialState.skipped[id]) skipped[id] = initialState.skipped[id]
+          matchedReplies.set(id, null)
+        }
+        continue
+      }
+      if (result.grouping) groupings[conversation.id] = result.grouping
+      for (const [id, at] of result.answered) matchedReplies.set(id, at)
+      requests.push(...result.open)
+    }
+
+    // A reply to one of several requests ends only that wait. Single requests keep the usual automatic clear.
+    const replyTo = (entry: StoredNeedsResponseEntry, since: string): string | undefined => {
+      if (matchedReplies.has(entry.id)) return matchedReplies.get(entry.id) ?? undefined
       const sinceMs = Instant.from(since).epochMilliseconds
       let first: AnsweredExchange | undefined
       for (const exchange of exchanges) {
-        if (exchange.id !== id) continue
+        if (exchange.id !== (entry.conversationId ?? entry.id)) continue
         if (Instant.from(exchange.lastInboundAt).epochMilliseconds < sinceMs) continue
         if (!first || Instant.compare(Instant.from(exchange.repliedAt), Instant.from(first.repliedAt)) < 0) {
           first = exchange
         }
       }
-      return first
+      return first?.repliedAt
     }
 
-    const nextItems: Record<string, StoredNeedsResponseEntry> = {}
-    const skipped: Record<string, StoredNeedsResponseEntry> = {}
     let screenedCount = 0
 
-    for (const candidate of candidateById.values()) {
+    for (const candidate of requests) {
       // Preserve an existing screened item if Jev is temporarily unreachable and the version didn't change.
       const priorItem = initialState.items[candidate.id]
       let verdict: NeedsResponseScreenVerdict | null = null
@@ -487,11 +509,21 @@ export function createNeedsResponseHost(options: NeedsResponseHostOptions): Need
         priorItem !== undefined &&
         initialState.dismissed[candidate.id]?.version === priorItem.version &&
         candidate.version !== priorItem.version
+      // A legacy conversation row may have inherited the clock of a different request in this exchange.
+      const previousClockBelongsElsewhere =
+        priorSince &&
+        !priorItem?.conversationId &&
+        initialState.dismissed[candidate.id]?.version !== priorItem?.version &&
+        !candidate.unanswered.some((m) => m.receivedAt === priorSince) &&
+        candidateById.get(candidate.conversationId)?.unanswered.some((m) => m.receivedAt === priorSince)
       const waitingSince =
-        priorSince && !clearedSince && !replyTo(candidate.id, priorSince) ? priorSince : candidate.receivedAt
+        priorItem && priorSince && !clearedSince && !previousClockBelongsElsewhere && !replyTo(priorItem, priorSince)
+          ? priorSince
+          : request.receivedAt
 
       const entry: StoredNeedsResponseEntry = {
         id: candidate.id,
+        conversationId: candidate.conversationId,
         version: candidate.version,
         source: candidate.source,
         medium: candidate.medium,
@@ -525,7 +557,7 @@ export function createNeedsResponseHost(options: NeedsResponseHostOptions): Need
       const dismissed: NeedsResponseStateFile['dismissed'] = {}
       for (const [id, entry] of Object.entries(latest.dismissed)) {
         if (!recent(entry.dismissedAt)) continue
-        const email = nextGmailCache[id]?.candidate
+        const email = nextGmailCache[latest.items[id]?.conversationId ?? id]?.candidate
         if (email?.version === entry.version && email.unanswered?.at(-1)?.version !== entry.version) {
           entry.through = email.unanswered?.at(-1)?.version
         }
@@ -546,12 +578,13 @@ export function createNeedsResponseHost(options: NeedsResponseHostOptions): Need
       let earned = earnedBefore
       for (const prior of Object.values(initialState.items)) {
         const since = waitingSinceOf(prior)
-        const reply = replyTo(prior.id, since)
+        const reply = replyTo(prior, since)
         if (reply) {
           earned = creditListed(earned, {
             id: prior.id,
+            conversationId: prior.conversationId,
             waitingSince: since,
-            closedAt: reply.repliedAt,
+            closedAt: reply,
             how: 'replied',
             timezone,
             dayOf,
@@ -587,6 +620,7 @@ export function createNeedsResponseHost(options: NeedsResponseHostOptions): Need
           corrections,
           dismissed,
           screens: nextScreens,
+          groupings,
           gmailThreads: nextGmailCache,
         } satisfies NeedsResponseStateFile,
         2,
@@ -617,15 +651,17 @@ export function createNeedsResponseHost(options: NeedsResponseHostOptions): Need
     const state = await withProcessLock(lockPath, async () => {
       const current = await readStateSafely(statePath)
       const clearedAt = nowFn().toString()
-      const email = current.gmailThreads[id]?.candidate
+      const entry = current.items[id]
+      if (entry?.version !== version) return current
+      const email = current.gmailThreads[entry.conversationId ?? id]?.candidate
       const through = email?.version === version ? email.unanswered?.at(-1)?.version : undefined
       current.dismissed[id] = { version, dismissedAt: clearedAt, how, through }
       await writeJson(statePath, current, 2)
-      const entry = current.items[id]
-      if (how === 'responded' && entry && entry.version === version) {
+      if (how === 'responded') {
         await writeEarned(
           creditListed(await readEarned(earnedPath), {
             id,
+            conversationId: entry.conversationId,
             waitingSince: waitingSinceOf(entry),
             closedAt: clearedAt,
             how: 'checked',

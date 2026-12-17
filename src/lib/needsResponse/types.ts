@@ -13,6 +13,7 @@ export type NeedsResponseTarget =
 /** A source message for the card. Its links and identifiers stay local. */
 export interface UnansweredMessage {
   version: string
+  receivedAt: string
   receivedLocal: string
   senderName: string
   senderEmail?: string
@@ -21,6 +22,13 @@ export interface UnansweredMessage {
   summary: string
   target: NeedsResponseTarget | null
   savedPath?: string
+}
+
+/** A sent message in a conversation with several pending requests. */
+export interface OwnerReply {
+  afterVersion: string
+  repliedAt: string
+  body: string
 }
 
 /** Unscreened inbound conversation waiting on a reply from the owner. */
@@ -56,6 +64,8 @@ export interface NeedsResponseCandidate {
   /** Context up to and including the owner's last reply. */
   transcript: string
   unanswered: UnansweredMessage[]
+  /** When a reply may cover only part of the exchange, match it to the requests it answers. */
+  replies?: OwnerReply[]
   /** Native app destination to open when clicked. */
   target: NeedsResponseTarget | null
   /** Saved notebook capture relative path, used as fallback when no native link exists. */
@@ -77,6 +87,8 @@ export interface AnsweredExchange {
 /** A short preview, kept without the transcript for both the card and missed replies. */
 export interface StoredNeedsResponseEntry {
   id: string
+  /** The scanner's key when a conversation has more than one independently actionable row. */
+  conversationId?: string
   version: string
   source: string
   medium: NeedsResponseMedium
@@ -102,7 +114,7 @@ export interface StoredNeedsResponseEntry {
   screen?: NeedsResponseScreenVerdict
 }
 
-/** A conversation awaiting a reply, with current scores for the Today view. */
+/** A request awaiting a reply, with current scores for the Today view. */
 export interface NeedsResponseItem {
   id: string
   version: string
@@ -139,11 +151,27 @@ export interface NeedsResponseScreenVerdict {
   needsResponse: number
   ownerAddressed: number
   urgency?: ResponseUrgency
-  /** Which message contains the request. The latest message still identifies this version of the conversation. */
+  /** Which message contains the request. Its last follow-up determines the version. */
   requestVersion?: string
 }
 
+/** Each incoming message starts a request or continues an earlier one, by index in the bounded exchange. */
+export interface RequestGrouping {
+  parents: number[]
+  /** Index of the first reply answering each message, or null if it remains open. */
+  answers: (number | null)[]
+}
+
+/** No message bodies, provider URLs or reply text are needed to remember a grouping. */
+export interface CachedGrouping {
+  key: string
+  versions: string[]
+  ids: string[]
+  answers: RequestGrouping['answers']
+}
+
 export interface NeedsResponseScreen {
+  group?: (candidate: NeedsResponseCandidate, ownerName: string) => Promise<RequestGrouping | null>
   /**
    * Names the questions asked about a candidate. A saved verdict is reused only while this stays the same,
    * so changing the questions for one kind of conversation re-asks only that kind.
@@ -193,6 +221,7 @@ export interface NeedsResponseStateFile {
   corrections: ResponseCorrection[]
   dismissed: Record<string, DismissedEntry>
   screens: Record<string, CachedScreenReceipt>
+  groupings?: Record<string, CachedGrouping>
   gmailThreads: Record<string, CachedGmailThread>
 }
 

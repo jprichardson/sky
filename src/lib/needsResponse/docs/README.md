@@ -1,27 +1,33 @@
 ---
 created: 2026-11-25
-updated: 2026-12-13
+updated: 2026-12-15
 ---
 
 # Needs response and the response score
 
-`lib/needsResponse` finds the conversations waiting on the owner and scores how fast they get an answer.
+`lib/needsResponse` finds requests waiting on the owner and scores how fast they get an answer.
 Its two screens are the Today card and the `/responses` page.
 The routes live in `service/handler/day/needsResponse.ts`.
 
 ## Screening
 
-The decision model reads the unanswered messages together (`screen.ts`).
-An invitation followed by a note about flexible timing still calls for a reply.
-A withdrawal or an answer closes the request.
-The owner's last reply or manual clear bounds the exchange.
+One conversation can contain several requests.
+The decision model groups messages before screening each request (`screen.ts`, `requests.ts`).
+Each message starts a request or continues an earlier one, even across a change of topic.
+An invitation followed by a note about flexible timing still calls for one reply.
+A withdrawal, a reply or a manual clear ends only the request it concerns.
 Long exchanges share a text budget across the most recent 32 messages.
 
-A conversation is listed when the probabilities of an expected reply and of the owner being addressed both clear
+A request is listed when the probabilities of an expected reply and of the owner being addressed both clear
 their thresholds (`NEEDS_RESPONSE_SCREEN_THRESHOLDS`).
 Urgency is a separate judgment shown on Today. It affects neither admission nor points.
-When several messages are waiting, the model picks the message that states the request.
-Its author, preview and source belong together. The latest message still determines expiry and dismissal.
+Within each group the model picks the message that states the request.
+Its author, preview and source belong together. The group's latest message determines expiry and dismissal.
+
+The row ID follows a request through follow-ups, checks, Undo and scoring.
+The original row keeps the conversation ID so an existing check stays with the request it covered.
+Additional rows use their first message's version to distinguish even two requests sent in the same minute.
+Keep the conversation ID for matching later replies and preventing duplicate quick-reply credit.
 
 - One-to-one messages are addressed to the owner by definition, so that answer is set in code.
 - The one-to-one question also says that a name written with `@` is a person being talked about.
@@ -36,7 +42,7 @@ Its author, preview and source belong together. The latest message still determi
   2 of 89 one-to-one conversations flipped on a second ask.
   Asking again about every conversation makes unrelated messages appear or vanish.
 
-**Add a missed reply** lists recent eligible conversations that the scan left out.
+**Add a missed reply** lists recent eligible requests that the scan left out.
 An explicit correction overrides the verdict for that version, including during a concurrent scan.
 For 14 days Sky can show the model up to two recent corrected previews of the same conversation kind as examples.
 They apply to fresh decisions so corrections leave unrelated cached verdicts stable.
@@ -72,8 +78,10 @@ They apply to fresh decisions so corrections leave unrelated cached verdicts sta
 ## What ends a wait
 
 - A reply Sky sees in the conversation.
-  The scanners report every answered stretch as an `AnsweredExchange`, with the reply's own time taken from the
-  saved conversation or the email thread.
+  For a single message, the next owner turn ends the wait.
+  For several messages, the scanners retain the competing requests across an owner turn so the model can match
+  each request to the first reply that answers it.
+  The reply's own time comes from the saved conversation or email thread.
   The scan's own time would be wrong whenever the app was closed while the reply went out.
 - The tick on the Today card (`how: 'responded'`).
   It earns the message's points at the time of the click.

@@ -2,13 +2,13 @@ import type { GmailMessage, GmailThreadRef } from '#lib/google/gmail.ts'
 import { gmailThreadUrl } from '#lib/google/gmailLinks.ts'
 import { hash } from '#lib/outbox/files.ts'
 import { Instant } from '#universal/dates/nbdt/mod.ts'
-import { unansweredMessages } from './exchange.ts'
+import { requestWindow, unansweredMessages } from './exchange.ts'
 import { NEEDS_RESPONSE_EXPIRY_DAYS } from './score.ts'
 import { isAutomatedSender, isOwnerAuthor, isSenderEligible, resolveSender, type SenderLookup } from './sender.ts'
 import type { AnsweredExchange, CachedGmailThread, NeedsResponseCandidate } from './types.ts'
 
 export const GMAIL_INBOX_THREAD_LIMIT = 50
-const GMAIL_CACHE_VERSION = 3
+const GMAIL_CACHE_VERSION = 4
 const MAX_EMAIL_SUMMARY_CHARS = 120
 
 export interface GmailInboxClient {
@@ -26,6 +26,7 @@ export interface ScanGmailInboxOptions {
   ownerAddresses: readonly string[]
   senderLookup: SenderLookup
   lookbackDays?: number
+  pending?: ReadonlyMap<string, ReadonlySet<string>>
   limitPerAccount?: number
 }
 
@@ -205,7 +206,8 @@ export async function scanGmailInbox(options: ScanGmailInboxOptions): Promise<Sc
         cached &&
         ref.historyId &&
         cached.historyId === ref.historyId &&
-        (cached.cacheVersion === GMAIL_CACHE_VERSION || (cached.cacheVersion === 2 && cached.status !== 'active'))
+        (cached.cacheVersion === GMAIL_CACHE_VERSION ||
+          (cached.cacheVersion && cached.cacheVersion >= 2 && cached.status !== 'active'))
       ) {
         if (cached.status === 'active' && cached.candidate) {
           const received = Instant.from(cached.candidate.receivedAt)
@@ -232,17 +234,27 @@ export async function scanGmailInbox(options: ScanGmailInboxOptions): Promise<Sc
         continue
       }
 
-      const lastMsg = nonDrafts.at(-1)!
+      const isOwner = (msg: GmailMessage) => isOwnerMessage(msg, account, options.ownerNames, options.ownerAddresses)
+      const windowOf = (messages: GmailMessage[]) =>
+        requestWindow(
+          messages,
+          options.pending && (options.pending.get(id) ?? new Set()),
+          isOwner,
+          (msg) => msg.id,
+          (msg) => {
+            const sent = messageInstant(msg)
+            return sent ? { repliedAt: sent.toString(), body: cleanBody(msg) } : null
+          },
+        )
+      const lastMsg = nonDrafts.findLast((message) => !isOwner(message))
+      if (!lastMsg || windowOf(nonDrafts).start === nonDrafts.length) {
+        noteReply(id, nonDrafts, account)
+        nextCache[id] = { historyId, status: 'replied', checkedAt: nowStr, cacheVersion: GMAIL_CACHE_VERSION }
+        continue
+      }
       const lastInstant = messageInstant(lastMsg)
       if (!lastInstant || lastInstant.epochMilliseconds < cutoffMs) {
         nextCache[id] = { historyId, status: 'ignored', checkedAt: nowStr, cacheVersion: GMAIL_CACHE_VERSION }
-        continue
-      }
-
-      // Auto-clear: owner sent the most recent message in this thread.
-      if (isOwnerMessage(lastMsg, account, options.ownerNames, options.ownerAddresses)) {
-        noteReply(id, nonDrafts, account)
-        nextCache[id] = { historyId, status: 'replied', checkedAt: nowStr, cacheVersion: GMAIL_CACHE_VERSION }
         continue
       }
 
@@ -277,13 +289,12 @@ export async function scanGmailInbox(options: ScanGmailInboxOptions): Promise<Sc
         continue
       }
       if (!fullMessages.length) fullMessages = nonDrafts
-      const fullLast = fullMessages.at(-1)!
-      const lastOwner = fullMessages.findLastIndex((message) =>
-        isOwnerMessage(message, account, options.ownerNames, options.ownerAddresses),
-      )
+      const { start, replies } = windowOf(fullMessages)
+      const lastOwner = fullMessages.findLastIndex(isOwner)
+      const fullLast = fullMessages.findLast((message) => !isOwner(message))
+      if (lastOwner >= 0) noteReply(id, fullMessages.slice(0, lastOwner + 1), account)
       // The owner may have answered between the metadata and full reads.
-      if (lastOwner === fullMessages.length - 1) {
-        noteReply(id, fullMessages, account)
+      if (!fullLast || start === fullMessages.length) {
         nextCache[id] = { historyId, status: 'replied', checkedAt: nowStr, cacheVersion: GMAIL_CACHE_VERSION }
         continue
       }
@@ -291,13 +302,18 @@ export async function scanGmailInbox(options: ScanGmailInboxOptions): Promise<Sc
       const received = messageInstant(fullLast) ?? lastInstant
       const target = { medium: 'Email' as const, account, thread: ref.id, link: gmailThreadUrl(account, ref.id) }
       const incoming = fullMessages
-        .slice(lastOwner + 1)
-        .filter((message) => message === fullLast || (messageInstant(message)?.epochMilliseconds ?? 0) >= cutoffMs)
+        .slice(start)
+        .filter(
+          (message) =>
+            !isOwner(message) &&
+            (message === fullLast || (messageInstant(message)?.epochMilliseconds ?? 0) >= cutoffMs),
+        )
       const unanswered = unansweredMessages(incoming, (message) => {
         const body = cleanBody(message)
         const at = messageInstant(message) ?? lastInstant
         return {
           version: message.id,
+          receivedAt: at.toString(),
           receivedLocal: formatLocal(at, options.timezone),
           senderName: message.from?.name || message.from?.address || 'Unknown',
           senderEmail: message.from?.address,
@@ -325,8 +341,9 @@ export async function scanGmailInbox(options: ScanGmailInboxOptions): Promise<Sc
         receivedAt: received.toString(),
         receivedLocal: formatLocal(received, options.timezone),
         ownerParticipated: lastOwner >= 0,
-        transcript: buildEmailTranscript(fullMessages.slice(0, lastOwner + 1), options.timezone),
+        transcript: buildEmailTranscript(fullMessages.slice(0, start), options.timezone),
         unanswered,
+        replies,
         target,
       }
 

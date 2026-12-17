@@ -11,7 +11,7 @@ import { parseSlackConversation, parseSlackMessageId } from '#shared/models/Mess
 import { dayActionDir } from '#shared/nbfs/mod.ts'
 import { resolveTimeRef, toTimeRef } from '#shared/nbfs/timeRef.ts'
 import { Instant, PlainDate, PlainDateTime, ZonedDateTime } from '#universal/dates/nbdt/mod.ts'
-import { unansweredMessages } from './exchange.ts'
+import { requestWindow, unansweredMessages } from './exchange.ts'
 import { NEEDS_RESPONSE_EXPIRY_DAYS } from './score.ts'
 import { isAutomatedSender, isOwnerAuthor } from './sender.ts'
 import type { AnsweredExchange, NeedsResponseCandidate, NeedsResponseKind, NeedsResponseTarget } from './types.ts'
@@ -29,6 +29,7 @@ export interface CaptureScanOptions {
   ownerNames: readonly string[]
   ownerAddresses?: readonly string[]
   lookbackDays?: number
+  pending?: ReadonlyMap<string, ReadonlySet<string>>
 }
 
 interface ParsedTurn {
@@ -53,6 +54,13 @@ interface LoadedCapture {
 }
 
 type CaptureTurn = ParsedTurn & { capture: LoadedCapture }
+
+function messageVersion(turn: ParsedTurn): string {
+  return hash(JSON.stringify({ time: turn.normalizedTime, author: turn.author, body: turn.body.slice(0, 400) })).slice(
+    0,
+    16,
+  )
+}
 
 const HEADING_TURN = /^## (\d{4}-\d{2}-\d{2} \d{1,2}:\d{2})(?:[^\n]*?)\*\*(.+?)\*\*/gm
 const MAX_CONTEXT_CHARS = 2_000
@@ -521,10 +529,19 @@ export async function scanCapturedConversations(options: CaptureScanOptions): Pr
       })
     }
 
-    const lastTurn = allTurns.at(-1)!
-
-    // Auto-clear: if the owner sent the latest message, no response is owed.
-    if (isOwner(lastTurn)) continue
+    const { start: firstInbound, replies } = requestWindow(
+      allTurns,
+      options.pending && (options.pending.get(conversationId) ?? new Set()),
+      isOwner,
+      messageVersion,
+      (turn) => {
+        const sent = toInstant(turn.normalizedTime, turn.timezone)
+        return sent ? { repliedAt: sent.toString(), body: turn.body } : null
+      },
+    )
+    if (replies) inbound = allTurns.slice(firstInbound).filter((turn) => !isOwner(turn))
+    const lastTurn = inbound.at(-1)
+    if (!lastTurn) continue
 
     const receivedInstant = toInstant(lastTurn.normalizedTime, lastTurn.timezone)
     if (!receivedInstant) continue
@@ -534,7 +551,6 @@ export async function scanCapturedConversations(options: CaptureScanOptions): Pr
     const sender = extractSenderParts(lastTurn.author)
     if (isAutomatedSender({ name: sender.name, email: sender.email })) continue
 
-    const firstInbound = allTurns.length - inbound.length
     const ownerParticipated = firstInbound > 0
     const unansweredTurns = inbound.filter((turn) => {
       const at = toInstant(turn.normalizedTime, turn.timezone)
@@ -583,13 +599,8 @@ export async function scanCapturedConversations(options: CaptureScanOptions): Pr
       const follow = activeFollows.get(turn.capture.followName ?? latestDoc.followName ?? '')
       const fallback = turn.capture.doc.yaml.what
       return {
-        version: hash(
-          JSON.stringify({
-            time: turn.normalizedTime,
-            author: turn.author,
-            body: turn.body.slice(0, 400),
-          }),
-        ).slice(0, 16),
+        version: messageVersion(turn),
+        receivedAt: toInstant(turn.normalizedTime, turn.timezone)!.toString(),
         senderName: author.name,
         senderEmail: author.email,
         senderPhone: author.phone,
@@ -620,6 +631,7 @@ export async function scanCapturedConversations(options: CaptureScanOptions): Pr
       ...(resolvedBeeperName ? { resolvedBeeperName: true } : {}),
       transcript,
       unanswered,
+      replies,
       target: latest.target,
       savedPath: latest.savedPath,
     })

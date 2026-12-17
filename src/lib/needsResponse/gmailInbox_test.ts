@@ -18,6 +18,51 @@ function mockGmailMessage(
   }
 }
 
+test('Gmail keeps each message time and the evidence for a partial answer across cached reads', async () => {
+  const account = 'sam@example.com'
+  const threadId = 'atlas'
+  const id = `Email:${account}:${threadId}`
+  const messages = [
+    ['one', '09:00', 'Can you send the schedule?'],
+    ['two', '09:20', 'Can you approve the venue?'],
+    ['reply', '09:30', 'The venue is approved.'],
+  ].map(([key, time, bodyText]) =>
+    mockGmailMessage({
+      id: key,
+      threadId,
+      isoDate: `2025-03-15T${time}:00Z`,
+      from: key === 'reply' ? { address: account } : { name: 'Jane Doe' },
+      bodyText,
+    }),
+  )
+  const options = {
+    now: Instant.from('2025-03-15T12:00:00Z'),
+    client: {
+      listAccounts: async () => [account],
+      listThreads: async () => [{ id: threadId, historyId: 'history' }],
+      getThread: async () => messages,
+    },
+    timezone: 'UTC',
+    ownerNames: ['Sam Owner'],
+    ownerAddresses: [account],
+    senderLookup: {},
+    pending: new Map([[id, new Set(['one', 'two'])]]),
+  }
+  const first = await scanGmailInbox({ ...options, previousCache: {} })
+  const cached = await scanGmailInbox({ ...options, previousCache: first.nextCache })
+  const [candidate] = cached.candidates
+  assert({
+    given: 'an inbox thread with two incoming requests and one outgoing answer',
+    should: 'allow the screen to match the reply without fetching the thread again',
+    actual: [cached.threadsChecked, candidate.unanswered.map((m) => m.receivedAt), candidate.replies],
+    expected: [
+      0,
+      ['2025-03-15T09:00:00Z', '2025-03-15T09:20:00Z'],
+      [{ afterVersion: 'two', repliedAt: '2025-03-15T09:30:00Z', body: 'The venue is approved.' }],
+    ],
+  })
+})
+
 test('Gmail rebuilds older active threads once and keeps a request together with its timing follow-up', async () => {
   const account = 'sam@example.com'
   const threadId = 'atlas'

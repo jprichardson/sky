@@ -8,8 +8,9 @@ export type EarnedHow = 'replied' | 'checked' | 'expired'
 
 /** One finished wait and what it earned. */
 export interface EarnedEntry {
-  /** Conversation key, the same as the list item's id. */
+  /** Request key for listed replies, conversation key for quick replies. */
   id: string
+  conversationId?: string
   /** UTC instant the wait began. */
   waitingSince: string
   /** UTC instant it ended. */
@@ -65,6 +66,7 @@ export function creditListed(
   entries: readonly EarnedEntry[],
   input: {
     id: string
+    conversationId?: string
     waitingSince: string
     closedAt: string
     how: 'replied' | 'checked'
@@ -78,6 +80,7 @@ export function creditListed(
       ...entries,
       {
         id: input.id,
+        ...(input.conversationId && input.conversationId !== input.id ? { conversationId: input.conversationId } : {}),
         waitingSince: input.waitingSince,
         closedAt: input.closedAt,
         day: input.dayOf(epoch(input.closedAt)),
@@ -118,9 +121,13 @@ export function creditQuickReply(
   if (at < since) return [...entries]
   const day = input.dayOf(at)
   for (const entry of entries) {
-    if (entry.id !== input.id) continue
+    if ((entry.conversationId ?? entry.id) !== input.id) continue
     // The reply to a listed message has earned through that entry already, by a tick or by the reply itself.
-    if (entry.listed && epoch(entry.waitingSince) <= since && since <= epoch(entry.closedAt)) return [...entries]
+    if (
+      entry.listed &&
+      (entry.closedAt === input.repliedAt || (epoch(entry.waitingSince) <= since && since <= epoch(entry.closedAt)))
+    )
+      return [...entries]
     if (!entry.listed && entry.day === day) return [...entries]
   }
   const marks = marksPassed(since, at, input.timezone)

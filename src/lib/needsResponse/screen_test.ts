@@ -23,6 +23,7 @@ const candidate = (kind: NeedsResponseKind): NeedsResponseCandidate => ({
     {
       senderName: 'Jane Doe',
       version: 'v1',
+      receivedAt: '2025-03-15T11:30:00Z',
       receivedLocal: '2025-03-15 11:30',
       summary: 'Do we know why the Atlas leads keep missing the weekly update?',
       body: 'Do we know why the Atlas leads keep missing the weekly update?\n\n@Alex Rivera\n\n- Late on Monday\n\n@Maya Lin\n\n- No post last week',
@@ -38,6 +39,7 @@ function fixture(answers: {
   owner_addressed: number
   urgency?: string
   request_message?: string
+  [question: string]: number | string | undefined
 }) {
   const requests: {
     questions: Record<string, unknown>
@@ -77,6 +79,36 @@ function fixture(answers: {
 const asks = (request: { questions: Record<string, unknown> }) => ({
   questions: Object.keys(request.questions),
   saysNamesAreTalkedAbout: JSON.stringify(request.questions).includes(ONE_TO_ONE_NOTE),
+})
+
+test('independent requests, interleaved follow-ups and a partial owner reply are grouped in one call', async () => {
+  const f = fixture({ needs_response: 1, owner_addressed: 1, m2: 'new', m3: 'm1', answer_m1: 'none', answer_m2: 'r1' })
+  const chat = candidate('dm')
+  chat.unanswered = [
+    'Could you review the Atlas schedule?',
+    'Can you approve the travel budget?',
+    'Next week is fine for the schedule.',
+  ].map((body, i) => ({
+    ...chat.unanswered[0],
+    body,
+    version: `v${i}`,
+  }))
+  chat.replies = [{ afterVersion: 'v1', repliedAt: '2025-03-15T11:30:00Z', body: 'Travel budget approved.' }]
+  const result = await f.screen.group!(chat, 'Sam Owner')
+  assert({
+    given: 'a reply to the second request before the first gets a follow-up',
+    should: 'allow links only to earlier messages and answers only from later replies, keeping local IDs private',
+    actual: {
+      result,
+      questions: f.requests.map((request) => Object.keys(request.questions)),
+      localVersionSent: JSON.stringify(f.requests[0].state).includes('v1'),
+    },
+    expected: {
+      result: { parents: [0, 1, 0], answers: [null, 0, null] },
+      questions: [['answer_m1', 'm2', 'answer_m2', 'm3']],
+      localVersionSent: false,
+    },
+  })
 })
 
 test('the screen counts a one-to-one conversation as addressed to the owner', async () => {
