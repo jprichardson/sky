@@ -1,0 +1,245 @@
+.sky-people-organizations {
+  display: flex;
+  flex-direction: column;
+  gap: 17px;
+  border-block: 1px solid var(--sky-border-soft);
+  padding: 17px 0 18px;
+}
+.sky-people-org-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 5px;
+}
+.sky-people-org-heading h3 {
+  font-size: 17px;
+  line-height: 1.45;
+  font-weight: 600;
+  margin: 0;
+  letter-spacing: -0.012em;
+  overflow-wrap: anywhere;
+}
+.sky-people-org-heading .sky-button {
+  flex-shrink: 0;
+  margin-inline-end: -8px;
+}
+.sky-people-organizations > .sky-button {
+  align-self: flex-start;
+  margin: -5px 0 -4px -8px;
+}
+.sky-people-org-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  padding: 9px 0;
+}
+.sky-people-org-row + .sky-people-org-row {
+  border-top: 1px solid var(--sky-border-soft);
+  padding-top: 13px;
+  margin-top: 4px;
+}
+.sky-people-org-row .sky-people-error {
+  flex-basis: 100%;
+}
+.sky-people-org-identity {
+  display: flex;
+  gap: 13px;
+  align-items: center;
+  min-width: 0;
+  flex: 1;
+  font-size: 14.5px;
+  line-height: 1.35;
+  color: var(--sky-text-2);
+  overflow-wrap: anywhere;
+}
+.sky-people-org-identity strong {
+  display: block;
+  font-size: 17px;
+  color: var(--sky-text);
+  letter-spacing: -0.01em;
+  font-weight: 600;
+}
+.sky-people-org-identity .sky-people-avatar[data-kind='org'] {
+  width: 46px;
+  height: 46px;
+  background: var(--sky-s2);
+  border-radius: 13px;
+}
+.sky-people-org-identity .sky-side-icon {
+  width: 24px;
+  height: 24px;
+  color: var(--sky-dim);
+}
+.sky-people-org-identity .sky-people-avatar[data-current='true'] {
+  background: var(--sky-accent-soft);
+}
+.sky-people-org-identity [data-current='true'] .sky-side-icon {
+  color: var(--sky-accent);
+}
+.sky-people-organizations [data-current='false'] .sky-people-org-identity {
+  color: var(--sky-dim);
+}
+.sky-people-organizations [data-current='false'] .sky-people-org-identity strong {
+  color: var(--sky-text-2);
+}
+.sky-people-organizations [data-current='false'] .sky-people-org-row:last-child {
+  padding-bottom: 2px;
+}
+.sky-people-org-actions {
+  display: flex;
+  gap: 5px;
+}
+.sky-people-org-row > .sky-action-icon {
+  margin-right: -6px;
+}
+.sky-people-organizations .sky-button,
+.sky-people-contact-review .sky-button,
+.sky-button.sky-people-org-undo {
+  font-size: 15px;
+  height: 34px;
+}
+.sky-people-organizations .sky-button[data-variant='primary-quiet'],
+.sky-people-contact-review .sky-button,
+.sky-button.sky-people-org-undo {
+  color: var(--sky-accent);
+}
+.sky-people-organizations .mantine-Button-section,
+.sky-people-org-undo .mantine-Button-section {
+  margin-right: 6px;
+}
+.sky-people-organizations .sky-button[data-variant='primary-quiet']:hover,
+.sky-people-contact-review .sky-button:hover,
+.sky-people-org-undo:hover {
+  background: var(--sky-accent-soft);
+}
+.sky-people-org-undo {
+  margin-inline-start: -8px;
+}
+.sky-people-org-picker {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 4px 0 7px;
+}
+.sky-people-org-picker .sky-people-org-heading {
+  align-items: flex-start;
+}
+.sky-people-org-picker .sky-people-org-heading > div {
+  min-width: 0;
+}
+.sky-people-org-picker p {
+  font-size: 15px;
+  color: var(--sky-text-2);
+  margin: 4px 0 0;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.sky-people-org-picker .sky-side-icon {
+  width: 19px;
+  height: 19px;
+  color: var(--sky-dim);
+}
+.sky-people-org-picker input {
+  font-size: 16px;
+}
+.sky-people-org-results .mantine-Combobox-option {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  padding: 10px 12px;
+  border-radius: var(--mantine-radius-sm);
+}
+.sky-people-org-results .sky-people-avatar[data-kind='org'] {
+  width: 38px;
+  height: 38px;
+  border-radius: 11px;
+}
+.sky-people-org-results .sky-side-icon {
+  width: 21px;
+  height: 21px;
+}
+.sky-people-org-results .sky-people-org-identity strong {
+  font-size: 16px;
+}
+.sky-people-org-results .mantine-Combobox-option > span {
+  font-size: 14px;
+  color: var(--sky-text-2);
+}
+.sky-people-org-results .sky-people-org-create,
+.sky-people-org-results .sky-people-org-create > span {
+  color: var(--sky-accent);
+  font-size: 15px;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+.sky-people-org-create svg {
+  flex: none;
+}
+.sky-people-org-results [data-combobox-selected] {
+  background: var(--sky-accent-soft);
+}
+.sky-people-org-results [data-combobox-selected] .sky-people-avatar {
+  background: var(--sky-bg);
+}
+.sky-people-org-results [data-combobox-selected] .sky-side-icon {
+  color: var(--sky-accent);
+}
+
+@media (max-width: 680px) {
+  .sky-people-organizations {
+    padding-block: 14px;
+    gap: 16px;
+  }
+  .sky-people-org-heading {
+    gap: 6px;
+  }
+  .sky-people-organizations .sky-button {
+    min-height: 38px;
+  }
+  .sky-people-org-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 6px 5px;
+    padding: 5px 0;
+  }
+  .sky-people-org-actions {
+    grid-column: 1 / -1;
+    margin-left: 46px;
+    gap: 3px;
+    flex-wrap: wrap;
+  }
+  .sky-people-org-row > .sky-action-icon {
+    grid-column: 2;
+    grid-row: 1;
+  }
+  .sky-people-org-row .sky-people-error {
+    grid-column: 1 / -1;
+  }
+  .sky-people-org-row .sky-button {
+    padding: 0 9px;
+  }
+  .sky-people-org-identity strong {
+    font-size: 16px;
+  }
+  .sky-people-org-identity {
+    gap: 12px;
+  }
+  .sky-people-org-row .sky-people-avatar[data-kind='org'] {
+    width: 42px;
+    height: 42px;
+  }
+  .sky-people-org-results .mantine-Combobox-option {
+    padding: 9px;
+  }
+  .sky-people-org-results .sky-people-org-identity {
+    gap: 9px;
+    font-size: 13.5px;
+  }
+}
+@media (max-width: 365px) {
+  .sky-people-org-actions {
+    margin-left: -9px;
+  }
+}

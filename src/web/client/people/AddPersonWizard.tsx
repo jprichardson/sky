@@ -20,9 +20,11 @@ import { useDialogTitle } from '../lib/useDialogTitle.ts'
 import { placesApi } from '../places/placesApi.ts'
 import { useNarrowLayout } from '../shell/useNarrowLayout.ts'
 import { CardLightbox, type LightboxImage } from './CardLightbox.tsx'
+import { OrganizationUndo } from './OrganizationUndo.tsx'
 import { peopleApi, peopleUpload } from './peopleApi.ts'
 import { PeopleImportProgress } from './peopleImportProgress.tsx'
 import { type AttachedCardPreview, ProfileFormFields } from './ProfileFormFields.tsx'
+import { useOrganizationEditor } from './useOrganizationEditor.ts'
 
 type WizardStep = 'choose' | 'social' | 'card' | 'review'
 type StartSource = SocialNetwork | 'card' | 'manual' | null
@@ -297,9 +299,10 @@ export function AddPersonWizard({
   const running = job?.status === 'running'
   const networkAvailable = index.socialNetworks?.[network] ?? (network === 'linkedin' && index.linkedInAvailable)
   const duplicates = index.people.filter((item) => plain(item.name) === plain(draft.name) && Boolean(draft.name.trim()))
-  const ambiguous = [...draft.current, ...draft.past].some(
-    (choice) => organizationMatches(choice, index.orgs).length > 1,
-  )
+  const organizations = useOrganizationEditor(draft, index.orgs, (next) => {
+    setDraft((old) => ({ ...old, ...next }))
+    setDiscard(false)
+  })
   const dirty = initialSnapshot.current !== JSON.stringify(draft) || Boolean(notes.trim()) || attachedCards.length > 0
 
   const dialogHeading =
@@ -313,7 +316,7 @@ export function AddPersonWizard({
             ? 'Add person'
             : 'Review details'
 
-  useDialogTitle(`sky · ${dialogHeading}`)
+  useDialogTitle(`sky · ${dialogHeading}${step === 'review' && draft.name.trim() ? ' · ' + draft.name.trim() : ''}`)
 
   // Clean up object URLs and any active card upload on unmount
   useEffect(() => {
@@ -436,6 +439,7 @@ export function AddPersonWizard({
 
   const handleClose = () => {
     if (busy) return
+    if (organizations.picker) return organizations.setPicker(null)
     if (dirty && !discard) {
       setDiscard(true)
       return
@@ -454,6 +458,7 @@ export function AddPersonWizard({
 
   const handleBack = () => {
     if (running || importStarting || cardScanning || busy) return
+    if (organizations.picker) return organizations.setPicker(null)
     setError('')
     setUrlError('')
     setDiscard(false)
@@ -581,7 +586,11 @@ export function AddPersonWizard({
       )
       setMore(
         Boolean(
-          scanned.location || scanned.sites.length || scanned.emailPersonal.length || scanned.phonePersonal.length,
+          scanned.aliases.length ||
+          scanned.location ||
+          scanned.sites.length ||
+          scanned.emailPersonal.length ||
+          scanned.phonePersonal.length,
         ),
       )
       setSource('card')
@@ -601,6 +610,7 @@ export function AddPersonWizard({
   }
 
   const handleSave = async () => {
+    if (!canSave || busy) return
     setBusy(true)
     setError('')
     try {
@@ -643,7 +653,11 @@ export function AddPersonWizard({
             : 'Step 3 of 3 · Review & save'
 
   const canSave =
-    !running && !importStarting && Boolean(draft.name.trim()) && (duplicates.length === 0 || namesake) && !ambiguous
+    !running &&
+    !importStarting &&
+    Boolean(draft.name.trim()) &&
+    (duplicates.length === 0 || namesake) &&
+    !organizations.blocked
 
   return (
     <>
@@ -656,6 +670,7 @@ export function AddPersonWizard({
         centered={!narrow}
         fullScreen={narrow}
         closeOnClickOutside={false}
+        closeOnEscape={!organizations.picker}
         className="sky-people-dialog"
       >
         <div className="sky-people-dialog-shell">
@@ -1048,6 +1063,8 @@ export function AddPersonWizard({
               <form
                 id="sky-people-review-form"
                 className="sky-people-form"
+                autoComplete="off"
+                inert={busy}
                 onSubmit={(event) => {
                   event.preventDefault()
                   void handleSave()
@@ -1061,7 +1078,7 @@ export function AddPersonWizard({
 
                 <ProfileFormFields
                   type="person"
-                  index={index}
+                  organizations={organizations}
                   draft={draft}
                   notes={notes}
                   more={more}
@@ -1101,7 +1118,7 @@ export function AddPersonWizard({
             )}
           </div>
 
-          <footer className="sky-people-dialog-footer">
+          <footer className="sky-people-dialog-footer" data-person={step === 'review'}>
             {discard ? (
               <div className="sky-people-discard-bar">
                 <span>Discard your changes?</span>
@@ -1185,9 +1202,13 @@ export function AddPersonWizard({
               </>
             ) : (
               <>
-                <Button onClick={handleBack} disabled={busy}>
-                  ‹ Back
-                </Button>
+                {organizations.undo ? (
+                  <OrganizationUndo onClick={organizations.undo} disabled={busy} />
+                ) : (
+                  <Button onClick={handleBack} disabled={busy}>
+                    ‹ Back
+                  </Button>
+                )}
                 <div className="sky-people-dialog-footer-actions">
                   <Button onClick={handleClose} disabled={busy}>
                     Cancel

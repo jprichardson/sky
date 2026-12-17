@@ -846,6 +846,40 @@
   gap: 14px;
   align-items: start;
 }
+.sky-people-form-fields[data-type='person'] {
+  gap: 22px;
+}
+.sky-people-form-fields .sky-people-form-row > div {
+  min-width: 0;
+}
+.sky-people-form-fields .mantine-TagsInput-pill {
+  max-width: 100%;
+}
+.sky-people-contacts {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+.sky-people-contact-review {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--sky-text-2);
+  font-size: 15px;
+  line-height: 1.45;
+  padding: 9px 10px 9px 14px;
+  border-radius: var(--mantine-radius-md);
+  background: var(--sky-side);
+  overflow-wrap: anywhere;
+}
+.sky-people-contact-review svg {
+  flex: none;
+  color: var(--sky-action-primary);
+}
+.sky-people-contact-review .sky-button {
+  margin-left: auto;
+  flex: none;
+}
 .sky-people-more-section {
   display: flex;
   flex-direction: column;
@@ -950,60 +984,6 @@
     align-items: flex-start;
   }
 }
-.sky-people-org-fields {
-  margin: 0;
-  padding: 0;
-  border: 0;
-  min-width: 0;
-}
-.sky-people-org-fields legend {
-  font-size: var(--mantine-font-size-sm);
-  font-weight: 500;
-  line-height: 1.55;
-  margin-bottom: 2px;
-}
-.sky-people-org-list {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  margin-top: 8px;
-}
-.sky-people-org-choice {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  padding: 8px 10px;
-  border: 1px solid var(--sky-border-soft);
-  border-radius: 10px;
-  background: var(--sky-side);
-}
-.sky-people-org-choice > div {
-  flex: 1;
-  min-width: 0;
-}
-.sky-people-org-choice strong {
-  display: block;
-  font-size: 14.5px;
-  font-weight: 560;
-  overflow-wrap: anywhere;
-}
-.sky-people-org-choice small {
-  color: var(--sky-dim);
-  font-size: 12px;
-}
-.sky-people-org-choice small[data-existing='true'] {
-  color: var(--sky-green);
-}
-.sky-people-org-add {
-  display: flex;
-  gap: 6px;
-  align-items: center;
-}
-.sky-people-org-add > div {
-  flex: 1;
-  min-width: 0;
-}
 .sky-people-cards-section p {
   margin: -10px 0 14px;
   font-size: 14.5px;
@@ -1058,6 +1038,10 @@
   width: 100%;
 }
 .sky-people-more {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  width: fit-content;
   border: 0;
   padding: 0;
   background: none;
@@ -1207,6 +1191,28 @@
   }
   .sky-people-dialog-footer {
     padding: 14px 18px max(18px, env(safe-area-inset-bottom));
+  }
+  .sky-people-form-fields[data-type='person'],
+  .sky-people-contacts {
+    gap: 16px;
+  }
+  .sky-people-contact-review {
+    font-size: 14.5px;
+    gap: 8px;
+    padding: 10px 6px 10px 11px;
+  }
+  .sky-people-dialog-footer[data-person='true'] {
+    gap: 6px;
+  }
+  .sky-people-dialog-footer[data-person='true'] .sky-people-dialog-footer-actions {
+    gap: 3px;
+  }
+  .sky-people-dialog-footer[data-person='true'] .sky-button {
+    font-size: 16px;
+    padding: 0 clamp(6px, calc(10vw - 26px), 12px);
+  }
+  .sky-people-dialog-footer[data-person='true'] .sky-button[data-variant='primary'] {
+    padding: 0 clamp(10px, calc(10vw - 22px), 17px);
   }
   .sky-people-dialog-footer button {
     min-height: 44px;

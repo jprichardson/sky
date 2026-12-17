@@ -1,10 +1,7 @@
 import { Button, Checkbox, Select, TagsInput, Textarea, TextInput } from '@mantine/core'
-import { useState } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
 import {
-  organizationMatches,
   profileHref,
-  type OrganizationChoice,
-  type PeopleIndex,
   type ProfileDetail,
   type ProfileFields,
   type ProfileSummary,
@@ -12,8 +9,9 @@ import {
 } from '../../../service/handler/people/types.ts'
 import { LocationPicker } from '../places/LocationPicker.tsx'
 import type { LightboxImage } from './CardLightbox.tsx'
-
-const plain = (value: string) => value.trim().toLowerCase()
+import { OrganizationFields } from './OrganizationFields.tsx'
+import { contactReview } from './organizations.ts'
+import type { OrganizationEditor } from './useOrganizationEditor.ts'
 
 export interface AttachedCardPreview {
   id: string
@@ -21,93 +19,10 @@ export interface AttachedCardPreview {
   url: string
 }
 
-function OrganizationFields({
-  label,
-  value,
-  orgs,
-  onChange,
-}: {
-  label: string
-  value: OrganizationChoice[]
-  orgs: PeopleIndex['orgs']
-  onChange: (value: OrganizationChoice[]) => void
-}) {
-  const [name, setName] = useState('')
-  const listId = `people-orgs-${label.replaceAll(' ', '-')}`
-  const add = () => {
-    const typed = name.trim()
-    if (typed && !value.some((choice) => plain(choice.name) === plain(typed))) onChange([...value, { name: typed }])
-    setName('')
-  }
-  return (
-    <fieldset className="sky-people-org-fields">
-      <legend>{label}</legend>
-      <div className="sky-people-org-add">
-        <TextInput
-          aria-label={`Add to ${label.toLowerCase()}`}
-          placeholder="Organization name"
-          value={name}
-          list={listId}
-          onChange={(event) => setName(event.currentTarget.value)}
-          onKeyDown={(event) => {
-            if (event.key === 'Enter') {
-              event.preventDefault()
-              add()
-            }
-          }}
-          // A name typed but never added still counts, as Websites does
-          onBlur={add}
-        />
-        <datalist id={listId}>
-          {orgs.map((org) => (
-            <option key={org.id} value={org.name} />
-          ))}
-        </datalist>
-        <Button size="compact-md" disabled={!name.trim()} onClick={add}>
-          Add
-        </Button>
-      </div>
-      {value.length > 0 && (
-        <div className="sky-people-org-list">
-          {value.map((choice, index) => {
-            const matches = organizationMatches(choice, orgs)
-            return (
-              <div key={`${index}-${choice.name}`} className="sky-people-org-choice">
-                <div>
-                  <strong>{choice.name}</strong>
-                  {matches.length > 1 ? (
-                    <small role="alert">
-                      More than one organization matches {choice.name}. Remove it to save, or add the intended
-                      organization by its unique name.
-                    </small>
-                  ) : (
-                    <small data-existing={Boolean(choice.id || matches.length === 1)}>
-                      {choice.id || matches.length === 1
-                        ? 'Links to an existing organization'
-                        : 'Creates an organization when you save'}
-                    </small>
-                  )}
-                </div>
-                <Button
-                  size="compact-sm"
-                  aria-label={`Remove ${choice.name}`}
-                  onClick={() => onChange(value.filter((_, at) => at !== index))}
-                >
-                  Remove
-                </Button>
-              </div>
-            )
-          })}
-        </div>
-      )}
-    </fieldset>
-  )
-}
-
 export function ProfileFormFields({
   type,
   profile,
-  index,
+  organizations,
   draft,
   notes,
   more,
@@ -125,7 +40,7 @@ export function ProfileFormFields({
 }: {
   type: ProfileType
   profile?: ProfileDetail
-  index: PeopleIndex
+  organizations: OrganizationEditor
   draft: ProfileFields
   notes: string
   more: boolean
@@ -141,18 +56,84 @@ export function ProfileFormFields({
   onPreviewCard?: (image: LightboxImage) => void
   onRemoveCards?: () => void
 }) {
-  return (
-    <div className="sky-people-form-fields">
-      <TextInput
-        label="Name"
-        placeholder={type === 'person' ? 'Full name' : 'Organization name'}
-        required
-        autoFocus={autoFocusName}
-        value={draft.name}
-        onChange={(event) => onFieldChange('name', event.currentTarget.value)}
-        maxLength={300}
-      />
+  const contacts = useRef<HTMLDivElement>(null)
+  const reviewInput = useRef<HTMLInputElement>(null)
+  const [reviewing, setReviewing] = useState<ReturnType<typeof contactReview>>(null)
+  const [kept, setKept] = useState<string>()
+  const review = profile && type === 'person' ? contactReview(profile.current, draft, organizations.orgs) : null
+  const reviewField = reviewing?.business ? 'emailBusiness' : reviewing?.personalEmail ? 'emailPersonal' : 'sites'
+  // Undo and subsequent affiliation changes start a fresh review. Editing contact values keeps it open.
+  useLayoutEffect(() => {
+    setReviewing(null)
+    setKept(undefined)
+  }, [draft.current, draft.past])
 
+  const reviewContacts = () => {
+    if (reviewing) {
+      setKept(review?.message)
+      setReviewing(null)
+      return
+    }
+    setReviewing(review)
+  }
+  useLayoutEffect(() => {
+    if (!reviewing) return
+    contacts.current?.scrollIntoView({ block: 'nearest' })
+    reviewInput.current?.focus({ preventScroll: true })
+  }, [reviewing])
+
+  const tags = (
+    key: 'emailBusiness' | 'emailPersonal' | 'phoneBusiness' | 'phonePersonal' | 'sites',
+    label: string,
+    placeholder: string,
+  ) => (
+    <TagsInput
+      label={label}
+      ref={reviewing && key === reviewField ? reviewInput : undefined}
+      placeholder={draft[key].length ? undefined : placeholder}
+      value={draft[key]}
+      onChange={(values) => onFieldChange(key, values)}
+      splitChars={key === 'sites' ? [';'] : [',', ';']}
+    />
+  )
+  const aliases = (
+    <TagsInput
+      label="Also known as"
+      placeholder={draft.aliases.length ? undefined : 'Nickname, handle, or alternate spelling'}
+      value={draft.aliases}
+      onChange={(value) => onFieldChange('aliases', value)}
+      splitChars={[';']}
+    />
+  )
+  const websites = tags('sites', 'Websites', 'https://linkedin.com/in/… or https://example.com')
+  const personal = (
+    <div className="sky-people-form-row">
+      {tags('emailPersonal', 'Personal email', 'Personal email address')}
+      {tags('phonePersonal', 'Personal phone', 'Personal phone number')}
+    </div>
+  )
+  return (
+    <div className="sky-people-form-fields" data-type={type}>
+      <div className={type === 'person' ? 'sky-people-form-row' : undefined}>
+        <TextInput
+          label="Name"
+          placeholder={type === 'person' ? 'Full name' : 'Organization name'}
+          required
+          autoFocus={autoFocusName}
+          value={draft.name}
+          onChange={(event) => onFieldChange('name', event.currentTarget.value)}
+          maxLength={300}
+        />
+
+        {type === 'person' && (
+          <TextInput
+            label="Role"
+            placeholder="What they do"
+            value={draft.title}
+            onChange={(event) => onFieldChange('title', event.currentTarget.value)}
+          />
+        )}
+      </div>
       {duplicates.length > 0 && (
         <div className="sky-people-duplicates">
           <p>Already in your notebook:</p>
@@ -181,56 +162,43 @@ export function ProfileFormFields({
         </div>
       )}
 
-      <TagsInput
-        label="Also known as"
-        placeholder="Nickname, handle, or alternate spelling"
-        value={draft.aliases}
-        onChange={(value) => onFieldChange('aliases', value)}
-        splitChars={[';']}
-      />
-
+      {type === 'org' && aliases}
       {type === 'person' ? (
         <>
-          <div className="sky-people-form-row">
-            <TextInput
-              label="Role"
-              placeholder="What they do"
-              value={draft.title}
-              onChange={(event) => onFieldChange('title', event.currentTarget.value)}
-            />
-            <OrganizationFields
-              label="Current organizations"
-              value={draft.current}
-              orgs={index.orgs}
-              onChange={(value) => onFieldChange('current', value)}
-            />
-          </div>
-          <div className="sky-people-form-row">
-            <TagsInput
-              label="Email"
-              placeholder="Add an email address"
-              value={draft.emailBusiness}
-              onChange={(value) => onFieldChange('emailBusiness', value)}
-              splitChars={[',', ';']}
-            />
-            <TagsInput
-              label="Phone"
-              placeholder="Add a phone number"
-              value={draft.phoneBusiness}
-              onChange={(value) => onFieldChange('phoneBusiness', value)}
-              splitChars={[',', ';']}
-            />
+          <OrganizationFields editor={organizations} name={draft.name} />
+          <div className="sky-people-contacts" ref={contacts}>
+            {review && kept !== review.message && (
+              <div className="sky-people-contact-review" role="status">
+                <svg
+                  width="19"
+                  height="19"
+                  viewBox="0 0 24 24"
+                  stroke="currentColor"
+                  fill="none"
+                  strokeWidth="1.8"
+                  strokeLinecap="round"
+                  aria-hidden="true"
+                >
+                  <circle cx="12" cy="12" r="9" />
+                  <path d="M12 11v5m0-9v.3" />
+                </svg>
+                <span>{review.message}</span>
+                <Button size="compact-sm" variant="primary-quiet" onClick={reviewContacts}>
+                  {reviewing ? 'Keep details' : 'Review'}
+                </Button>
+              </div>
+            )}
+            <div className="sky-people-form-row">
+              {tags('emailBusiness', 'Email', 'Add an email address')}
+              {tags('phoneBusiness', 'Phone', 'Add a phone number')}
+            </div>
+            {reviewing?.personalEmail && personal}
+            {reviewing?.website && websites}
           </div>
         </>
       ) : (
         <div className="sky-people-form-row">
-          <TagsInput
-            label="Websites"
-            placeholder="https://example.com"
-            value={draft.sites}
-            onChange={(value) => onFieldChange('sites', value)}
-            splitChars={[';']}
-          />
+          {tags('sites', 'Websites', 'https://example.com')}
           <Select
             label="Type"
             value={draft.kind}
@@ -291,10 +259,24 @@ export function ProfileFormFields({
 
       <button type="button" className="sky-people-more" aria-expanded={more} onClick={onMoreToggle}>
         {more ? 'Fewer details' : 'More details'}
+        <svg
+          width="16"
+          height="16"
+          viewBox="0 0 24 24"
+          stroke="currentColor"
+          fill="none"
+          strokeWidth="1.8"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          aria-hidden="true"
+        >
+          <path d={more ? 'm6 15 6-6 6 6' : 'm6 9 6 6 6-6'} />
+        </svg>
       </button>
 
       {more && (
         <div className="sky-people-more-section">
+          {type === 'person' && aliases}
           <LocationPicker
             value={draft.location}
             valueLabel={profile?.location === draft.location ? profile.locationLabel : ''}
@@ -302,29 +284,8 @@ export function ProfileFormFields({
           />
           {type === 'person' ? (
             <>
-              <TagsInput
-                label="Websites"
-                placeholder="https://linkedin.com/in/… or https://example.com"
-                value={draft.sites}
-                onChange={(value) => onFieldChange('sites', value)}
-                splitChars={[';']}
-              />
-              <div className="sky-people-form-row">
-                <TagsInput
-                  label="Personal email"
-                  placeholder="Personal email address"
-                  value={draft.emailPersonal}
-                  onChange={(value) => onFieldChange('emailPersonal', value)}
-                  splitChars={[',', ';']}
-                />
-                <TagsInput
-                  label="Personal phone"
-                  placeholder="Personal phone number"
-                  value={draft.phonePersonal}
-                  onChange={(value) => onFieldChange('phonePersonal', value)}
-                  splitChars={[',', ';']}
-                />
-              </div>
+              {!reviewing?.website && websites}
+              {!reviewing?.personalEmail && personal}
               <div className="sky-people-met-row">
                 <TextInput
                   label="First met"
@@ -341,14 +302,6 @@ export function ProfileFormFields({
                   onChange={(event) => onFieldChange('met', event.currentTarget.checked ? 'Never' : '')}
                 />
               </div>
-              {profile && profile.past.length > 0 && (
-                <OrganizationFields
-                  label="Past organizations"
-                  value={draft.past}
-                  orgs={index.orgs}
-                  onChange={(value) => onFieldChange('past', value)}
-                />
-              )}
             </>
           ) : (
             <TextInput

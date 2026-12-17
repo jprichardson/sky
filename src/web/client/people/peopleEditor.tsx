@@ -3,7 +3,6 @@ import { useRef, useState } from 'react'
 import type { SocialImport } from '#lib/social/types.ts'
 import {
   blankProfile,
-  organizationMatches,
   type PeopleIndex,
   type ProfileDetail,
   type ProfileFields,
@@ -12,8 +11,10 @@ import {
 import { useDialogTitle } from '../lib/useDialogTitle.ts'
 import { useNarrowLayout } from '../shell/useNarrowLayout.ts'
 import { AddPersonWizard } from './AddPersonWizard.tsx'
+import { OrganizationUndo } from './OrganizationUndo.tsx'
 import { peopleApi } from './peopleApi.ts'
 import { ProfileFormFields } from './ProfileFormFields.tsx'
+import { useOrganizationEditor } from './useOrganizationEditor.ts'
 
 const errorText = (error: unknown) => (error instanceof Error ? error.message : 'Something went wrong. Try again.')
 const plain = (value: string) => value.trim().toLowerCase()
@@ -38,14 +39,14 @@ function DirectProfileEditor({
   const [notes, setNotes] = useState('')
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
-  const [more, setMore] = useState(Boolean(profile))
+  const [more, setMore] = useState(type === 'org' && Boolean(profile))
   const [namesake, setNamesake] = useState(false)
   const [discard, setDiscard] = useState(false)
   const [leaveFor, setLeaveFor] = useState<string | null>(null)
   const initial = useRef(JSON.stringify(draft))
 
   const title = `${profile ? 'Edit' : 'Add'} ${type === 'person' ? 'person' : 'organization'}`
-  useDialogTitle(`sky · ${profile ? `Edit ${profile.name}` : title}`)
+  useDialogTitle(`sky · ${profile ? `Edit ${draft.name.trim() || profile.name}` : title}`)
 
   const setField = <K extends keyof ProfileFields>(key: K, value: ProfileFields[K]) => {
     setDraft((old) => ({ ...old, [key]: value }))
@@ -54,13 +55,15 @@ function DirectProfileEditor({
   const duplicates = (type === 'person' ? index.people : index.orgs).filter(
     (item) => item.id !== profile?.id && plain(item.name) === plain(draft.name) && Boolean(draft.name.trim()),
   )
-  const ambiguous = [...draft.current, ...draft.past].some(
-    (choice) => organizationMatches(choice, index.orgs).length > 1,
-  )
+  const organizations = useOrganizationEditor(draft, index.orgs, (next) => {
+    setDraft((old) => ({ ...old, ...next }))
+    setDiscard(false)
+  })
   const dirty = initial.current !== JSON.stringify(draft) || Boolean(notes.trim())
 
   const close = () => {
     if (busy) return
+    if (organizations.picker) return organizations.setPicker(null)
     if (dirty && !discard) {
       setDiscard(true)
       return
@@ -72,7 +75,9 @@ function DirectProfileEditor({
     if (leaveFor) navigate(leaveFor)
   }
 
+  const canSave = Boolean(draft.name.trim()) && (!duplicates.length || namesake) && !organizations.blocked
   const save = async () => {
+    if (!canSave || busy) return
     setBusy(true)
     setError('')
     try {
@@ -101,6 +106,7 @@ function DirectProfileEditor({
       centered={!narrow}
       fullScreen={narrow}
       closeOnClickOutside={false}
+      closeOnEscape={!organizations.picker}
       className="sky-people-dialog"
     >
       <div className="sky-people-dialog-shell">
@@ -117,6 +123,8 @@ function DirectProfileEditor({
           <form
             id="sky-people-direct-form"
             className="sky-people-form"
+            autoComplete="off"
+            inert={busy}
             onSubmit={(event) => {
               event.preventDefault()
               void save()
@@ -125,7 +133,7 @@ function DirectProfileEditor({
             <ProfileFormFields
               type={type}
               profile={profile}
-              index={index}
+              organizations={organizations}
               draft={draft}
               notes={notes}
               more={more}
@@ -156,7 +164,7 @@ function DirectProfileEditor({
           </form>
         </div>
 
-        <footer className="sky-people-dialog-footer">
+        <footer className="sky-people-dialog-footer" data-person={type === 'person'}>
           {discard ? (
             <div className="sky-people-discard-bar">
               <span>Discard your changes?</span>
@@ -174,7 +182,7 @@ function DirectProfileEditor({
             </div>
           ) : (
             <>
-              <span />
+              {organizations.undo && <OrganizationUndo onClick={organizations.undo} disabled={busy} />}
               <div className="sky-people-dialog-footer-actions">
                 <Button onClick={close} disabled={busy}>
                   Cancel
@@ -184,7 +192,7 @@ function DirectProfileEditor({
                   form="sky-people-direct-form"
                   variant="primary"
                   loading={busy}
-                  disabled={!draft.name.trim() || (duplicates.length > 0 && !namesake) || ambiguous}
+                  disabled={!canSave}
                 >
                   {profile ? 'Save changes' : type === 'person' ? 'Add person' : 'Add org'}
                 </Button>

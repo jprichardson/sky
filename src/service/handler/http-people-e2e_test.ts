@@ -720,6 +720,7 @@ test(
         await page.getByRole('heading', { name: 'Sam Rivera', exact: true }).waitFor()
         const oldText = await page.locator('.sky-people-details').getByText('Burlington, VT, USA').count()
         await page.getByRole('button', { name: 'Edit', exact: true }).click()
+        await dialog.getByRole('button', { name: 'More details', exact: true }).click()
         await dialog.getByText('Not linked to a saved place yet.', { exact: true }).waitFor()
         await capture('location-03-old-text')
         await location.fill('Nowhere at all')
@@ -917,6 +918,205 @@ test(
             '---\nsummary: Hello\nrel: []\nfrom: Jane Doe\n---\n\n# Message\n',
             [],
           ],
+        })
+      })
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  },
+)
+
+test(
+  {
+    name: 'People organizations: change jobs, review contacts, undo and save current and past affiliations',
+    timeout: 60000,
+  },
+  async (t) => {
+    const root = await mkdtemp(path.join(tmpdir(), 'sky-job-change-'))
+    try {
+      const peopleDir = path.join(root, 'people')
+      const orgsDir = path.join(root, 'orgs')
+      await Promise.all([mkdir(peopleDir), mkdir(orgsDir)])
+      const file = path.join(peopleDir, 'Jane-Doe.md')
+      const original =
+        '---\nname: Jane Doe\ntitle: Partner\norg: Atlas Law\nemail: [jane@atlaslaw.example, jane@example.com]\nsite: https://www.atlaslaw.example/jane\n---\n\n# Jane Doe\n\nKeep these notes.\n'
+      await writeFile(file, original)
+      await writeFile(
+        path.join(orgsDir, 'Cedar-Legal.md'),
+        '---\nname: Cedar Legal\nalt: Cedar Counsel\nsite: https://www.cedar.example\n---\n',
+      )
+      await writeFile(
+        path.join(orgsDir, 'Cedar-Foundation.md'),
+        '---\nname: Cedar Foundation\nsite: https://cedarfoundation.example\n---\n',
+      )
+      const store = await MarkdownStore.build({ peopleDirs: [peopleDir], orgDirs: [orgsDir] })
+      const app = createTestHttpApp([peopleDir, orgsDir], {
+        markdownStore: store,
+        people: {
+          peopleDir,
+          orgsDir,
+          stateDir: path.join(root, '.state'),
+          draftOrganization: async ({ name }) => ({ name, sector: 'research', subcategory: 'labs', kind: 'company' }),
+        },
+      })
+      await withPeopleServer(t, app, { width: 1280, height: 960 }, async ({ base, page, errors, capture }) => {
+        const dialog = page.getByRole('dialog')
+        const button = (name: string) => dialog.getByRole('button', { name, exact: true })
+        const edit = page.getByRole('button', { name: 'Edit', exact: true })
+        const input = dialog.getByRole('combobox', { name: 'Search organizations' })
+        const names = (status: string) =>
+          dialog
+            .getByRole('group', { name: status + ' organizations', exact: true })
+            .locator('strong')
+            .allTextContents()
+        const save = button('Save changes')
+        await page.goto(base + '/people/jane-doe')
+        await edit.click()
+        await button('Change job').waitFor()
+        await dialog.getByText('Creates an organization when you save').waitFor()
+        await capture('job-01-edit')
+        await button('Change job').click()
+        await input.waitFor()
+        assert({
+          given: 'a new search on an existing person',
+          should: 'show no suggestions until typing, block saving midway and name the task in the title',
+          actual: [
+            await page.getByRole('option').count(),
+            await input.getAttribute('list'),
+            await save.isDisabled(),
+            await page.title(),
+          ],
+          expected: [0, null, true, 'sky · Change job for Jane Doe'],
+        })
+        await input.fill('Not selected')
+        await input.press('Tab')
+        await button('Cancel search').click()
+        await button('Change job').click()
+        await input.fill('Ced')
+        await page.getByRole('option', { name: /Cedar Legal/ }).waitFor()
+        await capture('job-02-search')
+        await input.press('Escape')
+        await button('Change job').click()
+        await input.fill('Cedar Counsel')
+        await page.getByRole('option', { name: /Cedar Legal/ }).waitFor()
+        await input.press('Enter')
+        await button('Review').waitFor()
+        await capture('job-03-review')
+        assert({
+          given: 'a keyboard choice by alias after cancelling two searches',
+          should: 'move the old organization in the draft with no changes to the notebook yet',
+          actual: [
+            await names('Current'),
+            await names('Past'),
+            await page.title(),
+            await readFile(file, 'utf8'),
+            store.orgs.size,
+          ],
+          expected: [['Cedar Legal'], ['Atlas Law'], 'sky · Edit Jane Doe', original, 2],
+        })
+        await button('Review').click()
+        await dialog.getByText('jane@atlaslaw.example', { exact: true }).waitFor()
+        await dialog.getByText('https://www.atlaslaw.example/jane', { exact: true }).waitFor()
+        await capture('job-03b-contact-fields')
+        const email = dialog.getByRole('combobox', { name: 'Email', exact: true })
+        await email.fill('jane@cedar.example')
+        await email.press('Enter')
+        await button('Undo').click()
+        assert({
+          given: 'an undo during contact review',
+          should: 'close the review and leave the new email in the draft',
+          actual: [
+            await dialog.getByText('jane@atlaslaw.example', { exact: true }).count(),
+            await dialog.getByText('jane@cedar.example', { exact: true }).count(),
+          ],
+          expected: [0, 1],
+        })
+        await button('Move to past').click()
+        await button('Review').click()
+        await button('Keep details').click()
+        await button('Make current').click()
+        assert({
+          given: 'undo and the two one-way moves',
+          should: 'keep contact edits and return to a single current organization',
+          actual: [
+            await names('Current'),
+            await names('Past'),
+            await dialog.getByText('jane@cedar.example', { exact: true }).count(),
+          ],
+          expected: [['Atlas Law'], [], 1],
+        })
+        await page.setViewportSize({ width: 390, height: 844 })
+        await button('Change job').click()
+        await input.fill('ced')
+        await page.getByRole('option', { name: /Cedar Legal/ }).waitFor()
+        await capture('job-04-phone-search')
+        await page.getByRole('option', { name: /Cedar Legal/ }).click()
+        await button('Add current organization').click()
+        await input.fill('Example Council')
+        await page.getByRole('option', { name: 'Create “Example Council”' }).click()
+        await capture('job-05-phone')
+        const overflow = await dialog
+          .locator('.sky-people-dialog-body')
+          .evaluate((el) => el.scrollWidth > el.clientWidth)
+        const countBeforeSave = store.orgs.size
+        await save.click()
+        await dialog.waitFor({ state: 'hidden' })
+        await page.reload()
+        await edit.click()
+        await button('Add past organization').waitFor()
+        const body = await readFile(file, 'utf8')
+        assert({
+          given: 'a phone save with a second affiliation and new work email followed by reload',
+          should:
+            'file the two unlinked organizations, migrate the legacy employer and keep previous email addresses and notes',
+          actual: [
+            overflow,
+            countBeforeSave,
+            store.orgs.size,
+            await names('Current'),
+            await names('Past'),
+            body.includes('\norg: '),
+            body.includes('jane@atlaslaw.example'),
+            body.includes('jane@example.com'),
+            body.includes('jane@cedar.example'),
+            body.endsWith('Keep these notes.\n'),
+            errors,
+          ],
+          expected: [false, 2, 4, ['Cedar Legal', 'Example Council'], ['Atlas Law'], false, true, true, true, true, []],
+        })
+
+        await button('Cancel').click()
+        await page.goto(base + '/people')
+        await page.getByRole('button', { name: /Add person/ }).click()
+        await dialog.getByRole('button', { name: /Enter details manually/ }).click()
+        await dialog.getByRole('textbox', { name: 'Name', exact: true }).fill('Sam Rivera')
+        await capture('job-06-empty')
+        await button('Add past organization').click()
+        await input.fill('Atlas')
+        await page.getByRole('option', { name: /Atlas Law/ }).click()
+        await button('Add current organization').click()
+        await input.fill('Atlas')
+        await page.getByRole('option', { name: /Move to current/ }).click()
+        const moved = [await names('Current'), await names('Past')]
+        await button('More actions for Atlas Law').click()
+        await page.getByRole('menuitem', { name: 'Remove from profile' }).click()
+        const removed = [await names('Current'), await names('Past')]
+        await button('Undo').click()
+        await button('Undo').click()
+        await button('Add person').click()
+        await page.getByRole('heading', { name: 'Sam Rivera', exact: true }).waitFor()
+        assert({
+          given: 'a new person with only a past employer, promoted and removed before both actions were undone',
+          should: 'save the past affiliation and leave its organization record intact',
+          actual: [
+            moved,
+            removed,
+            await page.locator('.sky-people-details section li').allTextContents(),
+            await page.locator('.sky-people-inline-orgs').count(),
+            store.orgs.size,
+            errors,
+          ],
+          expected: [[['Atlas Law'], []], [[], []], ['Atlas Law'], 0, 4, []],
         })
       })
     } finally {
