@@ -4,6 +4,7 @@ import type { StreakView } from '../../../service/handler/streaks/types.ts'
 import {
   shiftStreakMonth,
   streakDayState,
+  streakLastDay,
   streakMonth,
   streakMonthDays,
   streakPeriod,
@@ -131,5 +132,18 @@ test('streak day states distinguish pending, missing, future and unscheduled dat
     should: 'fall back to the notebook month',
     actual: streakMonth('2028-13', '2028-02-28'),
     expected: '2028-02',
+  })
+})
+
+test('streakLastDay()', () => {
+  assert({
+    given: 'a streak that ended, one with no end, and one archived on its first day without being done',
+    should: 'name a last day only where there was one',
+    actual: [
+      streakLastDay(habit({ start: '2028-02-01', end: '2028-02-09' })),
+      streakLastDay(habit()),
+      streakLastDay(habit({ status: 'archived', start: '2028-02-10', end: '2028-02-09' })),
+    ],
+    expected: ['2028-02-09', null, null],
   })
 })

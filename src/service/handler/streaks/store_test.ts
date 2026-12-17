@@ -128,9 +128,9 @@ test('archive preserves history and Undo restores the original planned end', asy
     const view = (await f.store.report()).streaks[0]
     assert({
       given: 'a streak with a future planned end',
-      should: 'move it to archived and clamp the end without changing recorded completions',
+      should: 'move it to archived and bring the end forward without changing recorded completions',
       actual: [view.status, view.end, view.done, await readdir(path.join(f.root, 'streaks/active'))],
-      expected: ['archived', STREAKS_TODAY, ['2026-05-18', '2026-05-19'], []],
+      expected: ['archived', '2026-05-19', ['2026-05-18', '2026-05-19'], []],
     })
     const retry = await f.post(`/${original.name}/archive`, { revision: original.revision })
     assert({
@@ -163,6 +163,64 @@ test('archive preserves history and Undo restores the original planned end', asy
       should: 'refuse it so a new streak cannot absorb that history',
       actual: (await f.post('/create', { ...readInput, title: 'READ A CHAPTER' })).status,
       expected: 409,
+    })
+  } finally {
+    await f.dispose()
+  }
+})
+
+for (const done of [true, false]) {
+  test(`a streak archived ${done ? 'after' : 'without'} doing it that day keeps its run and leaves no missed day`, async () => {
+    const f = await streaksFixture()
+    try {
+      await f.store.create(readInput)
+      await f.day('2026-05-18', ['~~Read a chapter~~'])
+      await f.day('2026-05-19', ['~~Read a chapter~~'])
+      await f.day(STREAKS_TODAY, [done ? '~~Read a chapter~~' : 'Read a chapter'])
+      const original = (await f.store.report()).streaks[0]
+      await f.store.archive(original.name, { revision: original.revision })
+      f.setNow(new PlainDateTime({ date: '2026-05-21', time: '08:00' }))
+      const streak = (await f.store.report()).streaks[0]
+      assert({
+        given: `the next morning, after archiving it ${done ? 'done' : 'undone'}`,
+        should: done
+          ? 'count the day it was archived'
+          : 'end the day before, and not ask about the day it was archived',
+        actual: {
+          end: streak.end,
+          run: streak.current,
+          asked: (await f.store.review(new PlainDate(STREAKS_TODAY))).streaks.map((item) => [item.title, item.done]),
+        },
+        expected: done
+          ? { end: STREAKS_TODAY, run: 3, asked: [['Read a chapter', true]] }
+          : { end: '2026-05-19', run: 2, asked: [] },
+      })
+    } finally {
+      await f.dispose()
+    }
+  })
+}
+
+test('a streak archived the day it began frees its title for an earlier start', async () => {
+  const f = await streaksFixture()
+  try {
+    await f.store.create({ ...readInput, start: STREAKS_TODAY })
+    const mistake = (await f.store.report()).streaks[0]
+    await f.store.archive(mistake.name, { revision: mistake.revision })
+    const created = await f.post('/create', { ...readInput, start: '2026-05-01' })
+    const { streaks, warnings } = await f.store.report()
+    assert({
+      given: 'the same title, started on an earlier day after the first was archived undone on its first day',
+      should: 'create it, because the first one was never tracked, and raise no ambiguity warning',
+      actual: [created.status, streaks.map((streak) => [streak.name, streak.status, streak.start]), warnings],
+      expected: [
+        201,
+        [
+          ['read-a-chapter', 'archived', STREAKS_TODAY],
+          ['read-a-chapter-2', 'active', '2026-05-01'],
+        ],
+        [],
+      ],
     })
   } finally {
     await f.dispose()

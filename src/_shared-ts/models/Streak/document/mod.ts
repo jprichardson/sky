@@ -154,17 +154,22 @@ export default class StreakDocument extends Document {
   // Lifecycle
 
   /**
-   * Stamp the end of tracking. The file move to streaks/archived/{year}/ is
-   * the caller's job — status stays path-derived, like Idea.
+   * Stamp the end of tracking, on the day the streak is archived. The file
+   * move to streaks/archived/{year}/ is the caller's job — status stays
+   * path-derived, like Idea.
+   *
+   * That day counts only when it was done. Left undone, the streak ended the
+   * day before: a day its owner stopped it on must not read as missed from the
+   * next day on, which would end its run and spoil a day that kept the rest.
    *
    * When a planned end already passed, it stays — the streak factually ended
-   * then. Archiving early (before a planned end) moves the end up to now.
+   * then. Archiving early (before a planned end) moves the end up.
    */
-  archive(endAt?: PlainDate): StreakDocument {
-    const stamp = endAt ?? PlainDate.today()
-    const existing = this.end
-    const end = existing && PlainDate.compare(existing, stamp) <= 0 ? existing : stamp
-    return this.updateYaml({ end: end.ymd }).ensureUpdated() as StreakDocument
+  archive(today: PlainDate, doneToday: boolean): StreakDocument {
+    const last = doneToday ? today : today.addDays(-1)
+    const planned = this.end
+    const end = planned && PlainDate.compare(planned, last) <= 0 ? planned : last
+    return this.updateYaml({ end: end.ymd, updated: today.ymd })
   }
 
   /**

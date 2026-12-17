@@ -119,15 +119,27 @@ test('the sun counts the same streaks the day record lists', () => {
     actual: streakSun(report('2028-02-20', [ended, kept]), '2028-02-05')?.scheduled,
     expected: 2,
   })
+  // Archiving keeps the day itself only when it was done (StreakDocument.archive).
+  const archivedThatDay = {
+    done: habit('stretch', { status: 'archived', end: '2028-02-09', done: ['2028-02-05', '2028-02-09'] }),
+    undone: habit('stretch', { status: 'archived', end: '2028-02-08', done: ['2028-02-05'] }),
+  }
+  const counted = (streak: StreakView) =>
+    ['2028-02-09', '2028-02-10'].map(
+      (today) => streakSun(report(today, [streak, kept]), '2028-02-09')?.scheduled ?? 'no sun',
+    )
   assert({
-    given: 'the open day, with a streak archived that day and left undone',
-    should: 'count only the active streak, as the day record does',
-    actual: streakSun(report('2028-02-09', [ended, kept]), '2028-02-09')?.scheduled,
-    expected: 1,
+    given: 'a day on which a streak was archived, done or left undone',
+    should: 'count only the active streak that day, as the day record does, and still have its sun the next morning',
+    actual: [counted(archivedThatDay.done), counted(archivedThatDay.undone)],
+    expected: [
+      [1, 2],
+      [1, 1],
+    ],
   })
   assert({
-    given: 'the same day once it is in the past',
-    should: 'count the archived streak again, so the day is not full',
+    given: 'a past day that was a streak’s planned last day, left undone',
+    should: 'count that streak as missed, so the day is not full',
     actual: streakSun(report('2028-02-10', [ended, kept]), '2028-02-09'),
     expected: null,
   })

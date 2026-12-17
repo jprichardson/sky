@@ -373,11 +373,11 @@ test(
       await page.getByRole('menuitem', { name: 'Archive streak', exact: true }).click()
       await page.getByRole('button', { name: 'Undo', exact: true }).waitFor()
       assert({
-        given: 'archiving before a planned end',
-        should: 'move the file, stop tracking today, and record it in the corrected Professional category',
+        given: 'archiving before a planned end, without doing it today',
+        should: 'move the file, end it the day before, and record it in the corrected Professional category',
         actual: [
           (await readFile(path.join(f.dirs.streaksDir, 'archived', '2026', 'practice-piano.md'), 'utf8')).includes(
-            `end: ${TODAY.ymd}`,
+            `end: ${TODAY.addDays(-1).ymd}`,
           ),
           DayDocument.fromMarkdown(await readFile(f.todayFile, 'utf8')).lists.find(
             (list) => list.title === 'Professional Complete',

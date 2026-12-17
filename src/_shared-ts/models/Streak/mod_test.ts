@@ -148,19 +148,19 @@ test(`StreakDocument.matchesDayItem()`, () => {
 
 test(`StreakDocument.archive()`, () => {
   const s = makeStreak(['name: eat-clean', 'start: 2026-01-05'])
-  const archived = s.archive(new PlainDate('2026-06-30'))
+  const archived = s.archive(new PlainDate('2026-06-30'), true)
 
   assert({
-    given: 'an archived streak',
-    should: 'stamp end',
+    given: 'a streak archived on a day it was done',
+    should: 'end on that day',
     expected: '2026-06-30',
     actual: archived.end?.ymd,
   })
   assert({
     given: 'an archived streak',
-    should: 'stamp updated',
-    expected: true,
-    actual: Boolean(archived.yaml['updated']),
+    should: 'stamp updated with the day it was archived',
+    expected: '2026-06-30',
+    actual: s.archive(new PlainDate('2026-06-30'), false).yaml['updated'],
   })
   assert({
     given: 'the original streak',
@@ -176,7 +176,7 @@ test(`StreakDocument.archive() honors a planned end`, () => {
     given: 'archiving after a planned end already passed',
     should: 'keep the earlier factual end',
     expected: '2026-03-01',
-    actual: passed.archive(new PlainDate('2026-06-30')).end?.ymd,
+    actual: passed.archive(new PlainDate('2026-06-30'), true).end?.ymd,
   })
 
   const future = makeStreak(['name: eat-clean', 'start: 2026-01-05', 'end: 2026-12-31'])
@@ -184,7 +184,19 @@ test(`StreakDocument.archive() honors a planned end`, () => {
     given: 'archiving early, before the planned end',
     should: 'move the end up to now',
     expected: '2026-06-30',
-    actual: future.archive(new PlainDate('2026-06-30')).end?.ymd,
+    actual: future.archive(new PlainDate('2026-06-30'), true).end?.ymd,
+  })
+})
+
+test(`StreakDocument.archive() on a day the streak was not done`, () => {
+  const today = new PlainDate('2026-06-30')
+  const end = (...yaml: string[]) =>
+    makeStreak(['name: read-a-chapter', 'start: 2026-01-05', ...yaml]).archive(today, false).end?.ymd
+  assert({
+    given: 'no planned end, one that has passed, one that is today, and one still ahead',
+    should: 'end the day before, so the day it was archived never reads as missed, or keep the end that has passed',
+    actual: [end(), end('end: 2026-03-01'), end('end: 2026-06-30'), end('end: 2026-12-31')],
+    expected: ['2026-06-29', '2026-03-01', '2026-06-29', '2026-06-29'],
   })
 })
 

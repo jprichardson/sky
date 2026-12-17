@@ -512,11 +512,13 @@ export class StreaksStore {
         const dayItem = `${now.time} > streaks/${name} -> Archived | ${streak.document.title}`
         const list = `${category.category ?? 'Personal'} Complete`
         const dayAfter = insertBlock(before ?? day.toMarkdown(), list, `- ${dayItem}`)
-        const end = streak.document.end && streak.document.end.ymd < today.ymd ? streak.document.end.ymd : today.ymd
-        const after = streak.document
-          .updateYaml({ end, updated: today.ymd, ...(category.category ? { category: category.category } : {}) })
-          .toMarkdown()
-        const file = archivedStreakFile(this.paths.streaksDir, name, end)
+        const doneToday = streaksItemsFromDay(day).some(
+          (item) => streak.document.matchesDayItem(item) && DayDocument.isItemDone(item),
+        )
+        let archived = streak.document.archive(today, doneToday)
+        if (category.category) archived = archived.updateYaml({ category: category.category })
+        const after = archived.toMarkdown()
+        const file = archivedStreakFile(this.paths.streaksDir, name, archived.end?.ymd ?? today.ymd)
         await this.checked(file, true)
         await this.changed(streak.file, streak.content)
         // Publish the archive and its day record before removing the active rule.

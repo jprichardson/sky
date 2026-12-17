@@ -67,7 +67,7 @@ export default class StreaksArchiveTask extends Command {
       parseStreakCategory(args.category),
       createStreakClassifier(config.DIR_BASE),
     )
-    let archived = streak.archive(today)
+    let archived = streak.archive(today, stats.completedToday)
     if (category.category) archived = archived.updateYaml({ category: category.category })
     const archivedPath = archivedStreakFile(config.DIR_STREAKS, name, archived.end?.ymd ?? today.ymd)
 

@@ -25,6 +25,7 @@ import {
   streakDayLabels,
   streakDayState,
   streakEmptyPeriod,
+  streakLastDay,
   streakMonth,
   streakPeriod,
   streakPeriodSummary,
@@ -60,7 +61,8 @@ function StreakNarrative({ markdown, html, className = '' }: { markdown: string;
 }
 
 function habitCaption(streak: StreakView, date: string, today: string): string {
-  if (streak.status === 'archived') return streak.end ? `Ended ${streak.end}` : 'Archived'
+  const lastDay = streakLastDay(streak)
+  if (streak.status === 'archived') return lastDay ? `Ended ${lastDay}` : 'Archived'
   if (!streak.start) return 'Add a start date in the streak document'
   if (streak.start > date) return `Starts ${streak.start}`
   if (streak.end && streak.end < date) return `Ended ${streak.end}`
@@ -420,12 +422,13 @@ function StreakDetail({
 }) {
   const summary = streakPeriodSummary(streak, period.days, report.today)
   const ended = streak.status === 'archived' || !!(streak.end && streak.end < report.today)
+  const lastDay = streakLastDay(streak)
   const tracked = streakTracked(streak, new PlainDate(report.today))
   const done = streak.done.includes(report.today)
   const day = report.days.find((value) => value.date === report.today)
   const guidance = ended
-    ? streak.end
-      ? `Ended ${streak.end}`
+    ? lastDay
+      ? `Ended ${lastDay}`
       : 'Archived'
     : !streak.start
       ? 'Add a start date in the document'
@@ -628,10 +631,10 @@ function StreakDetail({
                 <dt>Started</dt>
                 <dd>{streak.start ?? 'Not set'}</dd>
               </div>
-              {streak.end && (
+              {lastDay && (
                 <div>
                   <dt>{ended ? 'Ended' : 'Ends'}</dt>
-                  <dd>{streak.end}</dd>
+                  <dd>{lastDay}</dd>
                 </div>
               )}
             </dl>
@@ -683,9 +686,10 @@ export function StreaksMain({ path, search, onNavigate }: { path: string; search
   }, [pageTitle])
   const scope: StreakScope =
     params.get('scope') === 'year' ? 'year' : params.get('scope') === 'quarter' ? 'quarter' : 'month'
+  const lastDay = selected && streakLastDay(selected)
   const month = streakMonth(
     params.get('month'),
-    selected?.end && report && selected.end < report.today ? selected.end : (report?.today ?? PlainDate.today().ymd),
+    lastDay && report && lastDay < report.today ? lastDay : (report?.today ?? PlainDate.today().ymd),
   )
   const period = useMemo(() => streakPeriod(month, scope), [month, scope])
   const visible = report?.streaks.filter((streak) => streak.status === status) ?? []

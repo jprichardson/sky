@@ -24,6 +24,7 @@ export async function streaksFixture(
   const temporary = await mkdtemp(path.join(tmpdir(), 'sky-streaks-test-'))
   const root = path.join(temporary, 'notebook')
   await mkdir(root)
+  let clock = now
   const store = new StreaksStore(
     {
       root,
@@ -32,7 +33,7 @@ export async function streaksFixture(
       stateDir: path.join(temporary, 'streaks-state'),
       dayStateDir: path.join(temporary, 'day-state'),
     },
-    async () => now,
+    async () => clock,
     classify,
   )
   const app = createStreaksRoutes({ store })
@@ -58,6 +59,10 @@ export async function streaksFixture(
       return text
     },
     readDay: (date: string) => readFile(file(date), 'utf8'),
+    /** Move the notebook's clock, as when the next day starts. */
+    setNow(next: PlainDateTime) {
+      clock = next
+    },
     dispose: () => rm(temporary, { recursive: true, force: true }),
   }
 }

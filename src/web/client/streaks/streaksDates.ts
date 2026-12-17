@@ -1,3 +1,4 @@
+import { streakNeverTracked } from '#shared/models/Streak/titleConflict.ts'
 import { PlainDate } from '#universal/dates/nbdt/mod.ts'
 import type { StreakReport, StreakView } from '../../../service/handler/streaks/types.ts'
 
@@ -77,6 +78,11 @@ export function streakTracked(streak: StreakView, date: PlainDate): boolean {
     (!streak.end || date.ymd <= streak.end) &&
     (streak.schedule === 'daily' || date.dayOfWeek <= 5)
   )
+}
+
+/** The last day to show for a streak: null when it has none, or was archived before it was ever tracked. */
+export function streakLastDay(streak: StreakView): string | null {
+  return streakNeverTracked(streak) ? null : streak.end
 }
 
 /**

@@ -1,6 +1,6 @@
 ---
 created: 2026-09-08
-updated: 2026-12-14
+updated: 2026-12-15
 ---
 
 # Streaks in the app
@@ -60,8 +60,13 @@ them, so changed bytes cause a conflict rather than an overwrite when seen
 at the final check. Paths cannot traverse outside the notebook or follow
 notebook symlinks.
 
-Archive moves the rule without changing its recorded completions, clamping
-its end to the earlier of its planned end and notebook today.
+Archive moves the rule without changing its recorded completions, and sets its end to the last day it was tracked.
+That is notebook today only when it was done today, and otherwise the day before; a planned end that came earlier stays.
+A day left undone because its owner stopped the streak that day must never read as missed:
+from the next day on it would end the streak's run and cost that day its sun.
+`StreakDocument.archive` is the one rule, for the app and the CLI.
+A streak archived on its first day without being done therefore ends the day before it starts.
+It was never tracked, so its title is free at once and the pages say "Archived" instead of naming a last day.
 The rule is filed under `streaks/archived/<year>/`, the year of that end, so the folder follows from the document.
 Rules archived before year folders sit directly under `streaks/archived/`; every loader walks the whole folder,
 so both layouts read the same and nothing moves them.

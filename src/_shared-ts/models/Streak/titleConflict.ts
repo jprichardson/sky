@@ -28,6 +28,11 @@ const titleKey = (title: unknown): string =>
     .trim()
     .toLowerCase()
 
+/** True when the end is before the start: the streak was archived on its first day without being done. */
+export function streakNeverTracked({ start, end }: Pick<StreakSpan, 'start' | 'end'>): boolean {
+  return !!start && !!end && end < start
+}
+
 /**
  * Whether two streaks would read the same day item: the same title on at
  * least one day both are tracked.
@@ -39,6 +44,7 @@ const titleKey = (title: unknown): string =>
  */
 export function streaksShareDays(a: StreakSpan, b: StreakSpan): boolean {
   if (titleKey(a.title) !== titleKey(b.title)) return false
+  if (streakNeverTracked(a) || streakNeverTracked(b)) return false
   if (!a.start || !b.start) return true
   return (!b.end || a.start <= b.end) && (!a.end || b.start <= a.end)
 }

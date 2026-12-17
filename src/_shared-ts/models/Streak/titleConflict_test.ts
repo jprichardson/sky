@@ -49,6 +49,14 @@ test('streaksShareDays()', () => {
     actual: streaksShareDays({ title: 'Eat clean', start: null, end: '2026-02-28' }, ended),
     expected: true,
   })
+  const reading = { title: 'Read a chapter', start: '2026-01-05' }
+  const neverTracked = { title: 'Read a chapter', start: '2026-02-10', end: '2026-02-09' }
+  assert({
+    given: 'a streak archived before it was ever tracked, which ends the day before it starts',
+    should: 'share no day, whichever is passed first',
+    actual: [streaksShareDays(neverTracked, reading), streaksShareDays(reading, neverTracked)],
+    expected: [false, false],
+  })
   assert({
     given: 'different titles on the same days',
     should: 'never conflict',
