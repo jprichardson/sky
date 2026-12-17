@@ -2,6 +2,7 @@ import './dayPlanning.css'
 import { ActionIcon, Button, Checkbox, Drawer, Loader, Modal, Select, TextInput } from '@mantine/core'
 import { useMediaQuery } from '@mantine/hooks'
 import { type FormEvent, useEffect, useRef, useState } from 'react'
+import { flushSync } from 'react-dom'
 import type { ClockSnapshot } from '../../../service/handler/clock/mod.ts'
 import {
   normalizeDayTime,
@@ -87,6 +88,7 @@ function PlanComposer({
   const [length, setLength] = useState('')
   const [invalidLength, setInvalidLength] = useState(false)
   const input = useRef<HTMLTextAreaElement>(null)
+  const timeBox = useRef<HTMLInputElement>(null)
   const trigger = useRef<HTMLButtonElement>(null)
   const mic = useRef<HTMLButtonElement>(null)
   const openedByMic = useRef(false)
@@ -115,9 +117,12 @@ function PlanComposer({
   useEffect(() => {
     if (!opened || !start.current) return
     let alive = true
-    // A time typed before the answer arrives stays.
+    // A time typed before the answer arrives stays, and a box somebody is in is left alone:
+    // filled under them it would be full, and drop what they type next.
     void start.current().then((now) => {
-      if (alive && now) setTime((typed) => typed || now)
+      if (!alive || !now || document.activeElement === timeBox.current) return
+      // Filled at once, so nobody can step into the box between the check and the fill.
+      flushSync(() => setTime((typed) => typed || now))
     })
     return () => {
       alive = false
@@ -229,6 +234,7 @@ function PlanComposer({
           (timed ? (
             <div className="sky-plan-time">
               <TextInput
+                ref={timeBox}
                 aria-label={kind === 'complete' ? 'Entry time' : 'To-do time'}
                 label={entry ? 'Time' : undefined}
                 placeholder="HH:MM"

@@ -323,14 +323,16 @@ test(
         await page.setViewportSize({ width: 1500, height: 900 })
         // The notebook clock, scripted: past midnight on the day under way, then on another day.
         let clockDay = DAY.ymd
-        await page.route('**/clock/_api/now', (route) =>
-          route.fulfill({
+        let clockHeld: Promise<void> | undefined
+        await page.route('**/clock/_api/now', async (route) => {
+          await clockHeld
+          await route.fulfill({
             json: {
               notebook: { date: clockDay, time: '25:10', timezone: 'America/Chicago' },
               system: { date: DAY.addDays(1).ymd, time: '01:10', timezone: 'America/Chicago' },
             },
-          }),
-        )
+          })
+        })
         await page.goto(`${origin}/${DAY.ymd}?view=record`)
         const block = page.locator('.sky-block').filter({ has: page.locator('.sky-bhead', { hasText: 'Done today' }) })
         const add = block.getByRole('button', { name: 'Add entry', exact: true })
@@ -389,10 +391,18 @@ test(
           expected: EMPTY,
         })
 
-        // Duration validation and formatted display.
+        // A slow clock answers once the person is in the time box; what they type next must stay.
+        const late = Promise.withResolvers<void>()
+        clockHeld = late.promise
+        const answered = page.waitForResponse('**/clock/_api/now')
         await add.click()
         await text.fill('Garden -> Planted the beds')
-        await time.fill('9:30')
+        await time.click()
+        late.resolve()
+        await (await answered).finished()
+        await time.pressSequentially('9:30')
+
+        // Duration validation and formatted display.
         const length = form.getByRole('textbox', { name: 'Duration' })
         await length.fill('90')
         await add.click()
@@ -403,8 +413,8 @@ test(
         await gardenRow.waitFor()
         await page.locator('.sky-plan-undo').getByRole('button', { name: 'Dismiss notification' }).click()
         assert({
-          given: 'a changed time and a length typed as 1h 30m after bare-number refusal',
-          should: 'save and show the length on the row',
+          given: 'a time typed while the clock answered, and a length typed as 1h 30m after bare-number refusal',
+          should: 'save the typed time, and show the length on the row',
           actual: {
             entries: DayDocument.fromMarkdown(await readFile(file, 'utf8')).lists.find(
               (list) => list.title === 'Professional Complete',
