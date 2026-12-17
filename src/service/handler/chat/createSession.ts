@@ -28,6 +28,7 @@ import {
   getApprovalSessionKey,
   withoutBlankStrings,
 } from '#commands/lib/chat/notebookTools.ts'
+import { createPeopleByOrgTool } from '#commands/lib/chat/peopleByOrg.ts'
 import { contextProducers } from '#commands/lib/chat/producers.ts'
 import { createReadChatTool } from '#commands/lib/chat/readChat.ts'
 import { CHAT_READING } from '#commands/lib/chat/readingDefaults.ts'
@@ -646,6 +647,10 @@ export function createChatHost(config: typeof ConfigModule, env: Record<string, 
               imageReader,
             ),
             ...createReadChatTool({ notebookDir: config.DIR_BASE, liveChats }),
+            ...createPeopleByOrgTool({
+              notebookDir: config.DIR_BASE,
+              contextTokens: hooks.researchContext?.contextTokens,
+            }),
             ...createMemoryTools({
               memoryDir: config.DIR_AI_MEMORY,
               notebookDir: config.DIR_BASE,

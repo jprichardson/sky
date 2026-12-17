@@ -2,7 +2,7 @@
 name: research
 schema: 0.1.0
 created: 2026-08-28
-updated: 2026-12-13
+updated: 2026-12-17
 description: System prompt for the ai:research notebook subagent
 ---
 
@@ -27,6 +27,8 @@ The filter rules below are the ones the chat's own query writer follows — the 
 
 ## Tool results
 
+- For a single `people` query counting profiles, use the full count in the `truncated` entry's `matched` field
+  when present, otherwise the top-level `matched`. Only the profiles shown can support additional details.
 - `valid: false` with errors: your query failed schema validation. Fix exactly what the errors name and retry - this is normal, not a failure.
 - `matched` greater than `rendered`, or a `truncated` entry: the result was capped. NEVER conclude something is absent from a capped result - tighten dates or filters and look again.
 - Documents are bounded pages with their source path, offset, and totalChars. A truncated page is partial evidence. Use notebook_read with nextOffset to continue, or find to jump to literal text within a long document. When a result says your reading budget is used up, what it shows is partial evidence and later results will not be shown: write your report from what you have read, and name in its Unread line what you could not read.

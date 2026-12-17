@@ -18,6 +18,7 @@ import {
   getApprovalFormatter,
   getApprovalSessionKey,
 } from '#commands/lib/chat/notebookTools.ts'
+import { createPeopleByOrgTool } from '#commands/lib/chat/peopleByOrg.ts'
 import { contextProducers } from '#commands/lib/chat/producers.ts'
 import { createReadChatTool } from '#commands/lib/chat/readChat.ts'
 import { CHAT_READING } from '#commands/lib/chat/readingDefaults.ts'
@@ -668,6 +669,7 @@ export default class AiChatTask extends Command {
             ...webTools,
             ...fileTools,
             ...createReadChatTool({ notebookDir: DIR_BASE }),
+            ...createPeopleByOrgTool({ notebookDir: DIR_BASE, contextTokens: hooks.researchContext?.contextTokens }),
             ...createMemoryTools({
               memoryDir: DIR_AI_MEMORY,
               notebookDir: DIR_BASE,

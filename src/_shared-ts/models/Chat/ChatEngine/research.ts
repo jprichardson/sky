@@ -12,6 +12,7 @@ const searches = new Set([
   'google_find',
   'notion_find',
   'notebook_query',
+  'people_by_org',
   'list_directory',
 ])
 const reads = new Set([
@@ -56,6 +57,7 @@ function findings(name: string, output: unknown): unknown[] {
     if (Array.isArray(row[key])) return findings(name, row[key])
   }
   if (searches.has(name)) {
+    if (name === 'people_by_org' && Array.isArray(row.people) && row.people.length) return findings(name, row.people)
     if (Array.isArray(row.files)) return findings(name, row.files)
     const id = row.url || row.threadId || row.id || row.path
     if (id) return [id]

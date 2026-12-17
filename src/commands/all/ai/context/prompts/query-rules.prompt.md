@@ -2,7 +2,7 @@
 name: query-rules
 schema: 0.2.0
 created: 2026-10-05
-updated: 2026-12-13
+updated: 2026-12-17
 description: The notebook query-writing rules shared by the chat's query writer, its evolve step, and the research agent — filters by entity, tags, past chats, text search ordering, and time
 ---
 
@@ -36,6 +36,15 @@ Use the correct filter for each entity type. Do NOT guess — only use filters t
 - Multiple people, either involved: `involvesAny: ["<name>", "<name>"]` (OR). One block with one shared `limit` — when you want balanced per-person context, use separate aliased blocks instead
 - Multiple people, all involved: `involvesAll: ["<name>", "<name>"]` (AND) — the docs shared by specific people, e.g. `messages(where: { involvesAll: ["Alice Smith", "Bob Jones"] }, limit: 10)` for their conversation with each other
 - When the question or conversation centers on a specific person, ALSO fetch their profile document: `people(where: { nameContains: "<canonical-name>" }, limit: 3) { name title org markdown path }` — use the FULL canonical name from the Active People list, never a short alias (short fragments substring-match unrelated names)
+
+**People by organization**
+- For "who used to work at Atlas" or "former employees", use
+  `people(where: { pastOrg: "Atlas" }) { name org orgs { current past } path markdown }`.
+  This checks only `orgs.past` in the profile header.
+- Use `currentOrg` for "works at" (both `org` and `orgs.current`) and `anyOrg` for "ever worked at".
+  Each matches the whole name regardless of case. A profile that lists both counts once in `anyOrg`.
+- Skip activity filters for employment history. Profile dates record edits. Body text omits the YAML header.
+  For a count alone, query one `people` root with `limit: 1`. The service reports the total before applying the limit.
 
 **People in a place** → `people(where: { locatedIn: "<place>" })`
 - For "who do I know in X", "people in X", "who lives in X": a city, state, country or neighborhood by name (`"Burlington"`, `"Vermont"`, `"Japan"`, `"Old North End"`) or a `places/...` reference
