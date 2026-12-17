@@ -8,6 +8,7 @@ import { writePlanningChanges } from './planningChanges.ts'
 import { orderPlanList } from './planOrder.ts'
 import { appendScheduledBlock, emptySchedule, scheduledBlock } from './scheduledItems.ts'
 import { taskDestination, type TaskPaths } from './taskDestination.ts'
+import { newTaskItem, type NewTask } from './taskNotes.ts'
 import withDayWrite from './withDayWrite.ts'
 import withScheduleWrite from './withScheduleWrite.ts'
 
@@ -23,7 +24,7 @@ export async function fileTaskItems(
   today: PlainDate,
   day: PlainDate,
   list: string,
-  items: string[],
+  items: NewTask[],
   links?: Map<string, Link>,
 ) {
   const destination = taskDestination(config, day, today, list)
@@ -31,7 +32,11 @@ export async function fileTaskItems(
     const before = await readOptional(destination.file)
     let after =
       before ?? (destination.filed === 'day' ? DayDocument.createFutureDay(day).toMarkdown() : emptySchedule(list))
-    for (const item of items) after = appendTaskBlock(after, day, list, `- ${item}`, destination.filed === 'schedule')
+    for (const item of items) {
+      const raw = await newTaskItem(config, destination.file, after, item)
+      const block = '- ' + raw.replaceAll('\n', '\n  ')
+      after = appendTaskBlock(after, day, list, block, destination.filed === 'schedule')
+    }
     if (links?.size) {
       const doc = DayDocument.fromMarkdown(after)
       after = doc.updateLinks(new Map([...doc.links, ...links])).toMarkdown()

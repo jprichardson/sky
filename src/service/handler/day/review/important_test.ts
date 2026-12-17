@@ -113,6 +113,8 @@ test('Most Important outcomes stay with the original task, and the review respec
       id: finished.find((entry) => entry.title === 'Send the outline')!.id,
       outcome: 'Delivered to Jane.',
     })
+    const saved = await f.readDay(REVIEW_DAY)
+    const priorities = (await buildDayView(f.dayOptions, REVIEW_DAY)).record.mostImportant
     assert({
       given: 'an open priority with a note, and an already completed priority',
       should: 'record outcomes under their own rows, reject the stale copy and mark the open priority done',
@@ -122,12 +124,23 @@ test('Most Important outcomes stay with the original task, and the review respec
         done.status,
         finishedNote.status,
         finished.map((row) => row.canCopy),
-        (await f.readDay(REVIEW_DAY)).includes(
-          '- ~~Review Atlas~~\n  Original context.\n  Outcome: Jane reviewed the draft.',
-        ),
-        (await f.readDay(REVIEW_DAY)).includes('- ~~Send the outline~~\n  Outcome: Delivered to Jane.'),
+        saved.match(/<!-- sky-item: /g)?.length,
+        saved.includes('Outcome:') || saved.includes('Original context.'),
+        priorities.map((row) => row.raw),
       ],
-      expected: [200, 409, 200, 200, [false, false], true, true],
+      expected: [
+        200,
+        409,
+        200,
+        200,
+        [false, false],
+        2,
+        false,
+        [
+          '~~Review Atlas~~\n\nOriginal context.\n\nOutcome: Jane reviewed the draft.',
+          '~~Send the outline~~\n\nOutcome: Delivered to Jane.',
+        ],
+      ],
     })
     const closed = '## Most Important\n\n- Finish the Widget outline\n  Keep this note.\n'
     await writeFile(f.file(REVIEW_DAY), closed)

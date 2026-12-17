@@ -8,11 +8,12 @@ import { type DayListKind, parseListKind } from './lib/items.ts'
 const params = {
   task: ArgOrFlag.string('The item text, as it should appear in the list', { short: 't', required: true }),
   notes: Flag.string(
-    'Context to keep beneath the task as Markdown. For tasks from a conversation, include the relevant background, ' +
+    'Context to keep with the task as Markdown. For tasks from a conversation, include the relevant background, ' +
       'people/project, why it matters, and the expected result or open question. Use only established facts; ' +
       'do not just repeat the title or refer to "what we discussed".',
     { optional: true },
   ),
+  sourceChat: Flag.string('Source conversation supplied by the chat host', { hidden: true, optional: true }),
   list: ArgOrFlag.string('Which list: todos, commitments, or reminders', {
     short: 'l',
     position: 1,
@@ -23,7 +24,7 @@ const params = {
   when: dayFlag({ short: 'w' }),
 }
 
-type Params = InferParams<typeof params>
+type Params = Omit<InferParams<typeof params>, 'sourceChat'> & { sourceChat?: string }
 
 type Result = { day: string; list: string; item: string; filed: 'day' | 'schedule' }
 
@@ -69,15 +70,9 @@ export default class DayItemsAddTask extends Command {
       item = `${normalized} > ${task}`
     }
     const list = kind === 'reminders' ? 'Reminders' : `${cat} ${kind === 'todos' ? 'Todos' : 'Commitments'}`
-    const notes = args.notes?.trim()
-    if (notes)
-      item +=
-        '\n\n' +
-        notes
-          .split(/\r?\n/)
-          .map((line) => `  ${line}`)
-          .join('\n')
-    const filed = await fileTaskItems(config, commandPlanningDate(context), when, list, [item])
+    const filed = await fileTaskItems(config, commandPlanningDate(context), when, list, [
+      { title: item, notes: args.notes, sourceChat: args.sourceChat },
+    ])
     output.log(filed === 'schedule' ? `Scheduled for ${when.ymd}: ${item}` : `Added to ${list}: ${item}`)
     return CommandResult.success({ day: when.ymd, list, item, filed })
   }

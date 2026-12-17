@@ -61,8 +61,8 @@ test('chat task tools attach trusted provenance without replacing the model cont
     actual: { calls, input },
     expected: {
       calls: [
-        { ...input, notes: `${input.notes}\n\n[Source chat](/chat/source/atlas)` },
-        { task: 'Book the room', notes: '[Source chat](/chat/source/offsite)' },
+        { ...input, sourceChat: '/chat/source/atlas' },
+        { task: 'Book the room', sourceChat: '/chat/source/offsite' },
         input,
       ],
       input,

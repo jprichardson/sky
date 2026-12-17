@@ -537,7 +537,8 @@ export default class DayDocument extends ListDocument {
     // tasks with time: HH:MM > ~~path -> task~~
     const timePattern = /^\d{2}:\d{2} > ~~[^~]+~~$/
 
-    return simplePattern.test(task) || timePattern.test(task)
+    const title = task.split(/\r?\n/, 1)[0]
+    return simplePattern.test(title) || timePattern.test(title)
   }
 
   static isItemNotDone(task: string): boolean {

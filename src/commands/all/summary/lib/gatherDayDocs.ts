@@ -1,4 +1,5 @@
 import * as path from 'node:path'
+import { type DayState, expandTaskNotes } from '#lib/nbfs/taskNotes.ts'
 import { readTextFile, walk } from '#shared/fs/mod.ts'
 import { Document } from '#shared/models/Markdown/mod.ts'
 
@@ -54,7 +55,7 @@ const KIND_ORDER: Record<DayDocKind, number> = { journal: 0, action: 1, day: 2 }
  * whose YAML fails to parse, and unreadable files are excluded too, but
  * reported in `skipped` rather than dropped silently.
  */
-export default async function gatherDayDocs(dayDirPath: string): Promise<GatherDayDocsResult> {
+export default async function gatherDayDocs(dayDirPath: string, state?: DayState): Promise<GatherDayDocsResult> {
   const filePaths: string[] = []
   try {
     for await (const entry of walk(dayDirPath, { includeDirs: false, exts: ['.md'] })) {
@@ -75,6 +76,7 @@ export default async function gatherDayDocs(dayDirPath: string): Promise<GatherD
     let content: string
     try {
       content = await readTextFile(filePath)
+      if (state && classify(relPath) === 'day') content = await expandTaskNotes(state, filePath, content)
     } catch {
       skipped.unreadable.push(relPath)
       continue

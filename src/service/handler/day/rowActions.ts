@@ -9,6 +9,7 @@ import {
   restoreReminderMetadata,
   type ReminderMetadata,
 } from '#lib/nbfs/reminderState.ts'
+import { appendTaskOutcome } from '#lib/nbfs/taskNotes.ts'
 import { atomicWrite, readOptional } from '#lib/outbox/files.ts'
 import DayDocument from '#shared/models/Day/document/mod.ts'
 import { ItemEditError, planSection, replaceEditedBlock } from './editingText.ts'
@@ -27,7 +28,7 @@ interface RowOperation {
   undone: boolean
 }
 
-/** Web row actions keep complete blocks and distinguish repeated text without adding IDs to Markdown. */
+/** Web row actions keep complete blocks and distinguish repeated text by occurrence and revision. */
 export function createRowActions(
   options: ItemRoutesOptions,
   firstStep: (raw: string, list: string, day: string, done: boolean) => Promise<void>,
@@ -146,10 +147,15 @@ export function createRowActions(
       revision: body.revision,
       occurrence: body.occurrence,
     })
-    const eol = day.content.includes('\r\n') ? '\r\n' : '\n'
-    const indent = ' '.repeat(row.block.match(/^\s*[-*+][ \t]+/)?.[0].length ?? 2)
-    const after =
-      day.content.slice(0, row.to) + eol + indent + 'Outcome: ' + body.outcome.trim() + day.content.slice(row.to)
+    if (!options.taskStateDir)
+      throw new ItemEditError('Day state is unavailable. Reconnect the notebook to save this outcome.')
+    const after = await appendTaskOutcome(
+      { DIR_BASE: options.markdownBaseDir, DIR_STATE: options.taskStateDir },
+      day.file,
+      day.content,
+      row,
+      body.outcome.trim(),
+    )
     await write(day.file, day.content, after)
     return c.json({ ok: true })
   })

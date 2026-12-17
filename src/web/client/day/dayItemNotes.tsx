@@ -4,15 +4,11 @@ import { fileHref, resolvePath } from '../explorer/explorer.tsx'
 import { RenderedHtml } from '../lib/renderedHtml.tsx'
 
 export function itemNotes(raw: string): string {
-  return raw
-    .split(/\r?\n/)
-    .slice(1)
-    .map((line) => line.replace(/^ {1,2}/, ''))
-    .join('\n')
-    .trim()
+  // The Markdown list parser has already removed the task bullet's indentation.
+  return raw.split(/\r?\n/).slice(1).join('\n').replace(/^\n+/, '').trimEnd()
 }
 
-/** Notes belong to the task's Markdown block, including after a move to another day. */
+/** The day record resolves attached notes and sources relative to the current day file. */
 export function DayItemNotes({ source, at }: { source: string; at: string }) {
   const html = useMemo(() => {
     const template = document.createElement('template')

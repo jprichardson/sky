@@ -10,6 +10,7 @@ import { Lexer, type Token, type Tokens } from 'marked'
 import gatherDayDocs from '#commands/all/summary/lib/gatherDayDocs.ts'
 import { priorityAddressKey, priorityOrderRows, priorityOrderRevision } from '#lib/nbfs/priorityOrder.ts'
 import type { ReminderExpiry } from '#lib/nbfs/reminderExpiry.ts'
+import { expandTaskNotes } from '#lib/nbfs/taskNotes.ts'
 import { readTextFile } from '#shared/fs/mod.ts'
 import AboutMeDocument from '#shared/models/AboutMe/document/mod.ts'
 import { parseMeetingEntry } from '#shared/models/Day/document/meetings.ts'
@@ -43,7 +44,7 @@ export interface DayItem {
   link: { title: string; path: string } | null
   /** The exact list heading the item lives under — the write-back address */
   list: string
-  /** The item exactly as stored, strike marks included — the write-back address */
+  /** The stored title with any resolved notes. Only its first line is part of the write-back address. */
   raw: string
   occurrence?: number
   revision?: string
@@ -133,6 +134,7 @@ export interface DayRecord {
 export interface DayRecordInput {
   day: PlainDate
   timeDir: string
+  stateDir?: string
   dayDirPath: string
   markdownBaseDir: string
   /** The owner's names, for the archival predicate; empty means nothing is archival */
@@ -171,7 +173,7 @@ function firstItemLink(tokens: Token[]): Tokens.Link | null {
 }
 
 function parseItem(raw: string, category: string | null, list: string, lexer?: Lexer): DayItem {
-  // Attached notes stay in raw for file operations; only the first line is the task label.
+  // Readers see the notes in raw. File operations address the original block by its first line and occurrence.
   const head = raw.split(/\r?\n/)[0]
   const done = DayDocument.isItemDone(head)
   const { time, minutes, text: words } = splitItemTime(head.replace(STRUCK, '$1'), list)
@@ -298,7 +300,11 @@ export async function buildDayRecord(input: DayRecordInput): Promise<DayRecord> 
   try {
     const file = path.join(input.timeDir, dayFile(input.day))
     const content = await readTextFile(file)
-    const dayDoc = DayDocument.fromMarkdown(content)
+    const dayDoc = DayDocument.fromMarkdown(
+      input.stateDir
+        ? await expandTaskNotes({ DIR_BASE: input.markdownBaseDir, DIR_STATE: input.stateDir }, file, content)
+        : content,
+    )
     const priorities = new Map(
       [...priorityOrderRows(content), ...priorityOrderRows(content, 'reminders')].map((row) => [
         priorityAddressKey(row),

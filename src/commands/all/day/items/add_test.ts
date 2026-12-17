@@ -7,15 +7,18 @@ import CommandService from '#commands/lib/core/CommandService.ts'
 import * as config from '#config'
 import { planSection } from '#lib/nbfs/listBlocks.ts'
 import { dayFile } from '#lib/nbfs/mod.ts'
+import { dayStateDir, expandTaskNotes } from '#lib/nbfs/taskNotes.ts'
 import { withLock } from '#lib/outbox/files.ts'
 import { workstreamStoragePaths } from '#lib/workstreams/storagePaths.ts'
 import { outputFile, readTextFile } from '#shared/fs/mod.ts'
 import DayDocument from '#shared/models/Day/mod.ts'
 import { assert, test } from '#test'
 import { PlainDate, ZonedDateTime } from '#universal/dates/nbdt/mod.ts'
+import DayScheduleUpdateTask from '../schedule/update.ts'
 import DayTodoAddTask from '../todo/add.ts'
 import DayItemsAddTask from './add.ts'
 import DayItemsDoneTask from './done.ts'
+import DayItemsTask from './mod.ts'
 
 const DAY = new PlainDate('2031-03-16')
 // The first date past the rolling seven days filed straight to day files.
@@ -52,29 +55,45 @@ test('day:items:add - context stays with its task on days and schedules', async 
     const task = 'Confirm the Atlas launch owner with Jane'
     const notes =
       'The launch checklist has no owner. Agree who will sign off before the demo.\n\n' +
-      '- Keep the existing launch window.\n- [Source chat](/chat/source/atlas-planning)'
+      '- Keep the existing launch window.\n  - Confirm the date.'
+    const sourceChat = '/chat/source/atlas-planning'
     for (const when of [DAY, LATER]) {
-      await new DayItemsAddTask().run({
-        args: { task, notes, list: 'todos', category: 'Professional', time: undefined, when },
+      const result = await new DayItemsAddTask().run({
+        args: { task, notes, sourceChat, list: 'todos', category: 'Professional', time: undefined, when },
         ...call(context),
       })
+      assert({
+        given: 'an add with private context',
+        should: 'return the title alone',
+        actual: result.data?.item,
+        expected: task,
+      })
     }
+    const refs: string[] = []
     for (const [destination, heading] of [
       [file, 'Professional Todos'],
       [schedule, LATER.ymd],
     ]) {
       const content = await readTextFile(destination)
       const rows = planSection(content, heading)?.rows ?? []
+      const ref = /<!-- sky-item: ([\w-]+) -->/.exec(rows[0].block)?.[1] ?? ''
+      refs.push(ref)
+      const dir = path.join(dayStateDir(context.config), 'items', ref)
+      const record = JSON.parse(await readTextFile(path.join(dir, 'item.json')))
       assert({
         given: `a task with paragraphs, a nested list and a source link in ${heading}`,
-        should: 'keep all its context in one movable task block',
-        actual: { count: rows.length, block: rows[0]?.block },
+        should: 'keep a reference in the list and separate the note body and sources in day state',
+        actual: {
+          count: rows.length,
+          block: rows[0]?.block,
+          body: await readTextFile(path.join(dir, 'notes.md')),
+          sources: record.sources,
+        },
         expected: {
           count: 1,
-          block: `- ${task}\n\n${notes
-            .split('\n')
-            .map((line) => `  ${line}`)
-            .join('\n')}`,
+          block: `- ${task}\n  <!-- sky-item: ${ref} -->`,
+          body: notes,
+          sources: [{ kind: 'chat', href: sourceChat }],
         },
       })
     }
@@ -82,14 +101,32 @@ test('day:items:add - context stays with its task on days and schedules', async 
       args: { item: 'Confirm the Atlas launch owner', list: 'todos', when: DAY },
       ...call(context),
     })
+    const read = await new DayItemsTask().run({ ...call(context), args: { when: DAY } })
+    const item = read.data?.lists.find((list) => list.title === 'Professional Todos')?.items[0]
     assert({
       given: 'the contextual task is completed',
-      should: 'strike its title and preserve the background and source link',
-      actual: planSection(await readTextFile(file), 'Professional Todos')?.rows[0]?.block,
-      expected: `- ~~${task}~~\n\n${notes
-        .split('\n')
-        .map((line) => `  ${line}`)
-        .join('\n')}`,
+      should: 'keep the same reference and read context back through day:items',
+      actual: [
+        planSection(await readTextFile(file), 'Professional Todos')?.rows[0]?.block,
+        item?.done,
+        item?.text.includes('Confirm the date.'),
+        item?.text.includes('sky-item:'),
+      ],
+      expected: [`- ~~${task}~~\n  <!-- sky-item: ${refs[0]} -->`, true, true, false],
+    })
+    await new DayScheduleUpdateTask().run({ ...call(context), args: { day: LATER } })
+    const laterFile = path.join(context.config.DIR_TIME, dayFile(LATER))
+    const later = await readTextFile(laterFile)
+    assert({
+      given: 'the schedule imports another task with the same title',
+      should: 'preserve its own reference and resolve the source on the new day',
+      actual: [
+        refs[0] !== refs[1],
+        later.includes(refs[1]),
+        later.includes(sourceChat),
+        (await expandTaskNotes(context.config, laterFile, later)).includes(sourceChat),
+      ],
+      expected: [true, true, false, true],
     })
   })
 })

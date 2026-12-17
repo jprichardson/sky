@@ -1,6 +1,6 @@
 ---
 created: 2026-09-03
-updated: 2026-12-12
+updated: 2026-12-17
 ---
 
 # The day's items, the day's rail, and the day's files
@@ -93,12 +93,14 @@ as its link, so that row edits through Details.
 
 `editing.ts` addresses the exact task heading, first line and occurrence, refusing
 stale matches. Repeated text is allowed, including identical blocks; occurrences
-distinguish individual copies without adding IDs to Markdown. A duplicate's revision
+distinguish individual copies even when neither has a note. A duplicate's revision
 also covers its matching sibling blocks so a stale occurrence cannot target another
 copy after one is changed or removed. `editingText.ts` edits or moves its entire Markdown block so
 notes and nested items travel with it; text fields retain inline Markdown and
 reference definitions stay in the file. The day label reads only the first line,
-while `raw` retains attached notes. Destination bullet markers must match to
+while `raw` includes any notes resolved from [day state](../../../../commands/all/day/docs/README.md#task-notes-in-day-state).
+Revision checks and writes use the original file block with its reference.
+Destination bullet markers must match to
 avoid accidentally splitting one Markdown list into two. Edit retries use an
 operation ID; Undo preserves unrelated later changes and refuses to overwrite
 changed task blocks. Linked workstream activities open their canonical details.

@@ -195,6 +195,10 @@ function readClock(options: DayRoutesOptions): ZonedDateTime | null {
   }
 }
 
+function taskStateDir(options: DayRoutesOptions) {
+  return options.files ? path.join(options.files.userDataDir, 'state') : options.reminders?.stateDir
+}
+
 function notebookToday(options: DayRoutesOptions): PlainDate {
   if (options.today) return options.today()
   return readClock(options)?.plainDateTime.plainDate ?? PlainDate.today()
@@ -308,6 +312,7 @@ export async function buildDayView(options: DayRoutesOptions, ymd?: string): Pro
     buildDayRecord({
       day,
       timeDir: options.timeDir,
+      stateDir: taskStateDir(options),
       dayDirPath,
       markdownBaseDir: options.markdownBaseDir,
       ownerNames: options.ownerNames ?? (await loadOwnerNames(options.aboutMePath)),
@@ -508,6 +513,7 @@ export function createDayRoutes(options: DayRoutesOptions): Hono {
     createItemRoutes({
       timeDir: options.timeDir,
       markdownBaseDir: options.markdownBaseDir,
+      taskStateDir: taskStateDir(options),
       stateDir: options.files ? path.join(options.files.userDataDir, 'day-planning') : undefined,
       reminderState: options.reminders
         ? {

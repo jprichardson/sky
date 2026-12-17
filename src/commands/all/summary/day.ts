@@ -163,7 +163,7 @@ export default class SummaryDayTask extends Command {
 
     // 1. Gather the day's documents in reading order: journals first, actions
     // chronologically, day.md last — HTML comments stripped, summary.md excluded.
-    const gathered = await gatherDayDocs(dayDirPath)
+    const gathered = await gatherDayDocs(dayDirPath, config)
     // Whole transcripts may contain later days. Only the dated messages below are activity evidence.
     const docs = gathered.docs.filter((entry) => !isActionPath('chat', entry.path))
     const { skipped } = gathered

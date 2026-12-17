@@ -3,6 +3,7 @@ import { rm } from 'node:fs/promises'
 import * as path from 'node:path'
 import CommandService from '#commands/lib/core/CommandService.ts'
 import { CommandResult } from '#commands/mod.ts'
+import { expandTaskNotes } from '#lib/nbfs/taskNotes.ts'
 import { exists, outputFile, readTextFile } from '#shared/fs/mod.ts'
 import DayDocument from '#shared/models/Day/mod.ts'
 import { dayFile, readDay, writeDay } from '#shared/nbfs/mod.ts'
@@ -258,6 +259,33 @@ for (const startDay of [false, true]) {
     })
   })
 }
+
+test('recurring task notes are filed with each occurrence and a reminder retry keeps its reference', async () => {
+  await withRecurringNotebook(async ({ context, tasks }) => {
+    const { config } = context
+    const template = '## EVERY-DAY\n- Review Atlas\n  Read the checklist.\n  - Confirm the owner.\n'
+    await outputFile(config.FILE_RECURRING_PROFESSIONAL, template)
+    await outputFile(config.FILE_REMINDERS, template)
+    await tasks.run('day:recurring:update', { day: TODAY })
+    await tasks.run('day:reminders:update', { day: TODAY })
+    const file = path.join(config.DIR_TIME, dayFile(TODAY))
+    const saved = await readTextFile(file)
+    await tasks.run('day:reminders:update', { day: TODAY })
+    const refs = saved.match(/<!-- sky-item: .*? -->/g)
+    assert({
+      given: 'a recurring to-do and reminder with matching titles and nested notes',
+      should: 'preserve two distinct references and put no note text in the day file',
+      actual: [
+        new Set(refs).size,
+        saved.includes('checklist'),
+        (await expandTaskNotes(config, file, saved)).match(/Confirm the owner/g)?.length,
+        saved === (await readTextFile(file)),
+        await readTextFile(config.FILE_REMINDERS),
+      ],
+      expected: [2, false, 2, true, template],
+    })
+  })
+})
 
 test('reminder updates preserve missing-source and no-match behavior for the selected day', async () => {
   for (const source of ['unconfigured', 'missing', 'no match']) {

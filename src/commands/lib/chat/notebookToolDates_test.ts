@@ -2,11 +2,43 @@ import { spyOn } from 'bun:test'
 import * as path from 'node:path'
 import { withDayNotebook } from '#commands/all/day/_testNotebook.ts'
 import DayItemsAddTask from '#commands/all/day/items/add.ts'
+import { expandTaskNotes } from '#lib/nbfs/taskNotes.ts'
 import { exists, readTextFile } from '#shared/fs/mod.ts'
 import DayDocument from '#shared/models/Day/mod.ts'
 import { dayFile } from '#shared/nbfs/mod.ts'
 import { assert, test } from '#test'
 import { runToolCommand } from './notebookTools.ts'
+
+test('only the chat host can supply the source of a task with no background text', async () => {
+  await withDayNotebook(async ({ context, tasks }) => {
+    const load = spyOn(tasks, 'get').mockResolvedValue(DayItemsAddTask)
+    try {
+      const result = await runToolCommand(
+        tasks,
+        { toolName: 'day_items_add', commandName: 'day:items:add' },
+        { task: 'Review Atlas', list: 'todos', when: '2031-03-16', sourceChat: '/chat/source/other' },
+        { sourceChat: '/chat/source/atlas(brief)' },
+      )
+      const file = path.join(context.config.DIR_TIME, dayFile('2031-03-16'))
+      const saved = await readTextFile(file)
+      const displayed = await expandTaskNotes(context.config, file, saved)
+      assert({
+        given: 'a source-only task and a model-supplied source',
+        should: 'store just the host link and keep the day file free of chat URLs',
+        actual: [
+          result.success,
+          saved.includes('sky-item:'),
+          saved.includes('/chat/'),
+          displayed.includes('[Source chat](/chat/source/atlas%28brief%29)'),
+          displayed.includes('/chat/source/other'),
+        ],
+        expected: [true, true, false, true, false],
+      })
+    } finally {
+      load.mockRestore()
+    }
+  })
+})
 
 test('raw tool dates create correctly dated day files and preserve the schedule boundary', async () => {
   await withDayNotebook(async ({ context, tasks }) => {

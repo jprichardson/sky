@@ -1,6 +1,6 @@
 ---
 created: 2026-09-01
-updated: 2026-12-15
+updated: 2026-12-17
 ---
 
 # Chat over HTTP — a thread, its tuning, and the story of its context
@@ -67,10 +67,10 @@ requests a fresh check, never a credential or permission grant.
 
 ### Tasks from chat
 
-`day:items:add` receives a self-contained action and context notes. The web host
-adds a trusted **Source chat** link to those notes before the command runs;
-the model does not supply its own conversation identity. The day page renders
-the attached notes, which move with the task as ordinary Markdown.
+`day:items:add` receives a self-contained action and optional context notes.
+The web host supplies the **Source chat** link separately, even when the note body is empty.
+Only the host controls the conversation identity.
+The day page resolves both from [day state](../../../../commands/all/day/docs/README.md#task-notes-in-day-state).
 
 `/chat/source/:id` opens a live conversation or its saved transcript. A small
 `source-links` index beside recovery snapshots maps thread IDs to notebook paths.

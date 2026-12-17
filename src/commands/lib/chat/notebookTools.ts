@@ -300,11 +300,9 @@ export async function runToolCommand(
   }
   if (reviewTurn) reviewAttempts.set(reviewTurn, {})
   const args = withoutBlankStrings(input)
-  if (entry.commandName === 'day:items:add' && options.sourceChat) {
-    const href = options.sourceChat.replaceAll('(', '%28').replaceAll(')', '%29')
-    args.notes = [typeof args.notes === 'string' ? args.notes.trim() : '', `[Source chat](${href})`]
-      .filter(Boolean)
-      .join('\n\n')
+  if (entry.commandName === 'day:items:add') {
+    delete args.sourceChat
+    if (options.sourceChat) args.sourceChat = options.sourceChat.replaceAll('(', '%28').replaceAll(')', '%29')
   }
   if (options.keepIn) keepWithDay(entry.commandName, args, options.keepIn)
   // A Stop from the host reaches the command through its context signal.

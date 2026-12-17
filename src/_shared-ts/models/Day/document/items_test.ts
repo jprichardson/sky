@@ -486,6 +486,8 @@ const IS_ITEM_DONE_FIXTURES: [string, boolean][] = [
   ['23:00 > ~~Go to the super market~~', true],
   ['Do my laundry', false],
   ['~~Do my laundry~~', true],
+  ['09:30 > ~~Review Atlas~~\n<!-- sky-item: 2031-03-16_083000_Review-Atlas -->', true],
+  ['Review Atlas\n~~Earlier plan~~', false],
 ]
 
 test(`${DayDocument.name}#isItemDone()`, () => {

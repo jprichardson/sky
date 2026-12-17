@@ -1,5 +1,6 @@
 import type { CommandArgs, CommandDescription, InferParams } from '#commands/mod.ts'
 import { Command, CommandResult, dayArg } from '#commands/mod.ts'
+import { expandTaskNotes, newTaskItem } from '#lib/nbfs/taskNotes.ts'
 import { readTextFile } from '#shared/fs/mod.ts'
 import { exists } from '#shared/fs/mod.ts'
 import ListDocument from '#shared/models/Markdown/ListDocument/mod.ts'
@@ -52,13 +53,17 @@ export default class DayRemindersUpdateTask extends Command {
     // Read the requested day's file.
     let dayObj = await readDay(plainDate, config.DIR_TIME)
 
-    // Get existing reminders to avoid duplicates
-    const existingReminders = dayObj.lists.find((l) => l.title === 'Reminders')?.items ?? []
+    // Compare in the template's directory so a relative link and a saved reference still match on retry.
+    const expanded = await expandTaskNotes(config, remindersFile, dayObj.toMarkdown())
+    const existingReminders =
+      ListDocument.fromMarkdown(expanded).lists.find((l) => l.title === 'Reminders')?.items ?? []
+    const comparable = (item: string) => item.replace(/\n+/, '\n')
+    const present = new Set(existingReminders.map(comparable))
 
     // Add each reminder (addReminderItem handles list creation)
     for (const item of reminderItems) {
-      if (!existingReminders.includes(item)) {
-        dayObj = dayObj.addReminderItem(item)
+      if (!present.has(comparable(item))) {
+        dayObj = dayObj.addReminderItem(await newTaskItem(config, remindersFile, remindersMarkdown, item))
       }
     }
 

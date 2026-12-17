@@ -1,6 +1,6 @@
 ---
 created: 2026-08-29
-updated: 2026-11-26
+updated: 2026-12-17
 ---
 
 # Day commands
@@ -100,9 +100,24 @@ refuses ambiguity, strike-in-place with links preserved. Design and the
 two `ListDocument` facts they lean on:
 [2026-08-30 — day:items](2026-08-30-day-items-voice-trio.md).
 
-`day:items:add` keeps `notes` as indented Markdown beneath the task. Matching
-and completion use the title, while moves preserve the complete block.
+### Task notes in day state
+
+Tasks with context carry a single indented `<!-- sky-item: 2031-03-15_093000_Review-Atlas -->` under the title.
+Tasks without context need no identifier.
+The title is still the first line, so matching and completion work as before.
+Edits, moves, schedule imports and Undo preserve the block, even when two titles are identical.
+
+`lib/nbfs/taskNotes.ts` saves the Markdown body in `notes.md` and its format, original relative path, reference
+definitions and sources in a versioned `item.json`.
+The day page, `day:items` and the daily summary resolve the note for reading and rebase links from the original file.
+Writers use the physical Markdown with the reference.
+A review outcome saves a new note for the reviewed row so a previous copy keeps its own context.
 Chat provenance follows the [chat host's source-link contract](../../../../service/handler/chat/docs/README.md#tasks-from-chat).
+
+Back up the user-data directory `state/day/<notebook>/` alongside the notebook.
+It contains durable user content in `items/<id>/`.
+The notebook key uses the first 16 hex characters of the SHA-256 of its root path.
+When moving the notebook to another path, transfer this directory to the new key too.
 
 ## Writing a day file — one writer at a time
 

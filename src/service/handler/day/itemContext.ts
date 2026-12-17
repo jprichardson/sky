@@ -26,6 +26,7 @@ export interface ItemRoutesOptions {
   dictation?: DictationNames
   markdownBaseDir: string
   stateDir?: string
+  taskStateDir?: string
   /** Reminder expiry state store, clock, and configured expireDays (outside the synced notebook). */
   reminderState?: ReminderStateHook
   today: () => PlainDate

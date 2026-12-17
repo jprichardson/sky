@@ -10,6 +10,7 @@ import { AIChatTool } from '#commands/lib/AIChatTool.ts'
 import { Command, CommandResult, dayFlag } from '#commands/mod.ts'
 import type { CommandArgs, CommandDescription, InferParams } from '#commands/mod.ts'
 import { dayFile } from '#lib/nbfs/mod.ts'
+import { expandTaskNotes } from '#lib/nbfs/taskNotes.ts'
 import { exists, readTextFile } from '#shared/fs/mod.ts'
 import DayDocument from '#shared/models/Day/mod.ts'
 import { type DayItemList, listDayItems } from './lib/items.ts'
@@ -49,7 +50,7 @@ export default class DayItemsTask extends Command {
       return CommandResult.fail(`No day file for ${when.ymd}.`)
     }
 
-    const day = DayDocument.fromMarkdown(await readTextFile(file))
+    const day = DayDocument.fromMarkdown(await expandTaskNotes(config, file, await readTextFile(file)))
     const lists = listDayItems(day)
 
     for (const list of lists) {
