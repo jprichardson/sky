@@ -8,6 +8,7 @@ import { readFile } from 'node:fs/promises'
 import * as path from 'node:path'
 import type { YogaServerInstance } from 'graphql-yoga'
 import { Hono } from 'hono'
+import type { AgentsHost } from '#lib/agents/host.ts'
 import type { CalendarSchedulerHost } from '#lib/calendarScheduler/types.ts'
 import { createDictationNames, type DictationNames } from '#lib/dictation/names.ts'
 import type { MostImportantAI } from '#lib/mostImportant/types.ts'
@@ -35,6 +36,7 @@ import { resolveContext } from '../context/mod.ts'
 import * as jsend from '../jsend.ts'
 import { createContactLookup, createScoreLookup } from '../scoring/contacts.ts'
 import type { Store } from '../store.ts'
+import { createAgentRoutes } from './agents/mod.ts'
 import type { KeepOptions } from './attachments/keep.ts'
 import { attachmentCandidates } from './attachments/mod.ts'
 import { createAttachmentRoutes } from './attachments/routes.ts'
@@ -136,6 +138,7 @@ export interface HttpHandlerOptions {
   journal?: JournalOptions
   /** The automations page's host; absent, /automations/_api is not served */
   automations?: AutomationsRoutesOptions
+  agents?: AgentsHost
   outbox?: OutboxRoutesOptions
   /** Installed extensions and their commands, for the extensions' screens; absent, /extensions/_api is not served */
   extensions?: ExtensionRoutesOptions
@@ -461,6 +464,8 @@ export function createHttpApp(options: HttpHandlerOptions): Hono {
     app.route('/calendar/_api', calendar)
     app.route('/meetings/_api', calendar)
   }
+
+  if (options.agents) app.route('/agents/_api', createAgentRoutes(options.agents))
 
   // The automations page's data: the status report. The page itself is /automations, below.
   if (automations) {
@@ -894,6 +899,7 @@ export function createHttpApp(options: HttpHandlerOptions): Hono {
 
   // /projects is every project; /projects/<id> opens one beside them.
   app.on('GET', ['/projects', '/projects/', '/projects/*'], (c) => c.html(renderAppHtml('sky · Projects')))
+  app.on('GET', ['/agents', '/agents/:key'], (c) => c.html(renderAppHtml('sky · Agents')))
   app.get('/places', (c) => c.html(renderAppHtml('sky · Places')))
   app.get('/recurring', (c) => c.html(renderAppHtml('sky · Recurring')))
   app.get('/places/*', (c) =>

@@ -1,0 +1,47 @@
+.sky-agent-portrait {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+  aspect-ratio: 1;
+  container-type: inline-size;
+  overflow: hidden;
+  border-radius: 50%;
+  vertical-align: middle;
+}
+.sky-agent-portrait .sky-agent-portrait-initials {
+  padding-bottom: max(8px, 14cqw);
+  font-size: 34cqw;
+  font-weight: 600;
+}
+.sky-agent-portrait-badge {
+  position: absolute;
+  left: 50%;
+  bottom: max(2px, 4.25cqw);
+  transform: translateX(-50%);
+  pointer-events: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: max(18px, 13cqw + 11px);
+  height: max(11px, 8.4cqw + 5px);
+  border-radius: 999px;
+  background: rgb(242 248 255 / 91%);
+  color: #254c74;
+  box-shadow:
+    0 1px 4px #142d4b2b,
+    inset 0 0 0 0.6px #ffffffae;
+  backdrop-filter: blur(5px);
+  font-size: max(9px, 5cqw + 4px);
+  font-weight: 675;
+  line-height: 1;
+  letter-spacing: 0.055em;
+  text-indent: 0.055em;
+}
+@container (max-width: 34px) {
+  .sky-agent-portrait-badge {
+    bottom: 1px;
+    min-width: 12px;
+    height: 8px;
+    font-size: 6.5px;
+  }
+}

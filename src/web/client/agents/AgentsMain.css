@@ -1,0 +1,276 @@
+.sky-agents {
+  padding: 18px 48px 60px;
+  scrollbar-gutter: stable;
+  overflow-wrap: anywhere;
+}
+.sky-agents-inner {
+  max-width: 1000px;
+  margin: auto;
+}
+.sky-agents h1,
+.sky-agents h2,
+.sky-agents h3,
+.sky-agents p {
+  margin: 0;
+}
+.sky-agents h1 {
+  font-size: 34px;
+  letter-spacing: -0.035em;
+  line-height: 1.25;
+}
+.sky-agents h2 {
+  font-size: 21px;
+  letter-spacing: -0.02em;
+}
+.sky-agents h3 {
+  font-size: 17px;
+  color: var(--sky-text-2);
+}
+.sky-agents p {
+  font-size: 17px;
+  line-height: 1.55;
+  color: var(--sky-text-2);
+}
+.sky-agent-title,
+.sky-agent-actions,
+.sky-agent-buttons,
+.sky-agent-row,
+.sky-agent-state,
+.sky-agent-role {
+  display: flex;
+  gap: 14px;
+  align-items: center;
+}
+.sky-agent-title {
+  gap: 20px;
+  flex-wrap: wrap;
+  margin: 14px 0 32px;
+}
+.sky-agent-title > div:first-of-type {
+  min-width: 0;
+  flex: 1;
+}
+.sky-agent-buttons {
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-top: 20px;
+}
+.sky-agent-title .sky-agent-buttons {
+  flex: none;
+  margin: 0;
+}
+.sky-agent-title > button {
+  margin-left: auto;
+}
+.sky-agent-title p,
+.sky-agent-role {
+  margin-top: 5px;
+  font-size: 17px;
+  color: var(--sky-text-2);
+}
+.sky-agent-role {
+  flex-wrap: wrap;
+  gap: 4px 17px;
+}
+.sky-agent-row,
+.sky-agent-back {
+  font: inherit;
+  cursor: pointer;
+  background: none;
+  border: 0;
+  text-align: left;
+  color: var(--sky-text);
+  padding: 0;
+}
+.sky-agent-back {
+  font-size: 16px;
+  color: var(--sky-accent);
+  margin-bottom: 12px;
+}
+.sky-agent-row {
+  width: 100%;
+  gap: 20px;
+  padding: 22px 0;
+  border-top: 1px solid var(--sky-border-soft);
+}
+.sky-agent-row strong {
+  font-size: 20px;
+  font-weight: 600;
+}
+.sky-agent-row small {
+  display: block;
+  color: var(--sky-text-2);
+  font-size: 16px;
+}
+.sky-agent-row > span:last-child {
+  color: var(--sky-dim);
+  font-size: 24px;
+}
+.sky-agent-row:hover strong,
+.sky-agent-back:hover {
+  color: var(--sky-accent);
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+.sky-agent-row .sky-agent-state {
+  margin-left: auto;
+}
+.sky-agent-state {
+  font-size: 15px;
+  gap: 8px;
+  color: var(--sky-text-2);
+  flex: none;
+}
+.sky-agent-state i {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--sky-dim);
+}
+.sky-agent-state[data-status='running'] i {
+  background: var(--mantine-color-teal-6);
+}
+.sky-agent-state:is([data-status='failed'], [data-status='degraded']) i {
+  background: var(--mantine-color-orange-6);
+}
+.sky-agent-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 16px;
+  padding: 6vh 0;
+}
+.sky-agent-empty p {
+  max-width: 460px;
+  margin-bottom: 9px;
+}
+.sky-agent-empty h2 {
+  font-size: 25px;
+}
+.sky-agent-info {
+  padding: 20px 24px;
+  background: var(--sky-side);
+  border: 1px solid var(--sky-border-soft);
+  border-radius: var(--sky-card-radius);
+  margin: 20px 0;
+}
+.sky-agent-info h2 {
+  font-size: 18px;
+}
+.sky-agent-info p,
+.sky-agent-brief > p {
+  margin-top: 6px;
+  font-size: 16px;
+}
+.sky-agent-info p:last-child {
+  font-size: 15px;
+}
+.sky-agent-brief {
+  margin-top: 36px;
+  max-width: 780px;
+}
+.sky-agent-brief a {
+  color: var(--sky-accent);
+  text-underline-offset: 3px;
+}
+.sky-agent-brief section {
+  border-top: 1px solid var(--sky-border-soft);
+  margin-top: 22px;
+  padding-top: 22px;
+}
+.sky-agent-brief section p {
+  margin: 9px 0;
+  font-size: 18px;
+  color: var(--sky-text);
+}
+.sky-agent-actions {
+  margin-top: 24px;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  color: var(--sky-text-2);
+  font-size: 16px;
+}
+.sky-agent-fields {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 18px;
+}
+.sky-agent-fields label {
+  font-size: 17px;
+  font-weight: 600;
+  margin-bottom: 5px;
+}
+.sky-agent-input {
+  margin-top: 24px;
+}
+.sky-agent-input h2 {
+  font-size: 18px;
+}
+.sky-agent-input .sky-journal-writer {
+  margin: 9px 0 0;
+}
+.sky-agent-input .sky-journal-editor-tools {
+  justify-content: start;
+  gap: 2px;
+}
+.sky-agent-input .sky-journal-writer .sky-wysiwyg {
+  min-height: 84px;
+  padding: 14px 20px;
+  font-size: 17px;
+  line-height: 1.55;
+}
+.sky-agents [role='alert'] {
+  color: var(--mantine-color-error);
+  margin: 12px 0;
+  font-size: 16px;
+}
+@media (max-width: 900px) {
+  .sky-agents {
+    padding: 16px 24px 48px;
+  }
+}
+@media (max-width: 620px) {
+  .sky-agents {
+    padding-inline: 18px;
+  }
+  .sky-agents h1 {
+    font-size: 28px;
+  }
+  .sky-agent-title {
+    margin: 8px 0 24px;
+    gap: 14px;
+  }
+  .sky-agent-title .sky-agent-buttons {
+    width: 100%;
+    margin-top: 6px;
+  }
+  .sky-agent-title .sky-agent-portrait {
+    max-width: 58px;
+  }
+  .sky-agent-row {
+    gap: 12px;
+  }
+  .sky-agent-row .sky-agent-portrait {
+    max-width: 40px;
+  }
+  .sky-agent-row strong {
+    font-size: 18px;
+  }
+  .sky-agent-row small,
+  .sky-agent-state {
+    font-size: 14px;
+  }
+  .sky-agent-info {
+    padding: 16px 18px;
+  }
+  .sky-agent-fields {
+    grid-template-columns: 1fr;
+  }
+  .sky-agent-actions button {
+    width: 100%;
+  }
+  .sky-agent-input .sky-journal-writer .sky-wysiwyg {
+    padding: 12px 15px;
+  }
+}

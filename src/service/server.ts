@@ -32,6 +32,7 @@ import * as path from 'node:path'
 import { serve } from '@hono/node-server'
 import type { ServerType } from '@hono/node-server'
 import { DIR_USER_DATA } from '#config'
+import type { AgentsHost } from '#lib/agents/host.ts'
 import type { CalendarSchedulerHost } from '#lib/calendarScheduler/types.ts'
 import type { Tailnet } from '#lib/tailscale/identity.ts'
 import { beginEvent, logger } from '#shared/log.ts'
@@ -105,6 +106,7 @@ export interface ServerOptions {
   meetings?: CalendarSchedulerHost
   /** The automations page's host; absent, /automations/_api is not served */
   automations?: AutomationsRoutesOptions
+  agents?: AgentsHost
   outbox?: OutboxRoutesOptions
   extensions?: ExtensionRoutesOptions
   people?: PeopleOptions
@@ -306,6 +308,7 @@ export function createServer(options: ServerOptions): Server {
       extensions: options.extensions,
       people: options.people,
       places: options.places,
+      agents: options.agents,
       workstreams: options.workstreams,
       dayReview: options.dayReview,
       tracking: options.tracking,

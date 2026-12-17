@@ -1,4 +1,11 @@
 const icons = {
+  agents: (
+    <>
+      <rect x="3" y="6.5" width="16" height="14" rx="2.5" />
+      <path d="M6 6.5v-1A2.5 2.5 0 0 1 8.5 3H19a2 2 0 0 1 2 2v12M6.5 17c.6-3.4 6.4-3.4 7 0M15 11h1.5M15 14h1.5" />
+      <circle cx="10" cy="11" r="2" />
+    </>
+  ),
   projects: (
     <>
       <rect x="2.5" y="7" width="19" height="14" rx="2.5" />

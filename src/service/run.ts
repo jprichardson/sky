@@ -5,6 +5,7 @@ import { sweepTotals, syncGmailFollowAccounts } from '#commands/all/google/email
 import { slackConnection } from '#commands/all/slack/lib/agentSlack.ts'
 import CommandContext from '#commands/lib/core/CommandContext.ts'
 import CommandService from '#commands/lib/core/CommandService.ts'
+import { createAgentsHost } from '#lib/agents/host.ts'
 import { automationPassInput, createAutomationProcess } from '#lib/automations/process.ts'
 import type { BeeperNotice } from '#lib/beeper/mod.ts'
 import { runAutoClosePass, runAutoRefreshPass, type RecoveryAttempt } from '#lib/dayRecovery/mod.ts'
@@ -221,6 +222,7 @@ const server = createServer({
   })(),
   clock: createClockHost(config, env.toObject()),
   meetings: createMeetingsHost(config, () => server.markdownStore, store),
+  agents: createAgentsHost(config),
   automations: createAutomationsHost(config, env.toObject()),
   outbox: createOutboxHost(config, env.toObject()),
   extensions: createExtensionsHost(config, env.toObject(), () => reload.request('extensions reloaded')),

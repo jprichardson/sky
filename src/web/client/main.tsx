@@ -5,6 +5,7 @@ import { Fragment, type MouseEvent, useCallback, useEffect, useRef, useState } f
 import { createRoot } from 'react-dom/client'
 import { isAttachmentNote } from '#commands/all/notes/lib/documentInput.ts'
 import { PlainDate } from '#universal/dates/nbdt/mod.ts'
+import { AgentsMain } from './agents/AgentsMain.tsx'
 import { type Kept, undoKeep } from './attachments/files.tsx'
 import {
   AutomationDetail,
@@ -222,6 +223,7 @@ function Canvas() {
   // /workstreams/<id>, so that address opens the same page.
   const projectsPath = ['/projects', '/workstreams'].find((root) => path === root || path.startsWith(`${root}/`))
   const isProjects = projectsPath !== undefined
+  const isAgents = path === '/agents' || path.startsWith('/agents/')
   const projectId = (projectsPath && decodeURIComponent(path.slice(projectsPath.length + 1))) || null
   useEffect(() => {
     if (projectsPath === '/workstreams') go(`/projects${path.slice(projectsPath.length)}${search}`, true)
@@ -342,6 +344,7 @@ function Canvas() {
     !peopleRoute &&
     placesRoute === null &&
     !isProjects &&
+    !isAgents &&
     !isRecurring &&
     !isMade &&
     extensionPage === null &&
@@ -391,6 +394,7 @@ function Canvas() {
       isResponseScore ||
       isWhiteboard ||
       isProjects ||
+      isAgents ||
       importId ||
       explorerFile !== null
     )
@@ -430,6 +434,7 @@ function Canvas() {
     isTracking,
     isWhiteboard,
     isProjects,
+    isAgents,
     importId,
     explorerFile,
     onDayPage,
@@ -728,6 +733,16 @@ function Canvas() {
                 <SidebarIcon name="projects" />
                 <span>Projects</span>
               </button>
+              <button
+                type="button"
+                className="sky-thread sky-side-primary"
+                data-active={isAgents}
+                aria-current={isAgents ? 'page' : undefined}
+                onClick={() => navigate('/agents')}
+              >
+                <SidebarIcon name="agents" />
+                <span>Agents</span>
+              </button>
             </>
           )}
         </div>
@@ -816,6 +831,8 @@ function Canvas() {
           <ResponseScoreMain navigate={navigate} />
         ) : isWhiteboard ? (
           <WhiteboardMain search={search} navigate={navigate} />
+        ) : isAgents ? (
+          <AgentsMain key={path} page={path.slice('/agents/'.length)} navigate={navigate} />
         ) : isProjects ? (
           <WorkstreamsMain id={projectId} navigate={navigate} />
         ) : isNewAutomation ? (
