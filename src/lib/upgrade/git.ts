@@ -58,12 +58,16 @@ export interface Revision {
   sha: string
   version: string
   date: string
+  committedAt: number
 }
 
 export async function revision(dir: string, ref: string): Promise<Revision | null> {
-  const result = await git(dir, ['log', '-1', '--format=%H%x09%h%x09%cs', ref, '--'])
-  const [sha, version, date] = result.stdout.trim().split('\t')
-  return result.success && isCommit(sha) && version && date ? { sha, version, date } : null
+  const result = await git(dir, ['log', '-1', '--format=%H%x09%h%x09%cs%x09%ct', ref, '--'])
+  const [sha, version, date, seconds] = result.stdout.trim().split('\t')
+  const committedAt = Number(seconds) * 1000
+  return result.success && isCommit(sha) && version && date && Number.isSafeInteger(committedAt)
+    ? { sha, version, date, committedAt }
+    : null
 }
 
 export async function remoteHead(dir: string, signal?: AbortSignal): Promise<string> {
