@@ -115,9 +115,15 @@ A review outcome saves a new note for the reviewed row so a previous copy keeps 
 Chat provenance follows the [chat host's source-link contract](../../../../service/handler/chat/docs/README.md#tasks-from-chat).
 
 Back up the user-data directory `state/day/<notebook>/` alongside the notebook.
-It contains durable user content in `items/<id>/`.
+It contains durable user content in `items/<id>/` and original files in `backups/<content hash>/`.
 The notebook key uses the first 16 hex characters of the SHA-256 of its root path.
 When moving the notebook to another path, transfer this directory to the new key too.
+
+`sky day:items:migrate-notes` previews existing inline notes in day plans and dated schedules.
+Add `--execute` to migrate them.
+Sky verifies a copy of the original file and each saved note before replacing the inline text.
+The command skips existing references, reports ambiguous continuations for review and can resume after interruption.
+To recover a file, compare its saved original with the current file before restoring it so later edits survive.
 
 ## Writing a day file — one writer at a time
 
