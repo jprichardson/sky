@@ -39,6 +39,55 @@ test('Slack mentions resolve by participant without rewriting the draft or looki
   })
 })
 
+test('Slack consumes complete names per occurrence before grouping repeated mentions', async () => {
+  const other = extractUserProfile({ id: 'U0JANE0002', real_name: 'Jane Doe-Smith', name: 'jsmith' })!
+  const prose = '**@Jane Doe** and @Jane Doe-Smith, ask @Alex Lane.\r\n\r\n@Jane Doe, thanks. @Jane replied.'
+  const mentions = await reviewSlackMentions(prose, credentials, target, {
+    profiles: [other, jane, alex],
+    complete: true,
+  })
+  assert({
+    given: 'two people with the same first name, a repeated full name, a nickname and an ambiguous first name',
+    should: 'use the full name to distinguish them and leave the bare first name open',
+    actual: mentions?.map(({ token, offsets, selected }) => [
+      token,
+      offsets.length,
+      selected && selected !== 'text' && selected.id,
+    ]),
+    expected: [
+      ['@Jane Doe', 2, jane.id],
+      ['@Jane Doe-Smith', 1, other.id],
+      ['@Alex Lane', 1, alex.id],
+      ['@Jane', 1, undefined],
+    ],
+  })
+  mentions!.at(-1)!.selected = 'text'
+  const expected = '<@U0JANE0001> and <@U0JANE0002>, ask <@U0ALEX0001>.\n\n<@U0JANE0001>, thanks. @Jane replied.'
+  assert({
+    given: 'the same reviewed message for a draft and a send',
+    should: 'replace each whole name exactly once and preserve punctuation and plain text',
+    actual: [slackComposerText(prose, mentions), slackComposerText(prose, mentions, 'send')],
+    expected: [expected, expected],
+  })
+})
+
+test('Slack only extends mentions through verified name words within the same prose', async () => {
+  const profile = extractUserProfile({
+    id: 'U0OTHER001',
+    real_name: 'Casey de Silva',
+    profile: { display_name: 'Casey O’Neil' },
+  })!
+  const text = '@Casey de Silva, ask @Casey O’Neil! @Jane Does this work? @Jane\nDoe. @Jane `Doe`. @j.doe Doe.'
+  const mentions = await reviewSlackMentions(text, credentials, target, { profiles: [profile, jane], complete: true })
+  assert({
+    given: 'a compound surname, a display name, a longer word, a newline, code and a handle',
+    should: 'keep unrelated words and syntax intact',
+    actual: slackComposerText(text, mentions, 'send'),
+    expected:
+      '<@U0OTHER001>, ask <@U0OTHER001>! <@U0JANE0001> Does this work? <@U0JANE0001>\nDoe. <@U0JANE0001> `Doe`. <@U0JANE0001> Doe.',
+  })
+})
+
 test('Slack never assumes a name is unique when profile data is incomplete', async () => {
   const other = extractUserProfile({ id: 'U0ALEX0002', real_name: 'Alex Vale', name: 'alex' })!
   const ambiguous = await reviewSlackMentions('@Alex', credentials, target, { profiles: [alex, other], complete: true })
@@ -107,7 +156,7 @@ test('Slack channel mentions need an identified profile for every participant', 
     if (method === '/api/conversations.members')
       return Response.json({ ok: true, members: [target.senderId, alex.id, jane.id] })
     if (method === '/api/users.info') {
-      const id = (init?.body as URLSearchParams).get('user')
+      const id = (init!.body as URLSearchParams).get('user')
       const user =
         id === alex.id ? { id, real_name: alex.name } : { id: missing ? undefined : id, real_name: jane.name }
       return Response.json({ ok: true, user })
@@ -149,7 +198,8 @@ test('Slack directory fallback only suggests people in a review', async () => {
     throw new Error('Unexpected call')
   }) as typeof fetch)
   try {
-    const mentions = await reviewSlackMentions('@Jane', credentials, target, undefined)
+    const text = '@Jane Doe, please check.'
+    const mentions = await reviewSlackMentions(text, credentials, target, undefined)
     assert({
       given: 'a paginated channel and a single active workspace match',
       should: 'offer the result without implicitly mentioning anyone',
@@ -159,6 +209,15 @@ test('Slack directory fallback only suggests people in a review', async () => {
         [{ id: jane.id, name: jane.name, handle: '@j.doe' }],
         ['/api/conversations.members', '/api/auth.test', '/api/users.list'],
       ],
+    })
+    mentions![0]!.selected = mentions![0]!.candidates[0]
+    const composed = slackComposerText(text, mentions, 'send')
+    mentions![0]!.selected = 'text'
+    assert({
+      given: 'a name found in the directory and an explicit choice',
+      should: 'replace the full name or keep the entire original spelling',
+      actual: [composed, slackComposerText(text, mentions, 'send')],
+      expected: ['<@U0JANE0001>, please check.', text],
     })
   } finally {
     requests.mockRestore()

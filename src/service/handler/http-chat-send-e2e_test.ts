@@ -1171,7 +1171,8 @@ test(
 test(
   { name: 'Ghostwriter lets the owner review Slack mentions for sends and private drafts', timeout: 45000 },
   async (t) => {
-    const text = '**Launch plan**\n\n@Alex, please review the copy.\n\n@Pat, could you check with @Alex before Friday?'
+    const text =
+      '**Launch plan**\n\n@Alex Lane, please review the copy.\n\n@Pat, could you check with @Alex Lane before Friday?'
     const alex = { id: 'U0ALEX0001', name: 'Alexander Lane', handle: '@lane' }
     const pat = { id: 'U0PAT00001', name: 'Pat Doe', handle: '@pat.d' }
     const other = { id: 'U0PAT00002', name: 'Pat Roe', handle: '@pat.r' }
@@ -1208,7 +1209,7 @@ test(
             text,
             mentions: [
               {
-                token: '@Alex',
+                token: '@Alex Lane',
                 offsets: [text.indexOf('@Alex'), text.lastIndexOf('@Alex')],
                 selected: alex,
                 candidates: [alex],
@@ -1240,8 +1241,13 @@ test(
         assert({
           given: 'two occurrences of a known person and an ambiguous first name',
           should: 'show both verified names inline and stop before sending',
-          actual: [await dialog.getByText('@Alexander Lane').count(), await send.isDisabled(), actions.length],
-          expected: [2, true, 1],
+          actual: [
+            await dialog.getByText('@Alexander Lane').count(),
+            (await dialog.innerText()).includes('Lane Lane'),
+            await send.isDisabled(),
+            actions.length,
+          ],
+          expected: [2, false, true, 1],
         })
         await missing.click()
         const choose = page.getByRole('menuitem', { name: /Pat Roe/ })

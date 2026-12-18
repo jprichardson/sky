@@ -59,17 +59,68 @@ function normalize(value: string) {
   return value.trim().replace(/^@/, '').normalize('NFKC').toLowerCase()
 }
 
+function matchesFirstName(needle: string, first: string) {
+  return first === needle || (needle.length >= 3 && /^\p{L}+$/u.test(needle) && first.startsWith(needle))
+}
+
 function matchesName(needle: string, profile: ResolvedUserProfile) {
   return profile.aliases.some((alias) => {
     const name = normalize(alias)
     if (name === needle) return true
     // Short first names can stand for longer ones, but never guess from part of a username.
     const first = name.split(/\s+/)[0]!
-    return (
-      name !== normalize(profile.handle ?? '') &&
-      (first === needle || (needle.length >= 3 && /^\p{L}+$/u.test(needle) && first.startsWith(needle)))
-    )
+    return name !== normalize(profile.handle ?? '') && matchesFirstName(needle, first)
   })
+}
+
+// A first name can occur alone and with different surnames in the same message. Only consume
+// following words that complete a profile name, never an arbitrary word or the start of a longer name.
+function fullNames(text: string, mention: SlackMention, profiles: Map<string, ResolvedUserProfile>, complete: boolean) {
+  const { token, candidates } = mention
+  if (token.startsWith('<') || userId.test(token.slice(1))) return [mention]
+  const first = normalize(token)
+  const names = candidates.flatMap((candidate) => {
+    const aliases = profiles.get(candidate.id)?.aliases ?? [candidate.name]
+    return aliases.flatMap((alias) => {
+      const [given, ...rest] = normalize(alias).split(/\s+/)
+      return rest.length && matchesFirstName(first, given!) ? [{ candidate, rest }] : []
+    })
+  })
+  if (!names.length) return [mention]
+
+  const groups = new Map<string, SlackMention>()
+  for (const offset of mention.offsets) {
+    let longest = token
+    const matches = new Set<MentionPerson>()
+    for (const { candidate, rest } of names) {
+      let end = offset + token.length
+      const matched = rest.every((word) => {
+        const next = /^[ \t]+([\p{L}\p{M}\p{N}_'’-]+)(?![\p{L}\p{M}\p{N}_'’@/-]|\.[\p{L}\p{N}])/u.exec(text.slice(end))
+        if (!next || normalize(next[1]!) !== word) return false
+        end += next[0].length
+        return true
+      })
+      if (!matched || end < offset + longest.length) continue
+      if (end > offset + longest.length) matches.clear()
+      longest = text.slice(offset, end)
+      matches.add(candidate)
+    }
+    let group = groups.get(longest)
+    if (!group) {
+      const [unique] = matches
+      group = matches.size
+        ? {
+            token: longest,
+            offsets: [],
+            candidates: [...matches, ...candidates.filter((candidate) => !matches.has(candidate))],
+            selected: complete && matches.size === 1 && profiles.has(unique!.id) ? unique : undefined,
+          }
+        : { ...mention, offsets: [] }
+      groups.set(longest, group)
+    }
+    group.offsets.push(offset)
+  }
+  return [...groups.values()]
 }
 
 function person({ id, name, handle }: ResolvedUserProfile): MentionPerson {
@@ -150,7 +201,10 @@ export async function reviewSlackMentions(
     }
     mention.candidates = candidates
   }
+  const participantsById = new Map(people.map((profile) => [profile.id, profile]))
   return mentions
+    .flatMap((mention) => fullNames(text, mention, participantsById, complete))
+    .sort((a, b) => a.offsets[0]! - b.offsets[0]!)
 }
 
 export function requireSlackMentions(mentions?: SlackMention[]) {
