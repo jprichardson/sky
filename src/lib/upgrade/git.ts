@@ -70,10 +70,12 @@ export async function revision(dir: string, ref: string): Promise<Revision | nul
     : null
 }
 
+export class RemoteHeadError extends Error {}
+
 export async function remoteHead(dir: string, signal?: AbortSignal): Promise<string> {
   const result = await git(dir, ['ls-remote', '--exit-code', 'origin', 'refs/heads/main'], 15_000, signal)
   const sha = /^([a-f0-9]{40})\s+refs\/heads\/main$/.exec(result.stdout.trim())?.[1]
-  if (!result.success || !sha) throw new Error('Could not reach origin/main. Check Git access and try again.')
+  if (!result.success || !sha) throw new RemoteHeadError('Could not reach origin/main. Check Git access and try again.')
   return sha
 }
 

@@ -3,7 +3,7 @@ import * as path from 'node:path'
 import { isProcessAlive, readJson, withProcessLock, writeJson } from '#lib/jobs/files.ts'
 import { CIError, validRunUrl, type CIGate } from './ci.ts'
 import { readPause } from './gate.ts'
-import { revision } from './git.ts'
+import { RemoteHeadError, revision } from './git.ts'
 import { rescueFile } from './safety.ts'
 import { checkpoint, ensurePrivateState, nowMs, policy, type Installation } from './state.ts'
 import { journal } from './transaction.ts'
@@ -28,17 +28,16 @@ export type Phase =
 export interface UpdateEventMeta {
   gate?: CIGate
   runUrl?: string
+  failure?: 'remote-head'
 }
 
-export interface UpdateEvent {
+export interface UpdateEvent extends UpdateEventMeta {
   id: string
   at: number
   phase: Phase
   message: string
   target?: string
   plan?: string
-  gate?: CIGate
-  runUrl?: string
 }
 
 export type Report = (
@@ -62,6 +61,16 @@ export async function updateProblem(install: Installation) {
   const result =
     latest && isResult(latest) ? latest : ((await history(install)).find(isResult) ?? (await notice(install)))
   return result?.phase === 'failed' || result?.phase === 'blocked' ? result : null
+}
+
+export async function remoteCheckFailed(install: Installation) {
+  const event = await updateProblem(install)
+  if (event?.phase !== 'failed' || event.target) return false
+  // Older installations saved only the lookup error text.
+  return (
+    event.failure === 'remote-head' ||
+    (!event.failure && event.message === 'Could not reach origin/main. Check Git access and try again.')
+  )
 }
 
 export async function status(install: Installation) {
@@ -106,6 +115,7 @@ export async function report(
     plan,
     ...(gate ? { gate } : {}),
     ...(runUrl ? { runUrl } : {}),
+    ...(meta?.failure ? { failure: meta.failure } : {}),
   }
   await writeJson(current(install), event)
   if (!['current', 'updated', 'prepared', 'restored', 'deferred', 'blocked', 'failed'].includes(phase)) return
@@ -117,12 +127,17 @@ export async function report(
     recent.message === message &&
     recent.target === target &&
     recent.plan === plan &&
+    recent.failure === event.failure &&
     recent.gate === gate &&
     recent.runUrl === runUrl
   )
     return
   await writeJson(historyFile(install), [event, ...entries].slice(0, 100))
-  if (['updated', 'restored', 'blocked', 'failed'].includes(phase)) {
+  if (phase === 'current') {
+    // Repeated failures share one notice, whose ID can differ from the latest event.
+    const warning = await notice(install)
+    if (warning?.phase === 'failed' || warning?.phase === 'blocked') await dismiss(install, warning.id)
+  } else if (['updated', 'restored', 'blocked', 'failed'].includes(phase)) {
     await withProcessLock(path.join(install.state, 'notice-lock'), () => writeJson(noticeFile(install), event))
   }
 }
@@ -148,12 +163,11 @@ export async function exclusive<T>(install: Installation, run: (tell: Report) =>
       return await run(tell)
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Upgrade failed. Run sky upgrade:status for details.'
-      const meta =
+      const meta: UpdateEventMeta =
         error instanceof CIError
           ? { gate: error.gate, runUrl: error.runUrl }
-          : activeGate || activeRunUrl
-            ? { gate: activeGate, runUrl: activeRunUrl }
-            : undefined
+          : { gate: activeGate, runUrl: activeRunUrl }
+      if (error instanceof RemoteHeadError) meta.failure = 'remote-head'
       const errorTarget = error instanceof CIError ? error.target : undefined
       await tell('failed', message, errorTarget, undefined, meta)
       throw error

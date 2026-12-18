@@ -24,7 +24,7 @@ import { prepareRescue, rescueFile } from './safety.ts'
 import { clock, nextPoll, tick, schedulerTools, interaction, type SchedulerTools } from './schedule.ts'
 import { snapshot, snapshotDir } from './snapshot.ts'
 import { checkpoint, installation, recordCheckpoint, setPolicy } from './state.ts'
-import { history, report, status } from './status.ts'
+import { history, report, status, updateProblem } from './status.ts'
 import { applySnapshot, journal, reconcile } from './transaction.ts'
 
 const body = '# A record\nKeep these words.\n'
@@ -141,6 +141,76 @@ test('Personal scheduling does no daytime discovery and checks only once per eli
         await nextPoll(install, { mode: 'personal', migrate: false }, { ...tools.time, now: () => at('03:45') }),
       ],
       expected: [1, 0, null],
+    })
+  })
+})
+
+test('An autonomous poll recovers from a lost remote without waiting for a new commit', async () => {
+  await fixture(async ({ install, base, origin }) => {
+    await setPolicy(install, { mode: 'autonomous', migrate: false })
+    let checks = 0
+    const poll = (time: string) =>
+      tick(install, {
+        ...schedulerTools,
+        time: { ...clock, now: () => at(time) },
+        check: async (...args) => {
+          checks++
+          return schedulerTools.check(...args)
+        },
+      })
+    await poll('10:00')
+    await gitText(install.code, 'remote', 'set-url', 'origin', origin + '-missing')
+    await problem(poll('10:01'))
+    await problem(poll('10:02'))
+    const failed = await updateProblem(install)
+    const warning = (await status(install)).notice
+    await gitText(install.code, 'remote', 'set-url', 'origin', origin)
+    await poll('10:03')
+    const recovered = await status(install)
+    await poll('10:04')
+    assert({
+      given: 'two failed lookups followed by two successful polls of the installed build',
+      should: 'clear health and the sidebar once, retain failure history and skip another full check',
+      actual: [
+        failed?.failure,
+        warning?.phase,
+        await updateProblem(install),
+        recovered.notice,
+        recovered.event?.target,
+        recovered.event?.id === (await status(install)).event?.id,
+        (await history(install)).map((entry) => entry.phase),
+        checks,
+      ],
+      expected: ['remote-head', 'failed', null, null, base, true, ['current', 'failed', 'current'], 1],
+    })
+  })
+})
+
+test('A matching commit only resolves a failed remote lookup', async () => {
+  await fixture(async ({ install, base }) => {
+    await recordCheckpoint(install, base)
+    await setPolicy(install, { mode: 'autonomous', migrate: true })
+    const poll = (time: string) => tick(install, { ...schedulerTools, time: { ...clock, now: () => at(time) } })
+    await poll('10:00')
+    await report(install, 'failed', 'Could not reach origin/main. Check Git access and try again.')
+    await poll('10:01')
+    const recovered = await status(install)
+    await report(install, 'failed', 'The review failed.')
+    await poll('10:02')
+    const failed = await updateProblem(install)
+    await report(install, 'blocked', 'Review the migration.', base)
+    await poll('10:03')
+    assert({
+      given: 'an older Git warning, then a separate failure and a blocked migration on the same commit',
+      should: 'recognize the old warning and leave the other issues visible',
+      actual: [
+        recovered.event?.phase,
+        recovered.notice,
+        failed?.message,
+        (await updateProblem(install))?.phase,
+        (await status(install)).notice?.message,
+      ],
+      expected: ['current', null, 'The review failed.', 'blocked', 'Review the migration.'],
     })
   })
 })

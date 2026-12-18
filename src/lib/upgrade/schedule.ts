@@ -12,7 +12,7 @@ import { remoteHead, revision } from './git.ts'
 import { fingerprint, NotebookChanged, scan } from './notebook.ts'
 import { createPlan, readPlan, type UpgradePlan } from './plan.ts'
 import { checkpoint, nowMs, policy, type Installation, type UpdatePolicy } from './state.ts'
-import { exclusive, type Report } from './status.ts'
+import { exclusive, remoteCheckFailed, type Report } from './status.ts'
 
 export const intervalMs = 60_000
 const restMs = 3 * 3_600_000
@@ -137,6 +137,8 @@ async function pendingAttempt(
   tell: Report,
 ) {
   const file = pendingPath(install)
+  const tellCurrent = (target: string) =>
+    tell('current', settings.migrate ? 'Sky and this notebook are up to date.' : 'Sky is up to date.', target)
   // Older schedulers could cache failed reviews even with migrate=false. Never
   // carry their plan, retry timer or review hold into an app-only update.
   const scope = settings.migrate ? 'notebook' : 'app'
@@ -160,8 +162,11 @@ async function pendingAttempt(
     pending?.current &&
     (!settings.migrate || (await checkpoint(install)) === remote) &&
     (await revision(install.code, 'HEAD'))?.sha === remote
-  )
+  ) {
+    // This poll proved Git is reachable again. It cannot resolve an unrelated update failure.
+    if (await remoteCheckFailed(install)) await tellCurrent(pending.target)
     return
+  }
   const held = await readJson<{ target: string }>(path.join(install.state, 'restored.json'))
   if (remote && held?.target === remote) {
     await tell('blocked', 'This build was rolled back. Waiting for a new build or a manual upgrade.', remote)
@@ -199,11 +204,7 @@ async function pendingAttempt(
     }
     if (range.buildHead === range.target && (!settings.migrate || !checked.needsReview)) {
       await writeJson(file, { ...pending, current: true })
-      await tell(
-        'current',
-        settings.migrate ? 'Sky and this notebook are up to date.' : 'Sky is up to date.',
-        range.target,
-      )
+      await tellCurrent(range.target)
       return
     }
     await writeJson(file, pending)
