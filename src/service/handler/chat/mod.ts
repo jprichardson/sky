@@ -718,8 +718,20 @@ function titleOf(thread: Thread): string | null {
 
 export function createChatRoutes(
   options: ChatRoutesOptions,
-): Hono & { openVoice: VoiceChatOpener; fileBackgroundResult: BackgroundResultFiler } {
+): Hono & { openVoice: VoiceChatOpener; fileBackgroundResult: BackgroundResultFiler; liveChats: LiveChatAccess } {
   const threads = new Map<string, Thread>()
+  const liveChats = (exclude?: string) =>
+    [...threads.entries()]
+      .filter(([id]) => id !== exclude)
+      .sort((a, b) => b[1].updatedAt - a[1].updatedAt)
+      .map(([id, thread]) => ({
+        id,
+        title: titleOf(thread),
+        source: sourceChatHref(id),
+        busy: thread.busy,
+        inherited: thread.session.inherited,
+        turns: thread.session.turns,
+      }))
   // Parent keys are written relative to the notebook root, the time directory's parent.
   const baseDir = path.dirname(options.timeDir)
   const opening = new Map<string, Promise<Thread>>()
@@ -854,18 +866,7 @@ export function createChatRoutes(
           restore,
           () => threads.get(id)?.runs ?? [],
           plan,
-          () =>
-            [...threads.entries()]
-              .filter(([otherId]) => otherId !== id)
-              .sort((a, b) => b[1].updatedAt - a[1].updatedAt)
-              .map(([otherId, other]) => ({
-                id: otherId,
-                title: titleOf(other),
-                source: sourceChatHref(otherId),
-                busy: other.busy,
-                inherited: other.session.inherited,
-                turns: other.session.turns,
-              })),
+          () => liveChats(id),
         )
         .then((session) => {
           owner = session
@@ -2354,5 +2355,5 @@ export function createChatRoutes(
     }
   }
 
-  return Object.assign(app, { openVoice, fileBackgroundResult })
+  return Object.assign(app, { openVoice, fileBackgroundResult, liveChats: () => liveChats() })
 }

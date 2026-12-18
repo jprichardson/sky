@@ -595,8 +595,8 @@ export default async function run() {
           }
         }
 
-        // Needs Response: scan recent Slack/Beeper captures and Gmail Inbox (read-only)
-        // on tick 1 after boot and every 5 minutes thereafter.
+        // Scan Slack/Beeper captures and Gmail on boot and every five minutes.
+        // After a clean scan, the service checks for explicitly delegated replies in the background.
         if (heartbeatTick === 1 || heartbeatTick % NEEDS_RESPONSE_TICKS === 0) {
           release.update('Needs response scan')
           try {

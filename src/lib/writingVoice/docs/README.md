@@ -59,6 +59,10 @@ a change applies to the next draft in an existing session.
 
 ### Reviewed sending
 
+[Replies from Today](../../needsResponse/docs/README.md#replies-from-today) share the Ghostwriter editor,
+draft history and provider delivery checks.
+Today owns the request context and delegation rules.
+
 Sending starts off independently for each Gmail address, Slack workspace and user, and Beeper account and user.
 Settings → Connections records that choice in local state through `SendPermissions`.
 Reading and saving provider drafts need no send permission.

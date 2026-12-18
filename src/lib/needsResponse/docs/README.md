@@ -1,6 +1,6 @@
 ---
 created: 2026-11-25
-updated: 2026-12-15
+updated: 2026-12-17
 ---
 
 # Needs response, the response score and the moon
@@ -47,6 +47,42 @@ Keep the conversation ID for matching later replies and preventing duplicate qui
 An explicit correction overrides the verdict for that version, including during a concurrent scan.
 For 14 days Sky can show the model up to two recent corrected previews of the same conversation kind as examples.
 They apply to fresh decisions so corrections leave unrelated cached verdicts stable.
+
+## Replies from Today
+
+The card keeps the source link and opens the reply separately.
+The scanner keeps the bounded exchange, the message that asked the question and the newest message it saw.
+Those can be different when a later message clarifies the request or answers a different one.
+Only the reply view needs the conversation text.
+
+Opening a reply reserves it for the owner, even if drafting fails or the dialog closes.
+For owner review, the reasoning model uses Chat's notebook retrieval, preferences and read-only chat tools.
+It can check the linked Slack or Gmail thread.
+Sky's take explains the recommendation and any decision left to the owner.
+Ghostwriter receives the proposed answer, the captured exchange and directions for the medium through `me_voice`.
+The research results stay out of the writing draft.
+
+The provisional draft lives in `state/needs-response/drafts/` until first use links it to a normal writing draft.
+An unattended attempt uses only the captured exchange for planning and verification.
+Opening that request for review replaces an untouched preview with a fresh recommendation.
+A linked draft always keeps its edits and delivery history.
+Unresolved placeholders block review, including after an edit or a restore.
+Review resolves the original provider destination on the server.
+A single-use confirmation covers the reviewed conversation and draft revision.
+The shared delivery code records the attempt before dispatch, so losing the receipt cannot silently trigger a retry.
+
+Delegation starts off and lives under the installation's local Sky directory, scoped to the data root.
+After a successful scan, only recent, single-message requests from an explicitly selected Gmail sender or Slack DM
+can qualify, and only if the request arrived after the rule was saved.
+Sky checks the category, checks the proposed wording separately, and rechecks permission and destination before sending.
+The account's sending switch still applies.
+Ambiguous cases and failed attempts stay in the queue for review.
+
+The daily percentage follows the same incoming waits as the moon.
+Only confirmed automatic replies count toward Sky's share.
+Reviewed replies, answers seen elsewhere and pending requests count in the total.
+A dismissal removes a request from that total.
+Delivery references live on the finished wait so seeing the same reply in the next scan cannot earn a second credit.
 
 ## The score
 

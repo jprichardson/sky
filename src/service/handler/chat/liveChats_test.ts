@@ -46,6 +46,7 @@ test('other chat access follows live messages, restoration and discard without e
     await send('target', 'Write a launch brief.')
     const read = () => readLiveChat(access.get('target')!, 'source', {})
     const first = read()
+    const forReview = findLiveChats(app.liveChats, { query: 'positioning' })
     hold = true
     const pending = send('source', 'Add a guided import preview.')
     await working
@@ -67,6 +68,8 @@ test('other chat access follows live messages, restoration and discard without e
       should: 'see current recorded messages and busy status, restore access, and stop returning a discarded source',
       actual: {
         initial: first.success && first.text.includes('simplify sample imports'),
+        review: forReview.chats.map((chat) => chat.path),
+        afterDiscard: readLiveChat(app.liveChats, 'source', {}).success,
         busy: busy.success && busy.busy && busy.text.includes('guided import preview'),
         completed: latest.success && !latest.busy && latest.version !== (busy.success && busy.version),
         restored: restored.success && latest.success && restored.text === latest.text,
@@ -76,6 +79,8 @@ test('other chat access follows live messages, restoration and discard without e
       },
       expected: {
         initial: true,
+        review: ['/thread/source'],
+        afterDiscard: false,
         busy: true,
         completed: true,
         restored: true,

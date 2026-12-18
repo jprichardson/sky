@@ -3,6 +3,7 @@ import { Hono } from 'hono'
 import { resolveGmailClient } from '#commands/all/google/email/lib/resolveGmailClient.ts'
 import { slackConnection } from '#commands/all/slack/lib/agentSlack.ts'
 import { requestSlackApi } from '#commands/all/slack/lib/slack-api.ts'
+import type { LiveChatAccess } from '#commands/lib/chat/liveChats.ts'
 import { getThread, hasGmailScope, listAccountEmails, listThreads, loadAccountTokens } from '#lib/google/mod.ts'
 import { type MacSenderLookup, openMacSenderLookup } from '#lib/macMessages/mod.ts'
 import {
@@ -24,6 +25,7 @@ import { createScoreLookup } from '../../scoring/contacts.ts'
 import type { Store } from '../../store.ts'
 import { beeperOutboxClient, openBeeperChat, outboxErrorFromBeeper } from '../outbox/beeper.ts'
 import { loadOwnerNames } from './record.ts'
+import { serviceReplies, registerReplies } from './replies.ts'
 
 function createGmailInboxClient(secrets: SecretsProvider): GmailInboxClient {
   return {
@@ -47,18 +49,19 @@ function createGmailInboxClient(secrets: SecretsProvider): GmailInboxClient {
   }
 }
 
+export interface ServiceNeedsResponseHost extends NeedsResponseHost {
+  connectChats?: (access: LiveChatAccess) => void
+}
+
 export function createServiceNeedsResponseHost(options: {
-  config: Pick<
-    typeof Config,
-    'DIR_BASE' | 'DIR_TIME' | 'DIR_STATE' | 'DIR_USER_DATA' | 'DIR_STATE_FOLLOW_SLACK_ACTIVE' | 'FILE_ABOUT_ME'
-  >
+  config: typeof Config
   store: Store
   markdownStore: () => MarkdownStore | null
   ownerAddresses?: () => Promise<string[]>
   secrets?: SecretsProvider
   /** When the owner last left a day for the night (review/idle.ts). */
   lastLeft?: () => Promise<{ day: string; at: number } | null>
-}): NeedsResponseHost {
+}): ServiceNeedsResponseHost {
   const secrets = options.secrets ?? new KeychainSecretsProvider()
   const scoreLookup = createScoreLookup(options.store)
   const gmail = createGmailInboxClient(secrets)
@@ -93,9 +96,11 @@ export function createServiceNeedsResponseHost(options: {
     }
   }
 
-  return createNeedsResponseHost({
+  let liveChats: LiveChatAccess = () => []
+  const host = createNeedsResponseHost({
     stateDir: path.join(options.config.DIR_USER_DATA, 'state', 'needs-response'),
     markdownBaseDir: options.config.DIR_BASE,
+    createReplies: (queue) => serviceReplies(options.config, secrets, gmail, queue, () => liveChats()),
     timeDir: options.config.DIR_TIME,
     slackDmsDir: path.join(options.config.DIR_STATE, 'slack', 'dms'),
     slackFollowActiveDir: options.config.DIR_STATE_FOLLOW_SLACK_ACTIVE,
@@ -139,6 +144,12 @@ export function createServiceNeedsResponseHost(options: {
       }
     },
   })
+  return {
+    ...host,
+    connectChats: (access) => {
+      liveChats = access
+    },
+  }
 }
 
 function checkSameOrigin(req: Request): string | null {
@@ -152,6 +163,7 @@ function checkSameOrigin(req: Request): string | null {
 /** HTTP routes mounted under `/day` for the Today Needs Response section. */
 export function createNeedsResponseRoutes(host: NeedsResponseHost): Hono {
   const app = new Hono()
+  if (host.replies) registerReplies(app, host.replies, checkSameOrigin)
 
   app.get('/needs-response', async (c) => {
     const result = await host.list()

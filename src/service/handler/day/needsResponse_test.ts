@@ -4,6 +4,7 @@ import type {
   NeedsResponseItem,
   NeedsResponseList,
 } from '#lib/needsResponse/mod.ts'
+import { replyFixture } from '#lib/needsResponse/replyTestHelpers.ts'
 import { assert, test } from '#test'
 import { createNeedsResponseRoutes } from './needsResponse.ts'
 
@@ -103,4 +104,33 @@ test('needsResponse routes enforce CSRF 403, stale version 409, and how normaliz
     ],
     expected: [403, 400, 409, 200, 403, ['dismissed', 'dismissed', 'responded']],
   })
+})
+
+test('Today never takes a reply destination, delegation grant or automatic status from a client message', async () => {
+  const f = await replyFixture()
+  try {
+    const app = createNeedsResponseRoutes(f.host)
+    const { id, version } = f.first
+    const reply = '/needs-response/reply'
+    const request = { id, version, command: { action: 'compose' } }
+    const foreign = { Origin: 'https://other.example.com' }
+    const rules = await f.service.settings()
+    const grant = { revision: rules.revision, contacts: [rules.options[0].key], categories: ['clarify'] }
+    const results = await Promise.all([
+      app.request(reply, post(request, foreign)),
+      app.request('/needs-response/delegation', post(grant, foreign)),
+      app.request(reply, post({ ...request, automatic: true })),
+      app.request(reply, post({ ...request, command: { action: 'send', to: 'someone@example.com' } })),
+      app.request(reply, post({ ...request, version: 'stale' })),
+      app.request(reply, post({ ...request, command: { action: 'open' } })),
+    ])
+    assert({
+      given: 'cross-origin requests, tampering and a stale message followed by a valid read',
+      should: 'refuse invalid requests without generating, authorizing or sending a reply',
+      actual: [results.map((r) => r.status), await f.service.delegating(), f.generated, f.sent],
+      expected: [[403, 403, 400, 400, 409, 200], false, [], []],
+    })
+  } finally {
+    await f.dispose()
+  }
 })

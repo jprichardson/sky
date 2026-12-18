@@ -132,7 +132,7 @@ export interface HttpHandlerOptions {
   dictation?: DictationNames
   /** Test seam: production checks spelling with Harper and the notebook's own names, and grammar with a model */
   proofread?: ProofreadRoutesOptions
-  needsResponse?: import('#lib/needsResponse/mod.ts').NeedsResponseHost
+  needsResponse?: import('./day/needsResponse.ts').ServiceNeedsResponseHost
   todoPriority?: import('./day/mod.ts').DayRoutesOptions['todoPriority']
   reminderPriority?: import('./day/mod.ts').DayRoutesOptions['reminderPriority']
   journal?: JournalOptions
@@ -315,6 +315,7 @@ export function createHttpApp(options: HttpHandlerOptions): Hono {
   const chatRoutes = chat ? createChatRoutes(chat) : undefined
   if (chat && chatRoutes) {
     app.route('/chat', chatRoutes)
+    options.needsResponse?.connectChats?.(chatRoutes.liveChats)
     const readDayReviewSettings = options.dayReviewSettings ?? (() => dayReviewConfig(loadSkyConfig()))
     const dayOptions = {
       chatActivity: createChatActivityReader({
