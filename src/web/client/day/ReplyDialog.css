@@ -1,0 +1,347 @@
+.sky-reply-dialog {
+  --reply-accent: color-mix(in srgb, var(--sky-accent) 45%, var(--sky-action-primary));
+  --reply-edge: color-mix(in srgb, var(--reply-accent) 23%, var(--sky-bg));
+  --sky-dialog-padding: clamp(26px, 3vw, 43px);
+}
+.sky-reply-dialog .sky-reply-header {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  align-items: center;
+  padding-top: 36px;
+  padding-bottom: 20px;
+}
+.mantine-Modal-content.sky-reply-dialog {
+  flex-basis: min(1030px, 93vw);
+}
+.sky-reply-dialog .sky-reply-close {
+  align-self: center;
+}
+.sky-reply-heading {
+  flex: 1;
+  font-size: 29px;
+}
+.sky-reply-title,
+.sky-reply-stepper,
+.sky-reply-line,
+.sky-reply-loading,
+.sky-reply-link,
+.sky-reply-ideas,
+.sky-reply-input {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.sky-reply-title:focus {
+  outline: none;
+}
+.sky-reply-stepper {
+  margin-left: auto;
+  gap: 8px;
+  font-size: 15px;
+  font-weight: 450;
+  letter-spacing: normal;
+  color: var(--sky-text-2);
+  white-space: nowrap;
+}
+.sky-reply-line {
+  font-size: 16px;
+  line-height: 1.5;
+  color: var(--sky-text-2);
+}
+.sky-reply-line strong {
+  font-weight: 570;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.sky-reply-line time {
+  font-size: 15px;
+  color: var(--sky-dim);
+  white-space: nowrap;
+}
+.sky-reply-line .sky-nr-icon {
+  margin: 0;
+  align-self: center;
+}
+.sky-reply-line img,
+.sky-reply-line .sky-nr-icon,
+.sky-reply-line .sky-nr-icon svg {
+  width: 21px;
+  height: 21px;
+}
+.sky-reply-link {
+  font-size: 15.5px;
+  line-height: 1.5;
+  color: var(--sky-accent);
+  gap: 4px;
+  white-space: nowrap;
+  text-decoration: none;
+}
+.sky-reply-link:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.sky-reply-line .sky-reply-link:last-child {
+  margin-left: auto;
+}
+.sky-reply-source p,
+.sky-reply-take p,
+.sky-reply-transcript p {
+  font-size: 21px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  margin: 10px 0 0;
+  max-width: 68ch;
+  text-wrap: pretty;
+}
+.sky-reply-source p {
+  max-height: 26dvh;
+  overflow-y: auto;
+}
+.sky-reply-latest {
+  margin-top: 12px;
+  font-size: 16px;
+  color: var(--sky-text-2);
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.sky-reply-take {
+  border-top: 1px solid var(--sky-border-soft);
+  margin-top: 24px;
+  padding-top: 24px;
+}
+.sky-reply-take strong {
+  font-size: 18px;
+  color: var(--sky-text);
+}
+.sky-reply-take img {
+  width: 23px;
+  height: 23px;
+}
+.sky-reply-take p {
+  font-size: 18.5px;
+  line-height: 1.52;
+  color: var(--sky-text-2);
+}
+.sky-reply-frame,
+.sky-reply-direction,
+.sky-reply-manual {
+  margin-top: 26px;
+}
+.sky-reply-frame .sky-writing-draft {
+  margin: 0;
+  border-color: var(--reply-edge);
+  border-radius: 19px;
+}
+.sky-reply-frame .sky-writing-draft[data-delivery] .sky-writing-draft-head {
+  background: color-mix(in srgb, var(--reply-accent) 6%, var(--sky-bg));
+  padding-block: 12px;
+  font-size: 15px;
+}
+.sky-reply-frame .sky-writing-draft-head strong,
+.sky-reply-frame .sky-writing-draft-model {
+  color: var(--reply-accent);
+}
+.sky-reply-frame .sky-writing-draft-model {
+  font-size: 14px;
+  font-weight: 480;
+}
+.sky-reply-frame .sky-writing-draft-body {
+  padding-block: 25px;
+  min-height: 120px;
+  font-size: 20px;
+  line-height: 1.55;
+}
+.sky-reply-frame .sky-writing-draft-body p {
+  max-width: 68ch;
+  line-height: inherit;
+  font-size: inherit;
+  text-wrap: pretty;
+}
+.sky-reply-frame .sky-writing-toolbar {
+  padding-bottom: 16px;
+}
+.sky-reply-frame .sky-send-target {
+  background: var(--reply-accent);
+  padding-inline: 16px;
+}
+.sky-reply-frame .sky-send-target:hover {
+  background: var(--sky-action-primary-hover);
+}
+.sky-reply-frame .sky-writing-draft-editor .sky-wysiwyg {
+  min-height: 130px;
+}
+.sky-reply-ideas {
+  gap: 8px;
+  margin-block: 14px;
+  flex-wrap: wrap;
+}
+.sky-reply-ideas .sky-button {
+  background: var(--sky-side);
+}
+.sky-reply-input {
+  align-items: flex-end;
+}
+.sky-reply-input .mantine-Textarea-root {
+  flex: 1;
+}
+.sky-reply-direction,
+.sky-reply-manual {
+  scroll-margin-bottom: 28px;
+}
+.sky-reply-manual .sky-button {
+  margin-top: 12px;
+}
+.sky-reply-issue {
+  font-size: 16px;
+  overflow-wrap: anywhere;
+  color: var(--sky-action-danger);
+  margin-block: 14px;
+}
+.sky-reply-issue > div {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 8px;
+  flex-wrap: wrap;
+}
+.sky-reply-loading {
+  margin: 25px 0 0;
+  font-size: 16px;
+  color: var(--sky-text-2);
+  flex-wrap: wrap;
+}
+.sky-reply-transcript > div {
+  padding-block: 18px;
+}
+.sky-reply-transcript > div + div,
+.sky-reply-return {
+  border-top: 1px solid var(--sky-border-soft);
+}
+.sky-reply-transcript > div:first-child {
+  padding-top: 0;
+}
+.sky-reply-transcript p {
+  font-size: 18px;
+  max-width: none;
+}
+.sky-reply-transcript p + .sky-reply-line {
+  margin-top: 16px;
+  flex-wrap: wrap;
+}
+.sky-reply-transcript [data-request] strong {
+  color: var(--reply-accent);
+}
+.sky-reply-return {
+  text-align: end;
+  padding-top: 16px;
+}
+@media (min-width: 721px) and (max-height: 790px) {
+  .sky-reply-dialog {
+    --sky-dialog-padding: 30px;
+  }
+  .sky-reply-dialog .sky-reply-header {
+    padding-top: 24px;
+    padding-bottom: 14px;
+  }
+  .sky-reply-take {
+    margin-top: 18px;
+    padding-top: 18px;
+  }
+  .sky-reply-frame {
+    margin-top: 20px;
+  }
+  .sky-reply-frame .sky-writing-draft-body {
+    min-height: auto;
+    padding-block: 20px;
+  }
+}
+@media (max-width: 720px) {
+  .sky-reply-dialog {
+    --sky-dialog-padding: 19px;
+  }
+  .sky-reply-dialog .sky-reply-header {
+    padding-top: 22px;
+    padding-bottom: 10px;
+    gap: 6px;
+  }
+  .sky-reply-heading {
+    font-size: 21px;
+  }
+  .sky-reply-title,
+  .sky-reply-line {
+    gap: 6px;
+  }
+  .sky-reply-stepper {
+    gap: 2px;
+  }
+  .sky-reply-stepper > span {
+    display: none;
+  }
+  .sky-reply-stepper .sky-action-icon {
+    min-width: 26px;
+    width: 26px;
+  }
+  .sky-reply-line,
+  .sky-reply-line time,
+  .sky-reply-link {
+    font-size: 14px;
+  }
+  .sky-reply-line strong {
+    text-overflow: ellipsis;
+    overflow: hidden;
+    white-space: nowrap;
+  }
+  .sky-reply-source p,
+  .sky-reply-transcript p {
+    font-size: 17.5px;
+    line-height: 1.46;
+    margin-top: 7px;
+  }
+  .sky-reply-take {
+    margin-top: 16px;
+    padding-top: 16px;
+  }
+  .sky-reply-take p,
+  .sky-reply-take strong {
+    font-size: 16px;
+    line-height: 1.45;
+  }
+  .sky-reply-frame {
+    margin-top: 20px;
+  }
+  .sky-reply-frame .sky-writing-draft-body {
+    font-size: 18px;
+    line-height: 1.5;
+    min-height: 105px;
+    padding: 20px 16px;
+  }
+  .sky-reply-frame .sky-writing-toolbar {
+    padding-bottom: 10px;
+  }
+  .sky-reply-frame .sky-send-target {
+    padding-inline: 12px;
+  }
+  .sky-reply-frame .sky-send-service {
+    padding-inline: 7px;
+  }
+  .sky-reply-frame .sky-writing-draft[data-delivery] .sky-writing-draft-head {
+    font-size: 14px;
+  }
+  .sky-reply-frame .sky-writing-draft-model {
+    font-size: 13px;
+  }
+  .sky-reply-frame .sky-send-name {
+    display: none;
+  }
+}
+@media (max-width: 355px) {
+  .sky-reply-frame .sky-send-service,
+  .sky-reply-source time {
+    display: none;
+  }
+}

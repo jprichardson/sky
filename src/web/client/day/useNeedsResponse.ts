@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import type { ReplyStats } from '#lib/needsResponse/activity.ts'
 import type { Tonight } from '#lib/needsResponse/store.ts'
 import type { NeedsResponseItem } from '#lib/needsResponse/types.ts'
 
@@ -15,6 +16,7 @@ interface NeedsResponseUpdate {
   todayPoints?: number
   weekPoints?: number
   tonight?: Tonight
+  stats?: ReplyStats
 }
 
 export interface NeedsResponseUndo {
@@ -29,6 +31,7 @@ export function useNeedsResponse(enabled: boolean) {
   const [hasMissed, setHasMissed] = useState(false)
   const [todayPoints, setTodayPoints] = useState(0)
   const [weekPoints, setWeekPoints] = useState(0)
+  const [stats, setStats] = useState<ReplyStats>()
   const [tonight, setTonight] = useState<Tonight | null>(null)
   const [removing, setRemoving] = useState<Record<string, boolean>>({})
   const [undo, setUndo] = useState<NeedsResponseUndo | null>(null)
@@ -45,6 +48,7 @@ export function useNeedsResponse(enabled: boolean) {
     if (typeof data.todayPoints === 'number') setTodayPoints(data.todayPoints)
     if (typeof data.weekPoints === 'number') setWeekPoints(data.weekPoints)
     setTonight(data.tonight ?? null)
+    setStats(data.stats)
   }, [])
 
   const load = useCallback(async () => {
@@ -66,6 +70,7 @@ export function useNeedsResponse(enabled: boolean) {
       setTodayPoints(0)
       setWeekPoints(0)
       setTonight(null)
+      setStats(undefined)
       return
     }
     let alive = true
@@ -185,6 +190,8 @@ export function useNeedsResponse(enabled: boolean) {
     items,
     hasMissed,
     onAdded: take,
+    stats,
+    reload: load,
     todayPoints,
     weekPoints,
     tonight,

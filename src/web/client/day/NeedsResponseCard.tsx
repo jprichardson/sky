@@ -10,6 +10,8 @@ import { ScoreDots } from '../responseScore/ScoreDots.tsx'
 import { Block, Cross } from './day.tsx'
 import { ItemHelpButton } from './dayItemHelp.tsx'
 import { MissedRepliesDialog } from './MissedRepliesDialog.tsx'
+import { ReplyActivity } from './ReplyActivity.tsx'
+import { ReplyDialog } from './ReplyDialog.tsx'
 import { ServiceLogo } from './ServiceLogo.tsx'
 import { revealOpacity, useSwipeToDelete } from './swipe.ts'
 import { type NeedsResponseDismissKind, useNeedsResponse } from './useNeedsResponse.ts'
@@ -69,7 +71,9 @@ function NeedsResponseRow({
   removing,
   onClear,
   onOpenInApp,
+  reply,
 }: {
+  reply: (item: NeedsResponseItem) => void
   item: NeedsResponseItem
   removing: boolean
   /** `from` is where the tick sits, for the star it becomes */
@@ -85,10 +89,12 @@ function NeedsResponseRow({
   const content = (
     <>
       <span className="sky-nr-sender">{item.sender}</span>
-      {contextLabel && <span className="sky-nr-context">{contextLabel}</span>}
-      {item.urgency === 'low' && <span className="sky-nr-context">Flexible</span>}
-      {item.urgency === 'high' && <span className="sky-nr-context sky-nr-urgent">Time-sensitive</span>}
-      {item.summary && <span className="sky-nr-summary">{item.summary}</span>}
+      <span className="sky-nr-copy">
+        {contextLabel && <span className="sky-nr-context">{contextLabel}</span>}
+        {item.urgency === 'low' && <span className="sky-nr-context">Flexible</span>}
+        {item.urgency === 'high' && <span className="sky-nr-context sky-nr-urgent">Time-sensitive</span>}
+        {item.summary && <span className="sky-nr-summary">{item.summary}</span>}
+      </span>
     </>
   )
 
@@ -160,6 +166,27 @@ function NeedsResponseRow({
             <Cross />
           </button>
         </span>
+        <UnstyledButton
+          className="sky-nr-reply"
+          aria-label={'Reply to ' + item.sender}
+          title={'Reply to ' + item.sender + ' with Ghostwriter'}
+          disabled={removing}
+          onClick={() => reply(item)}
+        >
+          <svg
+            width="20"
+            height="20"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.75"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            aria-hidden="true"
+          >
+            <path d="M10 6 4 12l6 6M4 12h11a5 5 0 0 1 5 5v2" />
+          </svg>
+        </UnstyledButton>
         <span className="sky-nr-age">{formatWaitingAge(item.ageHours)}</span>
         <span className="sky-nr-dots" title={worthNote(item)}>
           <ScoreDots points={item.points} />
@@ -182,6 +209,8 @@ export function NeedsResponseCard({
   const {
     items,
     hasMissed,
+    stats,
+    reload,
     onAdded,
     todayPoints,
     weekPoints,
@@ -194,6 +223,24 @@ export function NeedsResponseCard({
     holdUndo,
     openInApp,
   } = useNeedsResponse(enabled)
+  const [reply, setReply] = useState<NeedsResponseItem>()
+  const [sent, setSent] = useState('')
+  useEffect(() => {
+    if (!enabled) {
+      setReply(undefined)
+      setSent('')
+    }
+  }, [enabled])
+  useEffect(() => {
+    if (!sent) return
+    const timer = setTimeout(() => setSent(''), 6000)
+    return () => clearTimeout(timer)
+  }, [sent])
+  const onSent = useCallback(() => {
+    if (reply) setSent('Replied to ' + reply.sender + ' on ' + reply.source)
+    setReply(undefined)
+    void reload()
+  }, [reply, reload])
   const [showAll, setShowAll] = useState(false)
   const [adding, setAdding] = useState(false)
   const undoActive = enabled && Boolean(undo)
@@ -213,8 +260,9 @@ export function NeedsResponseCard({
 
   // With points earned this week the card stays even when nothing is waiting: it holds the only link to the score.
   const scoring = weekPoints > 0
-  const showCard = items.length > 0 || scoring || hasMissed || adding || showMoon
-  if (!enabled || (!showCard && !undo)) return null
+  const showCard =
+    items.length > 0 || scoring || hasMissed || adding || showMoon || !!stats?.total || !!stats?.delegating
+  if (!enabled || (!showCard && !undo && !reply && !sent)) return null
 
   const ordered = showMoon ? [...ofToday, ...items.filter((item) => !item.today)] : items
   const visible = showAll ? ordered : ordered.slice(0, 5)
@@ -262,10 +310,18 @@ export function NeedsResponseCard({
                   removing={Boolean(removing[item.id])}
                   onClear={clear}
                   onOpenInApp={openInApp}
+                  reply={setReply}
                 />
               </Fragment>
             ))}
           </div>
+          {stats && (
+            <ReplyActivity
+              stats={stats}
+              reload={reload}
+              open={(id) => setReply(items.find((item) => item.id === id))}
+            />
+          )}
           <div className="sky-nr-footer">
             {items.length > 5 && (
               <UnstyledButton
@@ -284,6 +340,25 @@ export function NeedsResponseCard({
             )}
           </div>
         </Block>
+      )}
+      {reply && (
+        <ReplyDialog
+          key={JSON.stringify([reply.id, reply.version])}
+          item={reply}
+          items={ordered}
+          close={() => setReply(undefined)}
+          select={setReply}
+          open={openInApp}
+          onSent={onSent}
+        />
+      )}
+      {sent && !undo && (
+        <div className="sky-undo sky-nr-undo" role="status">
+          <span className="sky-undo-text">{sent}</span>
+          <button type="button" className="sky-undo-btn" onClick={() => setSent('')}>
+            Dismiss
+          </button>
+        </div>
       )}
       {moonrise.open && tonight && <Moonrise tonight={tonight} place={place} onClose={moonrise.close} />}
       {adding && (
