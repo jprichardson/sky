@@ -5,7 +5,7 @@ import type * as ConfigModule from '#shared/config.ts'
 import { readTextFile } from '#shared/fs/mod.ts'
 import { activeGoalsDir } from '#shared/models/Goal/mod.ts'
 import { Document } from '#shared/models/Markdown/mod.ts'
-import { loadMemories, type MemoryEntry } from '#shared/models/Memory/mod.ts'
+import { availableToLegacyReaders, loadMemories, type MemoryEntry } from '#shared/models/Memory/mod.ts'
 import dayDir from '#shared/nbfs/dayDir.ts'
 import dayFile from '#shared/nbfs/dayFile.ts'
 import weekDir from '#shared/nbfs/weekDir.ts'
@@ -210,7 +210,7 @@ export async function loadVoiceSources(
     recent: present(recent),
     meetings,
     journals: present(journals.flatMap((entries) => [...entries].reverse())),
-    memories,
+    memories: memories.filter(availableToLegacyReaders),
     entities,
     unavailable,
     missing,

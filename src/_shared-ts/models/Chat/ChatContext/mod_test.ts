@@ -1293,3 +1293,27 @@ test('ChatContext.restore - a resumed session keeps the room its last refit left
     },
   })
 })
+
+test('ChatContext keeps scope and inference boundaries when memory arrives as notebook documents', async () => {
+  const { context } = makeContext({
+    fetchContext: async (query) =>
+      query.includes('ai/memory')
+        ? [
+            await fixtureDoc(FIX.memory),
+            ...['scope: {purposes: [draft]}', 'basis: inferred', 'scope: {unknown: value}', 'through: 2025-01-01'].map(
+              (field, index) => ({
+                path: abs('ai/memory/restricted-' + index + '.md'),
+                doc: Document.fromMarkdown('---\nkind: preference\n' + field + '\n---\n\nScoped instruction.'),
+              }),
+            ),
+          ]
+        : [],
+  })
+  await context.seedBaseline()
+  assert({
+    given: 'a regular memory together with notes that need scope, date or inference checks',
+    should: 'admit only the regular note into the unconditional context',
+    actual: context.paths,
+    expected: [FIX.memory],
+  })
+})

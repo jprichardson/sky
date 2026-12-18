@@ -26,10 +26,30 @@
 
 import { readTextFile, walk } from '#shared/fs/mod.ts'
 import { estimateTokens } from '#shared/models/AI/ContextAssembler/mod.ts'
-import { Document } from '#shared/models/Markdown/mod.ts'
+import {
+  availableToLegacyReaders,
+  parseMemoryNote,
+  type MemoryEntry,
+  type MemoryKind,
+  type StoredMemory,
+} from './note.ts'
 
-export const MEMORY_KINDS = ['preference', 'glossary', 'thread', 'observation', 'lesson'] as const
-export type MemoryKind = (typeof MEMORY_KINDS)[number]
+export {
+  MEMORY_KINDS,
+  MEMORY_PURPOSES,
+  memoryId,
+  memoryMetadata,
+  memoryRevision,
+  memoryScope,
+  yamlDate,
+  availableMemoryDocument,
+  availableToLegacyReaders,
+  type MemoryEntry,
+  type MemoryKind,
+  type MemoryMetadata,
+  type MemoryScope,
+  type StoredMemory,
+} from './note.ts'
 
 /** Path fragment identifying memory files — mirrors entityTypes' detection. */
 export const MEMORY_PATH_SEGMENT = '/ai/memory/'
@@ -43,63 +63,17 @@ export const MEMORY_BLOCK = {
   maxTokens: 2000,
 } as const
 
-export interface MemoryEntry {
-  /** Absolute file path */
-  path: string
-  /** Filename without extension — the memory's stable handle */
-  slug: string
-  /** Declared kind; undefined when the frontmatter kind is missing or unknown */
-  kind?: MemoryKind
-  /** One-line gist: frontmatter summary, else the first body line */
-  summary: string
-  /** Body markdown, frontmatter stripped */
-  body: string
-  /** Freshest of lastConfirmed/updated/created (YYYY-MM-DD), for ordering */
-  freshness?: string
-  /** Distinct sessions that confirmed this memory (see the confirm op) */
-  uses: number
-  /** Hand-set guard: the distiller and consolidator must never rewrite or delete this file */
-  locked?: boolean
-}
-
-/** YAML dates may parse as Date objects or strings — normalize to YYYY-MM-DD. */
-export function yamlDate(value: unknown): string | undefined {
-  if (value instanceof Date) return value.toISOString().slice(0, 10)
-  if (typeof value === 'string' && value.length > 0) return value.slice(0, 10)
-  return undefined
-}
-
-function toEntry(filePath: string, doc: Document): MemoryEntry {
-  const rawKind = String(doc.yaml['kind'] ?? '')
-  const kind = (MEMORY_KINDS as readonly string[]).includes(rawKind) ? (rawKind as MemoryKind) : undefined
-  const body = doc.toMarkdown({ yaml: false }).trim()
-  const summary = String(doc.yaml['summary'] ?? '').trim() || body.split('\n', 1)[0]
-  const slug = filePath.slice(filePath.lastIndexOf('/') + 1).replace(/\.md$/, '')
-  const freshness =
-    yamlDate(doc.yaml['lastConfirmed']) ?? yamlDate(doc.yaml['updated']) ?? yamlDate(doc.yaml['created'])
-  return {
-    path: filePath,
-    slug,
-    kind,
-    summary,
-    body,
-    ...(freshness ? { freshness } : {}),
-    uses: Number(doc.yaml['uses'] ?? 0) || 0,
-    ...(doc.yaml['locked'] === true ? { locked: true } : {}),
-  }
-}
-
 /**
  * Load every memory in the dir, freshest first (undated last, slug
  * tiebreak). A missing dir is an empty store — the feature predates the
  * first memory on any given machine. An unreadable file is skipped with a
  * warning: one corrupt memory must not cost the session the rest.
  */
-export async function loadMemories(memoryDir: string): Promise<MemoryEntry[]> {
-  const entries: MemoryEntry[] = []
+export async function loadMemories(memoryDir: string): Promise<StoredMemory[]> {
+  const entries: StoredMemory[] = []
   for await (const file of walk(memoryDir, { includeDirs: false, exts: ['.md'] })) {
     try {
-      entries.push(toEntry(file.path, Document.fromMarkdown(await readTextFile(file.path))))
+      entries.push(parseMemoryNote(file.path, await readTextFile(file.path)).entry)
     } catch (err) {
       console.warn(`[memory] skipping unreadable memory ${file.path}: ${(err as Error).message}`)
     }
@@ -138,7 +112,7 @@ function renderKindBlock(memories: MemoryEntry[], kinds: readonly MemoryKind[]):
   const lines: string[] = []
   let tokens = 0
   for (const m of memories) {
-    if (!m.kind || !kinds.includes(m.kind)) continue
+    if (!m.kind || !kinds.includes(m.kind) || !availableToLegacyReaders(m)) continue
     const text = m.body.replace(/\s*\n\s*/g, ' ').trim()
     if (!text) continue
     const line = `- ${text}`

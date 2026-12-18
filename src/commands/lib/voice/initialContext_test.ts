@@ -61,6 +61,7 @@ test('voice initial context: local evidence, recent summaries, and entity identi
     memories: async () => [
       memory('answers', 'preference', 'Lead with a recommendation.'),
       memory('pilot', 'glossary', 'The pilot means Atlas.'),
+      { ...memory('draft', 'preference', 'Use only for drafts.'), scope: { purposes: ['draft'] } },
     ],
     entities: async () => ({
       ...EMPTY_ENTITIES,
@@ -89,6 +90,12 @@ test('voice initial context: local evidence, recent summaries, and entity identi
       'Pending: choose the pilot scope.',
     ].every((text) => context.includes(text)),
     expected: true,
+  })
+  assert({
+    given: 'a memory scoped to drafting',
+    should: 'withhold it from general voice context',
+    actual: context.includes('Use only for drafts.'),
+    expected: false,
   })
   assert({
     given: 'a day summary and an embedded transcript',

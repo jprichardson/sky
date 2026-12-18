@@ -48,7 +48,7 @@ import { parseDuration } from '#shared/models/DomainCollection/query/filters/mod
 import type { QueryTruncation } from '#shared/models/DomainCollection/query/resolvers/shared.ts'
 import { detectTypeFromPath } from '#shared/models/Markdown/Collection/entityTypes.ts'
 import { Document } from '#shared/models/Markdown/mod.ts'
-import { MEMORY_PATH_SEGMENT } from '#shared/models/Memory/mod.ts'
+import { availableMemoryDocument, MEMORY_PATH_SEGMENT } from '#shared/models/Memory/mod.ts'
 import { isAIChatPath, parseTimePath, weekDir } from '#shared/nbfs/mod.ts'
 import type { TimingDetail } from '#shared/timing/summary.ts'
 import type { ContextAdjustment } from '#universal/ai/contextAdjustment.ts'
@@ -323,7 +323,12 @@ export default class ChatContext {
   }
 
   private contextCollection(docs: Array<{ path: string; doc: Document }>): DomainCollection {
-    const prepared = docs.map((entry) => {
+    // Baseline, additional queries and resumed sessions can all bring memory in as a regular document.
+    const eligible = docs.filter(
+      ({ path: file, doc }) =>
+        !('/' + file).includes(MEMORY_PATH_SEGMENT) || (!doc.yamlError && availableMemoryDocument(doc.yaml)),
+    )
+    const prepared = eligible.map((entry) => {
       const reads = documentAttachmentReads(
         path.isAbsolute(entry.path) ? path.relative(this.baseDir, entry.path) : entry.path,
         entry.doc,
@@ -536,7 +541,7 @@ export default class ChatContext {
       },
       fetchMs,
       collectionMs,
-      size: allDocs.length,
+      size: this.contextPaths.length,
     }
   }
 
