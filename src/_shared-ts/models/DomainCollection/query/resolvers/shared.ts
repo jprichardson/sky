@@ -97,8 +97,11 @@ export function matchesTagFilter(doc: Document, filter: TagFilter): boolean {
   return true
 }
 
-export function matchesTextFilter(doc: Document, filter: TextFilter): boolean {
-  if (filter.bodyContains && !matchesBodyContains(doc, filter.bodyContains)) return false
+export function matchesTextFilter(doc: Document, filter: TextFilter, transcripts?: readonly string[]): boolean {
+  if (filter.bodyContains) {
+    const term = filter.bodyContains.toLowerCase()
+    if (!matchesBodyContains(doc, term) && !transcripts?.some((text) => text.includes(term))) return false
+  }
   if (filter.relReasonContains) return matchesRelReasonContains(doc, filter.relReasonContains, filter.relContains)
   if (filter.relContains && !matchesRelContains(doc, filter.relContains)) return false
   return true
@@ -288,6 +291,7 @@ export function sortByDateDesc(
 /** State shared by every entity module, built once per resolver set. */
 export interface ResolverContext {
   readonly domain: DomainCollection
+  readonly transcripts?: ReadonlyMap<string, readonly string[]>
   readonly resolveNames: NameResolver
   /** The Day row for a dated document, for the nested `day` field. */
   dayFor(doc: Document, path: string): MappedDay | null

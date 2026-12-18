@@ -25,13 +25,14 @@ export function matchesDocumentFilter(
   path: string,
   filter: DocumentFilter,
   resolveNames?: NameResolver,
+  transcripts?: readonly string[],
 ): boolean {
   if (!matchesDatedFilter(doc, filter, path)) return false
   if (filter.type && detectTypeFromPath(path) !== filter.type) return false
   if (filter.pathContains && !path.includes(filter.pathContains)) return false
   if (!matchesInvolvesFilter(doc, filter, resolveNames)) return false
   if (!matchesTagFilter(doc, filter)) return false
-  if (!matchesTextFilter(doc, filter)) return false
+  if (!matchesTextFilter(doc, filter, transcripts)) return false
   return true
 }
 
@@ -52,6 +53,7 @@ export default {
   // a broad tag query returned 2022 files and cut the current ones. Undated
   // entity files sink to the end.
   sortByDate: true,
-  matches: (doc, filter, path, ctx) => matchesDocumentFilter(doc, path, filter, ctx.resolveNames),
+  matches: (doc, filter, path, ctx) =>
+    matchesDocumentFilter(doc, path, filter, ctx.resolveNames, ctx.transcripts?.get(path)),
   mapper: () => perRow(docToDocument),
 } satisfies EntitySpec<DocumentFilter, ReturnType<typeof docToDocument>>

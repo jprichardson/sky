@@ -38,6 +38,7 @@ export function matchesVideoFilter(
   filter: VideoFilter,
   path?: string,
   resolveNames?: NameResolver,
+  transcripts?: readonly string[],
 ): boolean {
   if (!matchesDatedFilter(doc, filter, path)) return false
   // Exact from/to mirror MessageFilter: the selector transpiler turns `video[from="X"]`
@@ -53,7 +54,7 @@ export function matchesVideoFilter(
   if (filter.medium && !matchesExact(doc, 'medium', filter.medium)) return false
   if (filter.summaryContains && !matchesContains(doc, 'summary', filter.summaryContains)) return false
   if (!matchesTagFilter(doc, filter)) return false
-  if (!matchesTextFilter(doc, filter)) return false
+  if (!matchesTextFilter(doc, filter, transcripts)) return false
   if (!matchesInvolvesFilter(doc, filter, resolveNames)) return false
   return true
 }
@@ -79,6 +80,7 @@ export function docToVideo(doc: Document, path: string, day: MappedDay | null = 
 export default {
   type: 'video',
   sortByDate: true,
-  matches: (doc, filter, path, ctx) => matchesVideoFilter(doc, filter, path, ctx.resolveNames),
+  matches: (doc, filter, path, ctx) =>
+    matchesVideoFilter(doc, filter, path, ctx.resolveNames, ctx.transcripts?.get(path)),
   mapper: (ctx) => perRow((doc, path) => docToVideo(doc, path, ctx.dayFor(doc, path))),
 } satisfies EntitySpec<VideoFilter, ReturnType<typeof docToVideo>>

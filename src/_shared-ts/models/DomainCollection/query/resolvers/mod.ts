@@ -58,6 +58,8 @@ export type { TrackingFilter } from './tracking.ts'
 export type { VideoFilter } from './video.ts'
 
 export interface DomainResolverOptions {
+  /** Lowercase transcript text by document path for callers that have already resolved readable attachments. */
+  transcripts?: ResolverContext['transcripts']
   /**
    * Interaction-score lookup for fuzzy person-name resolution (raw name in,
    * score out). The notebook service supplies this from its ScoringStore so
@@ -81,6 +83,7 @@ export function createDomainResolvers(store: MarkdownStore, options: DomainResol
   const located = new Map<string, { version: number; places: string[] }>()
   const ctx: ResolverContext = {
     domain,
+    transcripts: options.transcripts,
     // Resolve a name to all known aliases via PeopleStore, with token + score
     // fallback for informal references. e.g., "JW" → ["James Robert Wheeler",
     // "JW", "Jim Wheeler"]; "James" → the highest-scored James's names.

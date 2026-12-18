@@ -425,6 +425,8 @@ const FILTER_TYPES: Record<string, FilterDef> = {
       month: 'Int',
       whoContains: 'String',
       whoNotContains: 'String',
+      series: 'String # Recurring name in meeting metadata, tags or filename, including singular and plural variants',
+      summaryContains: 'String',
       medium: 'String',
       tagsContains: 'String',
       tagsContainsAny: '[String!]',
