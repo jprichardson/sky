@@ -199,6 +199,17 @@ test('a Notion page and table are made things at their address', () => {
   })
 
   assert({
+    given: 'an existing Notion page edited with an image',
+    should: 'record an update to the page at its existing address',
+    actual: madeBy({
+      tool: 'notion_edit',
+      input: { image: 'chart.png' },
+      output: { success: true, files: [{ title: 'Atlas', url: 'https://www.notion.so/p1' }] },
+    }),
+    expected: [{ kind: 'page', title: 'Atlas', action: 'updated', url: 'https://www.notion.so/p1' }],
+  })
+
+  assert({
     given: 'a tool Sky Made does not follow',
     should: 'make nothing',
     actual: madeBy({ tool: 'notebook_query', input: {}, output: { success: true, files: [] } }),

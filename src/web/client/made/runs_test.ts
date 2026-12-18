@@ -17,9 +17,10 @@ test('a chat run points at Sky Made only when it made something the page lists',
       madeByRun(run('markdown_pdf', { file: '/tmp/a.md' }, { success: true, pdfPath: '/tmp/a.pdf' })),
       madeByRun(run('ai_image', { prompt: 'A lighthouse' }, { success: true, images: ['/tmp/a.png'] })),
       madeByRun(run('notion_new', { title: 'Checklist' }, { success: true, url: 'https://www.notion.so/p1' })),
+      madeByRun(run('notion_edit', { image: 'chart.png' }, { success: true, url: 'https://www.notion.so/p1' })),
       madeByRun(run('google_agent', {}, { success: true, files: [{ title: 'Budget', action: 'updated' }] })),
     ],
-    expected: [true, true, true, true, true],
+    expected: [true, true, true, true, true, true],
   })
   assert({
     given:

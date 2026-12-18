@@ -155,7 +155,7 @@ export function madeBy(run: Pick<MadeRun, 'tool' | 'input' | 'output'>): MadeDra
       })
   }
 
-  if (run.tool === 'notion_new' || run.tool === 'notion_table_new') {
+  if (run.tool === 'notion_new' || run.tool === 'notion_table_new' || run.tool === 'notion_edit') {
     const files = Array.isArray(output.files) ? output.files.map(fields) : []
     const first = files[0] ?? {}
     const url = text(first.url) || text(output.url)
@@ -165,7 +165,7 @@ export function madeBy(run: Pick<MadeRun, 'tool' | 'input' | 'output'>): MadeDra
       {
         kind: 'page',
         title,
-        action: 'created',
+        action: run.tool === 'notion_edit' ? 'updated' : 'created',
         url,
         ...(run.tool === 'notion_table_new' ? { detail: 'table' } : {}),
       },

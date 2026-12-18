@@ -24,7 +24,8 @@ export function madeByRun(run: MakerRun): boolean {
     return input.draft !== true && output.draft !== true && typeof output.pdfPath === 'string'
   if (run.tool === 'ai_image') return Array.isArray(output.images) || Array.isArray(output.imageArtifacts)
   if (run.tool === 'ai_podcast') return typeof output.path === 'string'
-  if (run.tool === 'notion_new' || run.tool === 'notion_table_new') return typeof output.url === 'string'
+  if (run.tool === 'notion_new' || run.tool === 'notion_table_new' || run.tool === 'notion_edit')
+    return typeof output.url === 'string'
   if (run.tool === 'google_agent')
     return (
       Array.isArray(output.files) &&

@@ -1,6 +1,6 @@
 ---
 created: 2026-12-06
-updated: 2026-12-08
+updated: 2026-12-17
 ---
 
 # Sky Made — one place for what Sky makes
@@ -46,7 +46,7 @@ The day notes stay as they were; nothing here adds a note or a field to the note
 - `ai_image`: one thing per run, with every image it saved. The chat's copies with the day are preferred,
   since they outlast a tidied Desktop.
 - `google_agent`: one thing per file the mission created or changed. Files it only read are what the thing was made from.
-- `notion_new` and `notion_table_new`: the page at its address.
+- `notion_new` and `notion_table_new` create a page. `notion_edit` adds a revision at the same address.
 - `ai_podcast`: the episode, with how long it plays and where each of its parts starts.
 
 A new maker is one more branch there, and one more kind in `web/client/made/kinds.ts`.
