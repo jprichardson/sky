@@ -1,7 +1,12 @@
 import { Button, Select, Textarea } from '@mantine/core'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { addressLabel } from '#lib/messaging/email.ts'
-import { currentDraftVersion, type WritingDraft, type WritingDraftView } from '#lib/writingVoice/draftTypes.ts'
+import {
+  currentDraftVersion,
+  supportsReviewedSend,
+  type WritingDraft,
+  type WritingDraftView,
+} from '#lib/writingVoice/draftTypes.ts'
 import { MAX_WRITING_CHARS } from '#lib/writingVoice/types.ts'
 import { MarkdownField } from '../editor/markdownEditor.tsx'
 import { renderStatic } from '../editor/wysiwyg/render.ts'
@@ -185,7 +190,7 @@ export function WritingDraftEditor<T extends WritingDraft>({
   // The editor can end the text with a newline; the edit keeps the ending its version had.
   const ending = edit ? (draft.versions.find((v) => v.version === edit.revision) ?? current).text.match(/\n*$/)![0] : ''
 
-  const withDelivery = !!sendControls && draft.source.startsWith('chat:')
+  const withDelivery = !!sendControls && supportsReviewedSend(draft)
   const versionLabel = (
     <span className="sky-writing-draft-version">
       Version {draft.revision}

@@ -12,7 +12,7 @@ import {
 } from '#lib/messaging/send.ts'
 import { hash } from '#lib/outbox/files.ts'
 import type { WritingDraftStore } from './drafts.ts'
-import { currentDraftVersion, type WritingDraft, type WritingDraftView } from './draftTypes.ts'
+import { currentDraftVersion, supportsReviewedSend, type WritingDraft, type WritingDraftView } from './draftTypes.ts'
 import { WritingVoiceError } from './types.ts'
 
 export type DraftSendHost = MessageHost & {
@@ -57,7 +57,7 @@ function destination(review: Review) {
 function check(draft: WritingDraft | undefined, revision: number, text?: string): asserts draft is WritingDraft {
   if (!draft || draft.revision !== revision || (text !== undefined && currentDraftVersion(draft).text !== text))
     throw new WritingVoiceError('This draft changed. Nothing was sent. Reopen Send on the latest version.', 409)
-  if (!draft.source.startsWith('chat:'))
+  if (!supportsReviewedSend(draft))
     throw new WritingVoiceError('Open the linked conversation in Outbox to review this reply. Nothing was sent.', 409)
 }
 

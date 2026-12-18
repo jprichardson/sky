@@ -138,6 +138,10 @@ export interface WritingDraftToolHost {
   learn(input: VoiceEditInput & { draftId?: string; draftRevision?: number }): Promise<unknown>
 }
 
+/** Only surfaces that can bind a send to the current version have a delivery toolbar. */
+export const supportsReviewedSend = (draft: WritingDraft) =>
+  draft.source.startsWith('chat:') || draft.source.startsWith('needs-response:')
+
 export const currentDraftVersion = (draft: WritingDraft): DraftVersion => draft.versions.at(-1)!
 
 /** A writer result as its draft shows it: words returned as a quote lose the quote markers. */
