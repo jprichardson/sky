@@ -18,7 +18,8 @@ import {
   type SearchScoring,
 } from './types.ts'
 
-interface Entry {
+export interface Entry {
+  doc: Document
   result: SearchResult
   absolute: string
   names: string[]
@@ -58,7 +59,7 @@ function strings(value: unknown): string[] {
   return Array.isArray(value) ? value.flatMap(strings) : []
 }
 
-function normalize(value: string): string {
+export function normalize(value: string): string {
   return value
     .toLowerCase()
     .replace(/[\s_–—-]+/g, ' ')
@@ -144,6 +145,7 @@ function buildEntry(doc: Document, absolute: string, base: string, fallback: Sea
     ? `/${date}`
     : (meetingHref(relativePath) ?? messageHref(relativePath) ?? explorerHref(relativePath))
   built.entry = {
+    doc,
     absolute,
     result: {
       relativePath,
@@ -171,7 +173,7 @@ export function warmSearchIndex(store: MarkdownStore, base: string): number {
   return entriesOf(store, path.resolve(base)).length
 }
 
-function entriesOf(store: MarkdownStore, base: string): Entry[] {
+export function entriesOf(store: MarkdownStore, base: string): Entry[] {
   const saved = cache.get(store)
   if (saved?.version === store.version && saved.base === base) return saved.entries
   const sources = [

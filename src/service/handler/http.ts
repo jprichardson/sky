@@ -44,6 +44,7 @@ import { serveVideo } from './attachments/serveVideo.ts'
 import { type AutomationsRoutesOptions, createAutomationRoutes } from './automations/mod.ts'
 import { type ChatRoutesOptions, createChatRoutes } from './chat/mod.ts'
 import { type ClockRoutesOptions, createClockRoutes } from './clock/mod.ts'
+import { collections } from './collections/mod.ts'
 import { createDayRoutes } from './day/mod.ts'
 import { loadOwnerNames } from './day/record.ts'
 import { createReviewRoutes } from './day/review/routes.ts'
@@ -139,6 +140,7 @@ export interface HttpHandlerOptions {
   /** The automations page's host; absent, /automations/_api is not served */
   automations?: AutomationsRoutesOptions
   agents?: AgentsHost
+  collectionsService?: ReturnType<typeof collections>
   outbox?: OutboxRoutesOptions
   /** Installed extensions and their commands, for the extensions' screens; absent, /extensions/_api is not served */
   extensions?: ExtensionRoutesOptions
@@ -227,6 +229,19 @@ export function createHttpApp(options: HttpHandlerOptions): Hono {
             (() => scoresFrom(store.getPeopleWithScores(), store.getOrganizationsWithScores(), [])),
         })
       : null
+
+  const collectionService =
+    options.collectionsService ??
+    collections({
+      base: markdownBaseDir,
+      roots: markdownDirs,
+      store: markdownStore,
+      scoreFor: createScoreLookup(options.store),
+      data: userDataDir,
+      host: options.agents,
+      trashDir,
+    })
+  app.route('/shared', collectionService.connections)
 
   // Sky's own pages and programs on this Mac; see localRequest.ts
   app.use('*', localRequestsOnly())
@@ -467,6 +482,19 @@ export function createHttpApp(options: HttpHandlerOptions): Hono {
     app.route('/meetings/_api', calendar)
   }
 
+  app.route('/collections/_api', collectionService.routes)
+  app.on(
+    'GET',
+    [
+      '/collections',
+      '/collections/new',
+      '/collections/connections',
+      '/collections/share',
+      '/collections/view/:id',
+      '/collections/edit/:id',
+    ],
+    (c) => c.html(renderAppHtml('sky · Collections')),
+  )
   if (options.agents) app.route('/agents/_api', createAgentRoutes(options.agents, options.workstreams))
 
   // The automations page's data: the status report. The page itself is /automations, below.

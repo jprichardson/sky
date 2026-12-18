@@ -55,6 +55,7 @@ export function createTestHttpApp(
     todoPriority?: import('./day/mod.ts').DayRoutesOptions['todoPriority']
     reminderPriority?: import('./day/mod.ts').DayRoutesOptions['reminderPriority']
     journal?: import('./journal/mod.ts').JournalOptions
+    collectionsService?: import('./http.ts').HttpHandlerOptions['collectionsService']
     agents?: import('#lib/agents/host.ts').AgentsHost
     automations?: AutomationsRoutesOptions
     workstreams?: WorkstreamsRoutesOptions
@@ -107,6 +108,7 @@ export function createTestHttpApp(
     },
     journal: options.journal,
     agents: options.agents,
+    collectionsService: options.collectionsService,
     automations: options.automations,
     workstreams: options.workstreams,
     tracking: options.tracking,

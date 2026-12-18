@@ -44,6 +44,7 @@ import { createYogaInstance } from './graphql/schema.ts'
 import type { AutomationsRoutesOptions } from './handler/automations/mod.ts'
 import type { ChatRoutesOptions } from './handler/chat/mod.ts'
 import type { ClockRoutesOptions } from './handler/clock/mod.ts'
+import { collections } from './handler/collections/mod.ts'
 import type { ReviewRuntime } from './handler/day/review/types.ts'
 import type { ExtensionRoutesOptions } from './handler/extensions/routes.ts'
 import type { FutureRoutesOptions } from './handler/future/mod.ts'
@@ -65,6 +66,7 @@ import { NotebookChanges } from './notebookChanges.ts'
 import { createEntityDetector, type PathConfig } from './scanner/entities.ts'
 import { createScanners } from './scanner/scan.ts'
 import { scanDirectories, scanFiles } from './scanner/walkDirs.ts'
+import { createScoreLookup } from './scoring/contacts.ts'
 import { Store } from './store.ts'
 import type { MarkdownStoreConfig } from './stores/mod.ts'
 
@@ -289,9 +291,21 @@ export function createServer(options: ServerOptions): Server {
   let wsHandler: ReturnType<typeof createWebSocketHandler> | null = null
 
   // Create Hono app (called after markdownStore is ready)
+  let stopCollections: (() => void) | undefined
   function createApp() {
+    const collectionService = collections({
+      base: markdownBaseDir,
+      roots: markdownDirs,
+      data: options.userDataDir ?? DIR_USER_DATA,
+      store: markdownStore,
+      scoreFor: createScoreLookup(store),
+      host: options.agents,
+      tailnet: options.tailnet,
+    })
+    if (options.agents) stopCollections = collectionService.start()
     const yoga = createYogaInstance(store, markdownStore, { baseDir: markdownBaseDir, dirs: markdownDirs })
     return createHttpApp({
+      collectionsService: collectionService,
       store,
       yoga,
       markdownStore,
@@ -403,6 +417,7 @@ export function createServer(options: ServerOptions): Server {
     },
 
     stop() {
+      stopCollections?.()
       wsHandler?.close()
       wsHandler = null
       notebookChanges.close()
