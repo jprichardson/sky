@@ -412,6 +412,164 @@ test('notion client - a new table is made from its CREATE TABLE statement and sa
   })
 })
 
+const pageId = '0123456789abcdef0123456789abcdef'
+const uploadId = 'aaaa1111-1111-4444-8888-111111111111'
+const uploadURL = 'https://api.notion.com/v1/file_uploads/test/send'
+const ticket = {
+  file_upload_id: uploadId,
+  upload_url: uploadURL,
+  upload_method: 'POST',
+  upload_form_field: 'file',
+  upload_headers: { authorization: 'Bearer upload-only' },
+}
+const answer = (value: unknown) => json(reply(0, toolText(JSON.stringify(value))))
+
+test('notion client - a local image is sent once with the single-use grant, then inserted by reference', async () => {
+  const mcp = mcpFake([answer(ticket), answer({ page_id: pageId })])
+  const posts: unknown[] = []
+  const fetchFn = (async (url: string | URL | Request, init?: RequestInit) => {
+    if (String(url) !== uploadURL) return mcp.fetchFn(url, init)
+    if (!(init?.body instanceof FormData)) throw new Error('Expected a multipart upload')
+    const file = init.body.get('file') as File
+    posts.push([
+      init?.method,
+      init?.redirect,
+      new Headers(init?.headers).get('authorization'),
+      file.name,
+      await file.text(),
+    ])
+    return json({
+      file_upload_id: uploadId,
+      content_length: file.size,
+      content_type: file.type,
+      status: 'uploaded',
+      markdown_source: `file-upload://${uploadId}`,
+    })
+  }) as typeof fetch
+  const client = new NotionClient(grant(), keychain(), { fetchFn })
+  const content = await client.uploadImage(new File(['pixels'], 'chart.jpeg', { type: 'image/jpeg' }))
+  const position = { type: 'before_content', anchor: '## Next steps' } as const
+  const warnings = await client.editPage(pageId, { content, position })
+  assert({
+    given: 'an upload ticket and a specific insertion point',
+    should: 'send only the file to the upload endpoint and insert one block without rewriting any text',
+    actual: [posts, mcp.sent.slice(2).map((call) => call.params), warnings],
+    expected: [
+      [['POST', 'error', 'Bearer upload-only', 'chart.jpeg', 'pixels']],
+      [
+        { name: 'notion-create-file-upload', arguments: { filename: 'chart.jpeg' } },
+        {
+          name: 'notion-update-page',
+          arguments: {
+            page_id: pageId,
+            command: 'insert_content',
+            content: `<image source="file-upload://${uploadId}" />`,
+            position,
+            allow_async: false,
+          },
+        },
+      ],
+      [],
+    ],
+  })
+})
+
+test('notion client - reject untrusted destinations and incomplete uploads without exposing a ticket', async () => {
+  const mcp = mcpFake([
+    answer({ ...ticket, upload_url: 'https://api.notion.com.example.com/send' }),
+    answer(ticket),
+    answer(ticket),
+    answer(ticket),
+  ])
+  let posts = 0
+  const fetchFn = (async (url: string | URL | Request, init?: RequestInit) => {
+    if (String(url) === NOTION_MCP_URL) return mcp.fetchFn(url, init)
+    posts++
+    if (posts === 1) return json({ message: 'upload-only' }, 413)
+    if (posts === 2) throw new Error('failed at upload-only')
+    return json({
+      file_upload_id: uploadId,
+      status: 'pending',
+      content_length: 1,
+      content_type: 'image/png',
+      markdown_source: `file-upload://${uploadId}`,
+    })
+  }) as typeof fetch
+  const client = new NotionClient(grant(), keychain(), { fetchFn })
+  const run = () =>
+    client.uploadImage(new File(['a'], 'chart.png', { type: 'image/png' })).catch((error: Error) => error.message)
+  const errors = [await run(), await run(), await run(), await run()]
+  assert({
+    given: 'a spoofed origin, a rejected upload, a network failure and a pending file',
+    should: 'block the first before sending and never expose the one-time credential or report success',
+    actual: [
+      posts,
+      errors[0]?.includes('destination'),
+      errors[1]?.includes('413'),
+      errors[2]?.includes('interrupted'),
+      errors[3]?.includes('did not confirm'),
+      errors.some((message) => message.includes('upload-only')),
+    ],
+    expected: [3, true, true, true, true, false],
+  })
+})
+
+test('notion client - a queued text replacement is polled and its warnings survive', async () => {
+  const mcp = mcpFake([
+    answer({ object: 'async_task', id: 'task-1', status: 'queued', poll_after_seconds: 1 }),
+    answer({ status: 'succeeded', result: { page_id: pageId, warnings: [{ message: 'Check indentation.' }] } }),
+  ])
+  const client = new NotionClient(grant(), keychain(), { fetchFn: mcp.fetchFn })
+  const warnings = await client.editPage(pageId, { replace: 'Draft', content: 'Ready' })
+  assert({
+    given: 'a queued response to a synchronous request',
+    should: 'poll the same task instead of applying the change again',
+    actual: [warnings, mcp.sent.slice(2).map((call) => call.params)],
+    expected: [
+      ['Check indentation.'],
+      [
+        {
+          name: 'notion-update-page',
+          arguments: {
+            page_id: pageId,
+            command: 'update_content',
+            content_updates: [{ old_str: 'Draft', new_str: 'Ready' }],
+            allow_async: false,
+          },
+        },
+        { name: 'notion-get-async-task', arguments: { task_id: 'task-1' } },
+      ],
+    ],
+  })
+})
+
+test('notion client - edit checks distinguish a page body from metadata, views and other pages', async () => {
+  const page = {
+    title: 'Atlas',
+    metadata: { type: 'page' },
+    url: `https://app.notion.com/p/${pageId}`,
+    text: '<page>\n<properties>Atlas</properties>\n<content>Project notes</content>\n</page>',
+  }
+  const mcp = mcpFake([
+    answer(page),
+    answer({ ...page, metadata: { type: 'database' } }),
+    answer({ ...page, url: 'https://app.notion.com/p/11111111111111111111111111111111' }),
+    answer({ ...page, text: '<page>Not loaded</page>' }),
+  ])
+  const client = new NotionClient(grant(), keychain(), { fetchFn: mcp.fetchFn })
+  const read = () =>
+    client.editablePage(pageId).then(
+      (value) => value.content,
+      () => 'blocked',
+    )
+  assert({
+    given: 'a page, a database, the wrong page and an incomplete response',
+    should: 'use only the identified page body for matching',
+    actual: [await read(), await read(), await read(), await read()],
+    expected: ['Project notes', 'blocked', 'blocked', 'blocked'],
+  })
+})
+
 test('notion client - a tool’s JSON error reads as Notion’s own message', async () => {
   const error = JSON.stringify({
     name: 'APIResponseError',

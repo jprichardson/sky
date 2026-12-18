@@ -1,6 +1,6 @@
 ---
 created: 2026-10-24
-updated: 2026-11-08
+updated: 2026-12-17
 ---
 
 # notion — Notion commands
@@ -13,6 +13,7 @@ updated: 2026-11-08
   the pages above it and its last edit as fields, so the chat reads it unescaped and the pager counts real text.
   It shares the pager in `commands/lib/chat/readPage.ts` with `google:read`, so both cut long reads the same way.
 - `notion:new` creates a page: private, under a page, at the top of a teamspace, or as a row in a table.
+- `notion:edit` inserts Markdown or a local image into an existing page, or replaces one exact passage.
 - `notion:table:new` creates a table (a Notion database) on a page or private, with its first rows if given.
 - Links drop Notion's `pvs` tracking parameter; Notion's links are `app.notion.com/p/<id>`.
 - `notion_find` and `notion_read` are auto-approved ai:chat tools.
@@ -25,7 +26,7 @@ updated: 2026-11-08
 
 ## How Sky signs in
 
-Sky reaches Notion through the MCP server Notion hosts for AI apps (`https://mcp.notion.com/mcp`), not its REST API.
+Sky signs in through the MCP server Notion hosts for AI apps (`https://mcp.notion.com/mcp`).
 The sign-in decided it: the person presses Connect, allows Sky on Notion's own page, and is done.
 
 The server's sign-in fits an app that runs on the person's Mac and whose code is public:
@@ -51,7 +52,7 @@ What it costs:
 
 - Notion labels the server beta and changes its tools often. Their names live in `lib/notion/client.ts` alone,
   and Sky's commands wrap them, so a rename on Notion's side is one edit there.
-- The grant is good for the MCP server only, so every Notion request goes through its tools.
+- The grant is good for the MCP server only. The file upload tool issues its own single-use authorization.
 - Enterprise admins can limit which AI apps connect; such a workspace has to approve Sky first.
 
 ## Calls
@@ -96,9 +97,25 @@ to `notion:read`, so the spec costs nothing on other turns.
 
 A tool Notion refuses often answers with a JSON error; the client passes on the `message` inside it.
 
+## Editing and uploading
+
+`notion:edit` reads the page before a write and checks that an anchor or replacement matches once in the body.
+Inserts use Notion's block positions. A replacement sends just the old and new text.
+Neither operation replaces the whole page or requests permission to delete child pages.
+The [page update tool](https://developers.notion.com/guides/mcp/tools-pages-reference) can return a queued task
+even for a synchronous call. Poll that task by ID. Repeating the write can insert the same block twice.
+
+Chat uses its shared file grants for text edits, with a `notion:` prefix to keep page IDs separate from Drive IDs.
+An image upload asks to share that file with that page each time. A page grant alone cannot authorize a local upload.
+The [upload tool](https://developers.notion.com/guides/mcp/tools-files-reference) gives Sky a short-lived URL
+and authorization for one multipart POST to Notion. The MCP sign-in stays with the MCP server.
+The upload receipt supplies the image source for the page edit. A successful transfer alone says nothing about
+whether the image is on the page. Sky reads the page again and checks for a new Notion file reference in an image
+block at the requested position. A placeholder or an uncertain edit calls for inspecting the page before retrying.
+
 ## Not built
 
-- Editing, moving or deleting pages, and comments.
+- Moving or deleting pages, editing page properties, and comments.
 - Creating a teamspace: Notion's tools have none.
 - Adding many rows to an existing table in one go; `notion:new` adds one row at a time.
 - More than one workspace at a time; connecting again replaces the grant.

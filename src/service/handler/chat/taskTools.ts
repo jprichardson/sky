@@ -25,6 +25,7 @@ export function createTaskTools(options: {
       description:
         'Use the selected browser when the user explicitly requests it or a website operation needs it. ' +
         'Prefer connected tools for supported operations. If a tool lacks the specific operation, use the browser for that part, even in a connected app. Check its report for limitations and prior changes first. ' +
+        'Use notion_edit for Notion page edits and local image uploads, including attachments from this chat. ' +
         'Never bypass failed authentication, disabled permissions, approvals or declined actions. Use the dedicated tools for sending messages, Gmail Trash, email searches and reads, and paginating results. ' +
         'A small browser task does not require a plan; create a live checklist only for delegated work with several meaningful outcomes. ' +
         'Give the objective and destination folder when collecting files. Only completed means the whole task succeeded. Check partial results before retrying. ' +

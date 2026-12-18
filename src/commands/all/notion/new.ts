@@ -9,6 +9,7 @@ import { Arg, Command, CommandResult, Flag } from '#commands/mod.ts'
 import type { CommandArgs, CommandDescription, InferParams } from '#commands/mod.ts'
 import { NOTION_NOT_CONNECTED, NotionError, openNotion } from '#lib/notion/mod.ts'
 import { columnsOf } from './lib/columns.ts'
+import { notionFile } from './lib/page.ts'
 import { placeFor } from './lib/place.ts'
 
 const params = {
@@ -30,7 +31,7 @@ type Result = {
   report: string
   url?: string
   /** External files this call concerned — the chat host records them on the transcript. */
-  files: Array<{ title: string; url: string }>
+  files: ReturnType<typeof notionFile>[]
 }
 
 declare module '#commands/lib/core/CommandTypesRegistry.ts' {
@@ -50,7 +51,7 @@ export default class NotionNewTask extends Command {
       '`properties`), or a teamspace’s name; left out, the page is private. `content` is Markdown — headings, ' +
       'lists, to-dos, quotes, tables, code — and for Notion’s own blocks (callouts, toggles, tabs, columns, colors) ' +
       'its markup, which notion:read returns for notion://docs/notion-flavored-markdown-spec. Never repeat the ' +
-      'title in the content. Returns the new page’s link.',
+      'title in the content. Returns the new page’s link. Use notion_edit with that link for local images or later edits.',
     usage: [
       'sky notion:new "Atlas launch plan" --content "## Goals\n\n- Ship in March"',
       'sky notion:new "Kickoff notes" --parent <page-link>',
@@ -91,7 +92,11 @@ export default class NotionNewTask extends Command {
       const url = made?.url
       const report = `Created “${title}” ${place.where}${url ? `: ${url}` : '. Notion did not send its link.'}`
       context.output.log(report)
-      return CommandResult.success({ report, ...(url ? { url } : {}), files: url ? [{ title, url }] : [] })
+      return CommandResult.success({
+        report,
+        ...(url ? { url } : {}),
+        files: url ? [notionFile(title, url, 'created')] : [],
+      })
     } catch (error) {
       if (error instanceof NotionError) return CommandResult.fail(error.message)
       throw error

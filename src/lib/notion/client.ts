@@ -1,7 +1,9 @@
+import { setTimeout as delay } from 'node:timers/promises'
 import type { SecretsProvider } from '#lib/secrets/SecretsProvider.ts'
 import { NOTION_NOT_CONNECTED, NOTION_SIGNED_OUT, NOTION_UNREACHABLE, NotionError } from './errors.ts'
 import { grantExpired, NOTION_MCP_URL, type NotionGrant, refreshNotionGrant } from './oauth.ts'
 import { loadNotionGrant, saveNotionGrant } from './secrets.ts'
+import { sendImage } from './upload.ts'
 
 /**
  * Notion through the MCP server it runs for AI apps. A call is one JSON-RPC
@@ -46,6 +48,10 @@ export type NotionSearch = { matches: NotionMatch[] } | { text: string }
 
 /** A page as read: its own text in Notion's markup, and what Notion says about it. */
 export type NotionPage = { text: string; title?: string; url?: string; path?: string; edited?: string }
+
+export type NotionPosition = { type: 'start' | 'end' } | { type: 'before_content' | 'after_content'; anchor: string }
+
+export type NotionEdit = { content: string } & ({ position: NotionPosition } | { replace: string })
 
 /** One of a table's data sources: where its rows go, and the name of its title column. */
 export type NotionDataSource = { id: string; titleColumn?: string }
@@ -114,6 +120,56 @@ export class NotionClient {
   /** What a link or id points at, read the way a fetch reads it. */
   async target(id: string): Promise<NotionTarget> {
     return targetOf(await this.tool('notion-fetch', { id }), id)
+  }
+
+  /** Bind the edit and its preflight to the same page. A database or view is never a writable page here. */
+  async editablePage(id: string) {
+    const raw = await this.tool('notion-fetch', { id })
+    const target = targetOf(raw, id)
+    if (target.kind !== 'page' || target.id !== id)
+      throw new NotionError('Notion did not return the requested page. Check its page link or ID.', 'tool')
+    const page = pageOf(raw)
+    const content = /<content>([\s\S]*)<\/content>/.exec(page.text)?.[1]
+    if (content === undefined && !/<content\s*\/>|<blank-page\b/.test(page.text))
+      throw new NotionError('Notion did not return the page body. Check it with notion:read.', 'tool')
+    return { title: page.title, url: page.url, content: content ?? '' }
+  }
+
+  /** Only the returned image markup leaves the upload flow. Its one-use authorization stays here. */
+  async uploadImage(file: File): Promise<string> {
+    const ticket = await this.tool('notion-create-file-upload', { filename: file.name })
+    return sendImage(ticket, file, this.options)
+  }
+
+  /** A single insert or unique replacement. Never authorize deletion of children or rewrite the page. */
+  async editPage(id: string, edit: NotionEdit): Promise<string[]> {
+    const change =
+      'replace' in edit
+        ? { command: 'update_content', content_updates: [{ old_str: edit.replace, new_str: edit.content }] }
+        : { command: 'insert_content', content: edit.content, position: edit.position }
+    let result = editReceipt(await this.tool('notion-update-page', { page_id: id, ...change, allow_async: false }))
+    // Even a synchronous request can return a task. Poll that task, never repeat the write.
+    if (result.object === 'async_task') {
+      const task = named(result.id)
+      let budget = CALL_TIMEOUT_MS
+      while (task && ['queued', 'running', 'retrying'].includes(String(result.status))) {
+        const wait = Math.max(1, Number(result.poll_after_seconds ?? 2)) * 1000
+        if (!Number.isFinite(wait) || wait > budget) break
+        budget -= wait
+        await delay(wait, undefined, { signal: this.options.signal })
+        result = editReceipt(await this.tool('notion-get-async-task', { task_id: task }))
+      }
+      if (result.status === 'failed')
+        throw new NotionError(named(record(result.error).message) ?? 'Notion could not finish the edit.', 'tool')
+      if (result.status !== 'succeeded')
+        throw new NotionError('Notion has not confirmed the queued edit. It may still finish.', 'request')
+      result = record(result.result)
+    }
+    if (notionId(named(result.page_id) ?? '') !== id)
+      throw new NotionError('Notion did not confirm the edited page ID.', 'request')
+    return Array.isArray(result.warnings)
+      ? result.warnings.map((warning) => named(record(warning).message) ?? 'Notion reported a change to the edit.')
+      : []
   }
 
   /** The teamspaces whose names match, the person's own first; with no words, some of each. */
@@ -326,6 +382,14 @@ const record = (value: unknown) =>
   value && typeof value === 'object' ? (value as Record<string, unknown>) : ({} as Record<string, unknown>)
 
 const named = (value: unknown) => (typeof value === 'string' && value.trim() ? value.trim() : undefined)
+
+function editReceipt(text: string): Record<string, unknown> {
+  try {
+    return record(JSON.parse(text))
+  } catch {
+    throw new NotionError('Notion returned an unreadable edit result.', 'request')
+  }
+}
 
 /** Notion's links carry a tracking parameter; the page is the same without it. */
 export function cleanLink(url: string): string {
