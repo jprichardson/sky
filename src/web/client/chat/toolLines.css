@@ -97,10 +97,16 @@ a.sky-tool-file:hover,
   text-decoration: underline;
 }
 
-/* A query as a block, colored by token; the same block wherever a query appears */
-.sky-tool-code,
+.sky-tool-lines > .sky-graphql {
+  align-self: stretch;
+}
+
+.sky-tool-lines:has(> .sky-graphql:only-child) {
+  padding: 0;
+  background: none;
+}
+
 .sky-tool-json,
-.sky-tool-details .sky-tool-code,
 .sky-tool-details .sky-tool-json {
   margin: 3px 0 0;
   max-height: none;
@@ -113,25 +119,8 @@ a.sky-tool-file:hover,
   tab-size: 2;
 }
 
-.sky-tool-cut,
-.sky-gql-punct {
+.sky-tool-cut {
   color: var(--sky-dim);
-}
-
-.sky-gql-arg {
-  color: var(--sky-text-2);
-}
-
-.sky-gql-string {
-  color: var(--sky-code-string);
-}
-
-.sky-gql-number {
-  color: var(--sky-code-number);
-}
-
-.sky-gql-keyword {
-  color: var(--sky-code-keyword);
 }
 
 /* A tool's input or output, field by field: the name at the left, its value beside */
@@ -154,14 +143,12 @@ a.sky-tool-file:hover,
   min-width: 0;
 }
 
-.sky-tool-fields .sky-tool-code,
 .sky-tool-fields .sky-tool-json {
   margin-top: 0;
 }
 
 /* A value can be a whole brief or a document's worth of result: it scrolls in place past this, the page does not grow by it */
 .sky-tool-fields .sky-tool-text,
-.sky-tool-fields .sky-tool-code,
 .sky-tool-fields .sky-tool-json,
 .sky-tool-fields .sky-tool-list {
   max-height: 28rem;

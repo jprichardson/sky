@@ -2,9 +2,10 @@ import { Fragment } from 'react'
 import { toolDisplayName } from '#universal/ai/toolDisplay.ts'
 import { renderStatic } from '../editor/wysiwyg/render.ts'
 import { fileHref } from '../explorer/explorer.tsx'
+import { GraphQLBlock } from '../lib/GraphQLBlock.tsx'
 import { RenderedHtml } from '../lib/renderedHtml.tsx'
 import { chatLinkHref } from './chatLinks.ts'
-import { type CallEntry, GRAPHQL, graphqlTokens, humanize, parseToolLine, type ToolEntry } from './toolLines.ts'
+import { type CallEntry, GRAPHQL, humanize, parseToolLine, type ToolEntry } from './toolLines.ts'
 
 /** A notebook-relative markdown path — a file with a page of its own. */
 const NOTEBOOK_FILE = /^(?!\/)[^\s"]+\.md$/
@@ -34,6 +35,8 @@ function LineEntry({ entry }: { entry: ToolEntry }) {
       return <NotebookLink path={entry.text} className="sky-tool-entry sky-tool-said sky-tool-file" />
     return <TextBlock className="sky-tool-entry sky-tool-said" text={entry.text} />
   }
+  if (entry.graphql && entry.detail !== null)
+    return <GraphQLBlock code={entry.detail} title={toolDisplayName(entry.tool)} cut={entry.cut} />
   return (
     <div className="sky-tool-entry sky-tool-call">
       <div className="sky-tool-call-name">{toolDisplayName(entry.tool)}</div>
@@ -57,27 +60,8 @@ function render(markdown: string): string | null {
   }
 }
 
-/** A query, colored by token; a record cut short ends in an ellipsis. */
-function GraphQLBlock({ code, cut = false }: { code: string; cut?: boolean }) {
-  return (
-    <pre className="sky-tool-code">
-      {graphqlTokens(code).map((token, i) =>
-        token.type === 'text' ? (
-          <Fragment key={i}>{token.text}</Fragment>
-        ) : (
-          <span key={i} className={`sky-gql-${token.type}`}>
-            {token.text}
-          </span>
-        ),
-      )}
-      {cut && <span className="sky-tool-cut">…</span>}
-    </pre>
-  )
-}
-
 function CallDetail({ entry }: { entry: CallEntry }) {
   const detail = entry.detail ?? ''
-  if (entry.graphql) return <GraphQLBlock code={detail} cut={entry.cut} />
   if (!entry.cut && NOTEBOOK_FILE.test(detail)) return <NotebookLink path={detail} className="sky-tool-call-text" />
   return (
     <div className="sky-tool-call-text">
@@ -104,6 +88,8 @@ export function FieldsView({ value }: { value: unknown }) {
   if (typeof value === 'string') return <FieldValue name="" value={value} />
   if (value === null || typeof value !== 'object' || Array.isArray(value)) return <FieldValue name="" value={value} />
   const fields = Object.entries(value as Record<string, unknown>)
+  if (fields.length === 1 && fields[0][0] === 'graphql' && typeof fields[0][1] === 'string')
+    return <GraphQLBlock code={fields[0][1]} />
   if (fields.length === 0) return <div className="sky-tool-text sky-tool-empty">nothing</div>
   return (
     <dl className="sky-tool-fields">

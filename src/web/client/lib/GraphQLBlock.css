@@ -1,0 +1,97 @@
+.sky-graphql {
+  min-width: 0;
+  border: 1px solid var(--sky-border-soft);
+  border-radius: var(--mantine-radius-lg);
+  background: var(--sky-side);
+}
+
+.sky-graphql-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  padding: 6px 8px 6px 16px;
+  border-bottom: 1px solid var(--sky-border-soft);
+  font: 550 14px / 1.5 var(--mantine-font-family);
+  color: var(--sky-text-2);
+  user-select: none;
+}
+
+.sky-graphql-head > svg {
+  color: var(--sky-code-keyword);
+}
+
+.sky-graphql-head > span {
+  font-weight: 400;
+}
+
+.sky-graphql-head > .sky-button {
+  --sky-action-quiet-hover: var(--sky-hover);
+  margin-left: auto;
+  font-size: 14px;
+}
+
+.sky-graphql [role='status'] {
+  padding: 10px 16px 0;
+  font-size: 14px;
+  color: var(--sky-action-danger);
+}
+
+.sky-graphql-source pre.sky-gql-code,
+.sky-rendered pre.sky-gql-code {
+  margin: 0;
+  padding: 14px 18px;
+  max-height: min(50dvh, 440px);
+  overflow: auto;
+  color: var(--sky-text-2);
+  font: 15px / 1.6 var(--mantine-font-family-monospace);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  tab-size: 2;
+  user-select: text;
+}
+
+.sky-rendered pre.sky-gql-code {
+  margin-bottom: 11px;
+  background: var(--sky-side);
+  border: 1px solid var(--sky-border-soft);
+}
+
+.sky-gql-code > code {
+  font: inherit;
+}
+
+.sky-gql-code:focus-visible {
+  outline: 2px solid var(--sky-action-focus);
+  outline-offset: -2px;
+  border-radius: var(--mantine-radius-md);
+}
+
+.sky-gql-name {
+  color: color-mix(in srgb, var(--sky-code-title) 90%, var(--sky-text));
+}
+
+.sky-gql-arg,
+.sky-gql-keyword {
+  color: var(--sky-code-keyword);
+}
+
+.sky-gql-string {
+  color: color-mix(in srgb, var(--sky-code-string) 73%, var(--sky-text));
+  display: inline-block;
+  max-width: 100%;
+  vertical-align: top;
+}
+
+.sky-gql-number {
+  color: color-mix(in srgb, var(--sky-code-number) 75%, var(--sky-text));
+}
+
+.sky-gql-variable {
+  color: color-mix(in srgb, var(--sky-code-type) 80%, var(--sky-text));
+}
+
+.sky-gql-comment {
+  color: var(--sky-text-2);
+  font-style: italic;
+}

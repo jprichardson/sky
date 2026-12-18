@@ -1,6 +1,6 @@
 import { assert, test } from '#test'
 import { toolDisplayName } from '#universal/ai/toolDisplay.ts'
-import { compactLine, dedent, graphqlTokens, parseToolLine } from './toolLines.ts'
+import { compactLine, dedent, GRAPHQL, parseToolLine } from './toolLines.ts'
 
 const PRETTY = [
   '→ notebook_query',
@@ -10,6 +10,17 @@ const PRETTY = [
   '    }',
   '  }',
 ].join('\n')
+
+test('tool fields recognize a GraphQL document after comments', () => {
+  assert({
+    given: 'queries with a leading comment and a JSON result',
+    should: 'recognize only the queries',
+    actual: ['\n # Atlas\n { notes { path } }', '# Atlas\nquery Notes { notes { path } }', '{"notes": []}'].map(
+      (value) => GRAPHQL.test(value),
+    ),
+    expected: [true, true, false],
+  })
+})
 
 test({ name: 'tool lines - a call with its query under the name reads as a query card' }, () => {
   assert({
@@ -118,33 +129,6 @@ test({ name: 'tool lines - dedent takes the common indent off' }, () => {
     should: 'leave them indented by zero and two',
     actual: dedent('    a\n\n      b\n    c'),
     expected: 'a\n\n  b\nc',
-  })
-})
-
-test({ name: 'tool lines - query tokens color names, arguments, strings, and numbers' }, () => {
-  const code = 'documents(where: {bodyContains: "Atlas", limit: 3, open: true}) { path }'
-  const tokens = graphqlTokens(code)
-  assert({
-    given: 'a query with arguments and a selection',
-    should: 'join back to the text exactly',
-    actual: tokens.map((token) => token.text).join(''),
-    expected: code,
-  })
-  const typeOf = (text: string) => tokens.find((token) => token.text === text)?.type
-  assert({
-    given: 'its tokens',
-    should: 'tell fields from arguments, strings, literals, and punctuation',
-    actual: [
-      typeOf('documents'),
-      typeOf('where'),
-      typeOf('bodyContains'),
-      typeOf('"Atlas"'),
-      typeOf('3'),
-      typeOf('true'),
-      typeOf('path'),
-      typeOf('('),
-    ],
-    expected: ['name', 'arg', 'arg', 'string', 'number', 'number', 'name', 'punct'],
   })
 })
 

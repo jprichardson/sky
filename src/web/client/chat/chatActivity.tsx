@@ -1,45 +1,9 @@
-import { Fragment, useEffect, useId, useState } from 'react'
+import { useEffect, useId, useState } from 'react'
+import { GraphQLBlock } from '../lib/GraphQLBlock.tsx'
 
 export interface TurnQueries {
   turn: number
   queries: string[]
-}
-
-/** Raw query text stays selectable and copies verbatim, including whitespace. */
-function Query({ query, index }: { query: string; index: number }) {
-  const [copy, setCopy] = useState<'idle' | 'copied' | 'failed'>('idle')
-  useEffect(() => {
-    if (copy === 'idle') return
-    const timer = setTimeout(() => setCopy('idle'), 2500)
-    return () => clearTimeout(timer)
-  }, [copy])
-  return (
-    <div className="sky-query">
-      <div className="sky-query-head">
-        <span>Query {index + 1}</span>
-        <button
-          type="button"
-          className="sky-query-copy"
-          onClick={() => {
-            if (!navigator.clipboard) {
-              setCopy('failed')
-              return
-            }
-            void navigator.clipboard.writeText(query).then(
-              () => setCopy('copied'),
-              () => setCopy('failed'),
-            )
-          }}
-        >
-          {copy === 'copied' ? 'Copied' : 'Copy query'}
-        </button>
-      </div>
-      {copy === 'failed' && <div role="status">Couldn’t copy. Select the query below to copy it.</div>}
-      <pre tabIndex={0} aria-label={`GraphQL query ${index + 1}`}>
-        <code>{query}</code>
-      </pre>
-    </div>
-  )
 }
 
 export function GraphQLQueries({ queries }: { queries: string[] }) {
@@ -62,11 +26,10 @@ export function GraphQLQueries({ queries }: { queries: string[] }) {
       </button>
       <div id={id} hidden={!open} className="sky-queries-body">
         <p>Queries behind this turn’s notebook context. Earlier queries may carry forward between messages.</p>
-        {queries.map((query, index) => (
-          <Fragment key={`${index}-${query}`}>
-            <Query query={query} index={index} />
-          </Fragment>
-        ))}
+        {open &&
+          queries.map((query, index) => (
+            <GraphQLBlock key={`${index}-${query}`} code={query} title={`GraphQL query ${index + 1}`} />
+          ))}
       </div>
     </div>
   )

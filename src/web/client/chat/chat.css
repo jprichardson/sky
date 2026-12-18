@@ -806,65 +806,17 @@
   transform: rotate(90deg);
 }
 
-.sky-queries-body {
-  margin-top: 6px;
-  padding: 12px 14px;
-  border: 1px solid var(--sky-border-soft);
-  border-radius: 12px;
-  background: var(--sky-side);
-}
-
 .sky-queries-body > p {
-  margin: 0 0 12px;
-  color: var(--sky-dim);
+  margin: 6px 0 12px;
+  color: var(--sky-text-2);
   line-height: 1.5;
 }
 
-.sky-query + .sky-query {
-  margin-top: 16px;
+.sky-queries-body .sky-graphql + .sky-graphql {
+  margin-top: 12px;
 }
 
-.sky-query-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  margin-bottom: 7px;
-  font-size: 12px;
-  color: var(--sky-dim);
-}
-
-.sky-query-copy {
-  border: 0;
-  padding: 0;
-  background: none;
-  color: var(--sky-dim);
-  font: inherit;
-  font-size: 14px;
-  cursor: pointer;
-}
-
-.sky-query-copy:hover {
-  color: var(--sky-accent);
-  text-decoration: underline;
-}
-
-.sky-query pre {
-  max-height: 320px;
-  overflow: auto;
-  margin: 0;
-  padding: 12px;
-  border-radius: 8px;
-  background: var(--sky-card);
-  color: var(--sky-text-2);
-  font: 13px / 1.6 var(--mantine-font-family-monospace);
-  white-space: pre;
-  tab-size: 2;
-}
-
-.sky-queries-toggle:focus-visible,
-.sky-query pre:focus-visible,
-.sky-query-copy:focus-visible {
+.sky-queries-toggle:focus-visible {
   outline: 2px solid var(--sky-accent);
   outline-offset: 3px;
 }

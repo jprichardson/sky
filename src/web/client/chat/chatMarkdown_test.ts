@@ -154,6 +154,27 @@ test('chat markdown recognizes explicit Slack fences and legacy plain-text label
   })
 })
 
+test('chat markdown highlights explicit GraphQL fences as they arrive and on replay', () => {
+  const query = '{ documents(where: {bodyContains: "<img> & Atlas"}) { path } }'
+  for (const lang of ['graphql', 'GQL']) {
+    const source = '~~~' + lang + '\n' + query
+    const html = renderChatMarkdown(source + '\n~~~')
+    assert({
+      given: 'a ' + lang + ' fence with HTML-like search text',
+      should: 'color the same code before and after the closing fence and keep the search inert',
+      actual: [
+        renderStreamingChatMarkdown(source)
+          .join('')
+          .replace(/<span class="sky-caret"[^>]*><\/span>/, ''),
+        html.includes('class="sky-gql-name">documents</span>'),
+        html.includes('class="sky-gql-string">"&lt;img&gt; &amp; Atlas"</span>'),
+        html.includes('<img>'),
+      ],
+      expected: [html, true, true, false],
+    })
+  }
+})
+
 test('chat markdown keeps code, structured data, and ordinary Markdown unchanged', () => {
   for (const source of [
     '### Draft\n\n**Ready** for review.\n\n- First step\n- Second step',

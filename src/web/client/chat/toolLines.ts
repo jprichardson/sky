@@ -39,8 +39,8 @@ export function humanize(toolName: string): string {
 /** A line that begins with the arrow names a call; what it asked follows on the line or under it. */
 const CALL = /^→[ \t]*(\S+)[ \t]*\r?\n?([\s\S]*)$/
 
-/** A GraphQL document starts with a selection set — a brace and a name, where JSON has a brace and a quote — or an operation. */
-export const GRAPHQL = /^(?:\{\s*[A-Za-z_]|(?:query|mutation|subscription|fragment)\b)/
+/** Skip whitespace and comments before a selection set or operation. A JSON object starts with a quoted key. */
+export const GRAPHQL = /^(?:\s|#[^\r\n]*[\r\n])*(?:\{\s*[A-Za-z_]|(?:query|mutation|subscription|fragment)\b)/
 
 export function parseToolLine(text: string): ToolEntry {
   const match = CALL.exec(text.trimStart())
@@ -125,42 +125,4 @@ export function compactLine(text: string): string {
         : `${toolDisplayName(entry.tool)} · ${entry.detail}`
   const flat = words.replace(/\s+/g, ' ').trim()
   return flat.length > COMPACT_CHARS ? `${flat.slice(0, COMPACT_CHARS - 1)}…` : flat
-}
-
-export type GraphQLTokenType = 'string' | 'number' | 'keyword' | 'arg' | 'name' | 'punct' | 'text'
-
-export interface GraphQLToken {
-  type: GraphQLTokenType
-  text: string
-}
-
-const KEYWORDS = new Set(['query', 'mutation', 'subscription', 'fragment', 'on'])
-const LITERALS = new Set(['true', 'false', 'null'])
-/** Strings, numbers, names, punctuation, whitespace, anything else — every character lands in one token. */
-const TOKEN = /"(?:[^"\\]|\\.)*"?|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?|[A-Za-z_][A-Za-z0-9_]*|\s+|./g
-
-/**
- * A query's text in tokens, for coloring: joined back, the tokens are the
- * text exactly. A name followed by a colon is an argument or an object
- * field; any other name is a field.
- */
-export function graphqlTokens(code: string): GraphQLToken[] {
-  const tokens: GraphQLToken[] = []
-  for (const match of code.matchAll(TOKEN)) {
-    const text = match[0]
-    tokens.push({ type: typeOf(text, code.slice((match.index ?? 0) + text.length)), text })
-  }
-  return tokens
-}
-
-function typeOf(text: string, after: string): GraphQLTokenType {
-  if (text.startsWith('"')) return 'string'
-  if (/^-?\d/.test(text)) return 'number'
-  if (/^[A-Za-z_]/.test(text)) {
-    if (KEYWORDS.has(text)) return 'keyword'
-    if (LITERALS.has(text)) return 'number'
-    return /^\s*:/.test(after) ? 'arg' : 'name'
-  }
-  if (/^[{}()[\]:,!=@$|&]$/.test(text)) return 'punct'
-  return 'text'
 }

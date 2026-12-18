@@ -4,6 +4,7 @@
  * leaves hold their text in a <pre>; rules and tables are non-editable islands.
  */
 
+import { renderGraphQLCode } from '../../lib/graphql.ts'
 import { type DecorateContext, renderInline } from './decorate.ts'
 import { highlightCode } from './highlight.ts'
 import { escapeAttr, escapeHtml } from './html.ts'
@@ -194,6 +195,7 @@ function exportBlock(node: Node, context: RenderContext): string {
       return `<li>${box}${inner}</li>`
     }
     case 'fence':
+      if (context.rawAsText && /^(?:graphql|gql)(?:\s|$)/i.test(node.lang ?? '')) return renderGraphQLCode(node.text)
       return `<pre><code${node.lang ? ` class="language-${escapeAttr(node.lang.split(/\s/)[0] ?? '')}"` : ''}>${escapeHtml(node.text)}</code></pre>`
     case 'html':
       return context.rawAsText ? `<pre>${escapeHtml(node.text)}</pre>` : node.text
