@@ -1,9 +1,9 @@
 /**
  * The consolidation policy — the "prunes and maintains" half of the memory
  * store, as a pure plan over the loaded entries. Deliberately deterministic:
- * expiry, promotion, and budget enforcement are policy over frontmatter and
+ * expiry, promotion, and budget reporting are policy over frontmatter and
  * usage counts, inspectable line by line, with the one AI step (duplicate
- * merging) living outside this module. The plan speaks the same MemoryOp
+ * merging) proposing groups to this module. The plan speaks the same MemoryOp
  * vocabulary the distiller does, so applyMemoryOps enforces the identical
  * guards (locked files, missing targets) for both writers.
  *
@@ -11,12 +11,13 @@
  * are staged captures — repeatedly confirmed ones get PROPOSED for the
  * notebook (never auto-written), unconfirmed stale ones die; the durable
  * kinds (preference, glossary, lesson) persist until both stale and
- * unshipped. Expiry is plain deletion — notebook git is the archive.
+ * unshipped. Expiry moves notes to Trash.
  */
 
+import type { MemoryMerge } from '#lib/notebook/enrich/dedupeMemories.ts'
 import { estimateTokens } from '#shared/models/AI/ContextAssembler/mod.ts'
 import { PlainDate } from '#universal/dates/nbdt/mod.ts'
-import type { MemoryEntry } from './mod.ts'
+import { availableToLegacyReaders, type MemoryEntry } from './mod.ts'
 import type { MemoryUsage } from './usage.ts'
 import type { MemoryOp } from './write.ts'
 
@@ -29,10 +30,7 @@ export const CONSOLIDATE_POLICY = {
   observationPromoteUses: 3,
   /** Durable kinds (preference/glossary/lesson) expire only past this AND unshipped. */
   durableMaxAgeDays: 180,
-  /**
-   * Hard ceiling on the whole store. Memory must stay a note card, not a
-   * second notebook — over the cap, the weakest survivors expire first.
-   */
+  /** Diagnostic only. A prompt budget cannot authorize removing a memory. */
   storeMaxTokens: 15_000,
   /** Estimated frontmatter overhead per file, on top of summary + body. */
   fileOverheadTokens: 30,
@@ -56,6 +54,7 @@ export interface PlanInput {
    */
   usageAvailable: boolean
   today: PlainDate
+  merges?: MemoryMerge[]
 }
 
 function entryTokens(m: MemoryEntry): number {
@@ -72,19 +71,53 @@ function olderThan(m: MemoryEntry, today: PlainDate, maxAgeDays: number): boolea
   }
 }
 
+// The current duplicate finder only sees kind, title and prose. It cannot reconcile different scopes or origins.
+export function canMergeMemory(entry: MemoryEntry): boolean {
+  return (
+    !!entry.kind &&
+    !entry.locked &&
+    !entry.pinned &&
+    entry.delivery !== 'core' &&
+    entry.basis !== 'stated' &&
+    availableToLegacyReaders(entry)
+  )
+}
+
 export function planConsolidation(input: PlanInput): ConsolidationPlan {
   const { entries, usage, usageAvailable, today } = input
   const ops: MemoryOp[] = []
   const notes: string[] = []
-  const expired = new Set<string>()
+  const merging = new Set<string>()
+  const eligible = new Map(entries.filter(canMergeMemory).map((entry) => [entry.slug, entry.kind]))
+  for (const merge of input.merges ?? []) {
+    const group = [merge.keep, ...merge.absorb]
+    if (
+      !merge.absorb.length ||
+      new Set(group).size !== group.length ||
+      group.some((id) => !eligible.has(id) || eligible.get(id) !== eligible.get(merge.keep) || merging.has(id))
+    ) {
+      notes.push(merge.keep + ': skipped an overlapping or ineligible merge')
+      continue
+    }
+    for (const id of group) merging.add(id)
+    ops.push({ op: 'update', slug: merge.keep, summary: merge.summary, body: merge.body })
+    for (const slug of merge.absorb) {
+      ops.push({ op: 'delete', slug, mergedInto: merge.keep, reason: 'merged into ' + merge.keep })
+    }
+  }
 
   const expire = (m: MemoryEntry, reason: string) => {
     ops.push({ op: 'delete', slug: m.slug, reason })
-    expired.add(m.slug)
   }
 
   for (const m of entries) {
-    if (m.locked) continue // immortal by decree; noted only under budget pressure
+    // Do not apply expiry calculated from pre-merge content to either side of a merge.
+    if (m.locked || m.pinned || merging.has(m.slug)) continue
+    if (m.through) {
+      if (today.ymd > m.through) expire(m, 'ended after ' + m.through)
+      continue
+    }
+    if (!availableToLegacyReaders(m) || m.delivery === 'core') continue
     if (!m.kind) {
       notes.push(`${m.slug}: unknown kind — left alone`)
       continue
@@ -112,6 +145,7 @@ export function planConsolidation(input: PlanInput): ConsolidationPlan {
       default:
         // preference / glossary / lesson — durable until stale AND unshipped.
         if (
+          m.basis !== 'stated' &&
           usageAvailable &&
           olderThan(m, today, CONSOLIDATE_POLICY.durableMaxAgeDays) &&
           (usage.get(m.slug)?.ships ?? 0) === 0
@@ -122,31 +156,9 @@ export function planConsolidation(input: PlanInput): ConsolidationPlan {
     }
   }
 
-  // Budget enforcement over the survivors: weakest first — fewest ships,
-  // then fewest confirmations, then oldest; slug breaks ties so the plan is
-  // reproducible. Locked files count toward the total but never expire.
   const storeTokens = entries.reduce((sum, m) => sum + entryTokens(m), 0)
-  let survivorsTokens = entries.filter((m) => !expired.has(m.slug)).reduce((sum, m) => sum + entryTokens(m), 0)
-  if (survivorsTokens > CONSOLIDATE_POLICY.storeMaxTokens) {
-    const candidates = entries
-      .filter((m) => !expired.has(m.slug) && !m.locked)
-      .sort((a, b) => {
-        const ships = (usage.get(a.slug)?.ships ?? 0) - (usage.get(b.slug)?.ships ?? 0)
-        if (ships !== 0) return ships
-        if (a.uses !== b.uses) return a.uses - b.uses
-        const fresh = (a.freshness ?? '') < (b.freshness ?? '') ? -1 : (a.freshness ?? '') > (b.freshness ?? '') ? 1 : 0
-        if (fresh !== 0) return fresh
-        return a.slug < b.slug ? -1 : 1
-      })
-    for (const m of candidates) {
-      if (survivorsTokens <= CONSOLIDATE_POLICY.storeMaxTokens) break
-      expire(m, `over store budget (~${survivorsTokens} tokens > ${CONSOLIDATE_POLICY.storeMaxTokens})`)
-      survivorsTokens -= entryTokens(m)
-    }
-    if (survivorsTokens > CONSOLIDATE_POLICY.storeMaxTokens) {
-      notes.push(`store still ~${survivorsTokens} tokens over budget — the rest is locked`)
-    }
+  if (storeTokens > CONSOLIDATE_POLICY.storeMaxTokens) {
+    notes.push('Memory exceeds the suggested token budget. All unexpired notes are retained.')
   }
-
   return { ops, notes, storeTokens }
 }

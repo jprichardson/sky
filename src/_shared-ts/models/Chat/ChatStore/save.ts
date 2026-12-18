@@ -40,8 +40,8 @@ import { unclosedFence } from '#shared/models/Markdown/Document/_stripHtmlCommen
 import { type Attachment, mergeAttachments } from '#shared/models/Markdown/Document/attachment.ts'
 import Document from '#shared/models/Markdown/Document/mod.ts'
 import { relWithReasons } from '#shared/models/Markdown/Document/relationships.ts'
-import { loadMemories, type MemoryEntry } from '#shared/models/Memory/mod.ts'
-import { applyMemoryOps, type MemoryOp, type MemoryOpOutcome } from '#shared/models/Memory/write.ts'
+import { availableToLegacyReaders, loadMemories, type MemoryEntry } from '#shared/models/Memory/mod.ts'
+import { applyMemoryOps, memoryRevisions, type MemoryOp, type MemoryOpOutcome } from '#shared/models/Memory/write.ts'
 import {
   applyPersonFacts,
   type ApplyPersonFactsInput,
@@ -488,7 +488,7 @@ export async function saveChat(input: SaveChatInput): Promise<SaveChatReport> {
         return undefined
       })
     : Promise.resolve(undefined)
-  const [autoSummary, autoTags, autoRel, documentRel, memoryOps, personDistill, summarySection] = await Promise.all([
+  const [autoSummary, autoTags, autoRel, documentRel, memoryPlan, personDistill, summarySection] = await Promise.all([
     priorSummary ? Promise.resolve(undefined) : enricher.summarize(transcript),
     wantTags ? enricher.chooseTags(subject) : Promise.resolve(undefined),
     wantRel
@@ -520,7 +520,13 @@ export async function saveChat(input: SaveChatInput): Promise<SaveChatReport> {
     // model failures before returning undefined).
     wantMemory
       ? loadMemories(input.memoryDir as string)
-          .then((memories) => enricher.distillMemories!(memoryTranscript, memories))
+          .then(async (memories) => {
+            const entries = memories.filter(availableToLegacyReaders)
+            return {
+              expectedRevisions: memoryRevisions(entries),
+              ops: await enricher.distillMemories!(memoryTranscript, entries),
+            }
+          })
           .catch(async (err) => {
             await logAIError({ source: 'ai:chat', stage: 'memory', message: (err as Error).message })
             return undefined
@@ -612,11 +618,12 @@ export async function saveChat(input: SaveChatInput): Promise<SaveChatReport> {
   // transcript, not the stores.
   let logEntries = contextLog
   let memoryOutcomes: MemoryOpOutcome[] | undefined
-  if (input.memoryDir && memoryOps && memoryOps.length > 0) {
+  if (input.memoryDir && memoryPlan?.ops?.length) {
     memoryOutcomes = await applyMemoryOps({
       memoryDir: input.memoryDir,
-      ops: memoryOps,
-      today: endTime.plainDate.ymd,
+      ops: memoryPlan.ops,
+      expectedRevisions: memoryPlan.expectedRevisions,
+      when: endTime.toString(),
       source: path.relative(path.dirname(timeDir), savePath),
     })
   }

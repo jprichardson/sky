@@ -3,7 +3,7 @@ import { mkdir } from 'node:fs/promises'
 import * as path from 'node:path'
 import * as errorLog from '#shared/ai/errorLog.ts'
 import { exists, makeTempDir, readTextFile, writeTextFile } from '#shared/fs/mod.ts'
-import type { MemoryEntry } from '#shared/models/Memory/mod.ts'
+import { memoryRevision, type MemoryEntry } from '#shared/models/Memory/mod.ts'
 import type { MemoryOp } from '#shared/models/Memory/write.ts'
 import { dayDir, dayFile, readDay } from '#shared/nbfs/mod.ts'
 import { assert, test } from '#test'
@@ -805,6 +805,8 @@ test('saveChat - memory ops apply, report their outcomes, and land in the contex
     }),
   })
 
+  const id = '2026-01-27_100500_The-big-deck-means-the-Atlas-overview'
+  const written = await readTextFile(path.join(memoryDir, id + '.md'))
   assert({
     given: 'a distillation returning a create, a doomed confirm, and a proposal',
     should: 'report every outcome, applied and skipped alike',
@@ -812,7 +814,8 @@ test('saveChat - memory ops apply, report their outcomes, and land in the contex
     expected: [
       {
         op: 'create',
-        slug: 'big-deck',
+        slug: id,
+        revision: memoryRevision(written),
         kind: 'glossary',
         summary: 'The big deck means the Atlas overview deck',
         outcome: 'applied',
@@ -832,7 +835,6 @@ test('saveChat - memory ops apply, report their outcomes, and land in the contex
     expected: { slugs: ['metric-units'], transcriptHasChat: true },
   })
 
-  const written = await readTextFile(path.join(memoryDir, 'big-deck.md'))
   assert({
     given: 'the created memory file',
     should: 'stamp the save day and point source at the saved chat',
@@ -1781,5 +1783,45 @@ test('saveChat - a transcript outside the notebook keeps its log, having nowhere
       logFolder: await exists(logDirOf(timeDir)),
     },
     expected: { aborted: undefined, logInside: true, turns: [1, 2, 3], logFolder: false },
+  })
+})
+
+test('saveChat - a correction made during memory analysis takes precedence over the stale plan', async () => {
+  const timeDir = await tmpNotebook()
+  const memoryDir = await makeTempDir({ prefix: 'sky-memory-' })
+  const file = path.join(memoryDir, 'metric-units.md')
+  const correction = seededMemory + 'Use miles for driving distances.\n'
+  await writeTextFile(file, seededMemory)
+  const report = await saveChat({
+    turns: TURNS,
+    contextLog: [],
+    resume: null,
+    timeDir,
+    chatLogDir: logDirOf(timeDir),
+    day: DAY,
+    startTime: START,
+    endTime: END,
+    memoryDir,
+    enricher: stubEnricher({
+      distillMemories: async (_, [entry]) => {
+        await writeTextFile(file, correction)
+        await writeTextFile(path.join(memoryDir, 'later.md'), seededMemory)
+        return [
+          { op: 'update', slug: entry.slug, body: 'An obsolete instruction.' },
+          { op: 'confirm', slug: 'later' },
+        ]
+      },
+    }),
+  })
+  assert({
+    given: 'one memory edited and one created while the distiller was running',
+    should: 'save the chat and skip both changes to notes outside the exact input snapshot',
+    actual: [
+      await exists(report.path),
+      report.memoryOps?.map((op) => op.outcome),
+      await readTextFile(file),
+      await readTextFile(path.join(memoryDir, 'later.md')),
+    ],
+    expected: [true, ['skipped', 'skipped'], correction, seededMemory],
   })
 })

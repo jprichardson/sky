@@ -50,7 +50,7 @@
 
 import type { TokenUsage } from '#shared/ai/usage.ts'
 import type { QueryTruncation } from '#shared/models/DomainCollection/query/resolvers/shared.ts'
-import type { MemoryOpOutcome } from '#shared/models/Memory/write.ts'
+import type { MemoryOpOutcome } from '#shared/models/Memory/ops.ts'
 import type { PersonOpOutcome } from '#shared/models/Person/write.ts'
 import type { TimingDetail } from '#shared/timing/summary.ts'
 import type { ContextAdjustment } from '#universal/ai/contextAdjustment.ts'

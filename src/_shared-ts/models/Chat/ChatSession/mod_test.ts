@@ -358,11 +358,12 @@ test('an explicit memory tool saves during the reply and survives discarding the
   const memoryDir = path.join(notebookDir, 'ai', 'memory')
   let requests = 0
   let sawReceipt = false
-  const reply = 'Remembered: use metric units. [Memory](/explorer/ai/memory/use-metric-units.md)'
+  const reply = 'Remembered: use metric units. [Memory](/explorer/ai/memory/2031-03-17_000500_Use-metric-units.md)'
   const model = new MockLanguageModelV3({
     doStream: async ({ prompt }) => {
       const first = requests++ === 0
-      if (!first) sawReceipt = JSON.stringify(prompt).includes('/explorer/ai/memory/use-metric-units.md')
+      if (!first)
+        sawReceipt = JSON.stringify(prompt).includes('/explorer/ai/memory/2031-03-17_000500_Use-metric-units.md')
       return {
         stream: simulateReadableStream<any>({
           chunks: [
@@ -410,7 +411,7 @@ test('an explicit memory tool saves during the reply and survives discarding the
         memoryDir,
         notebookDir,
         source: '/chat/source/sample-memory',
-        today: () => hooks.context.conversation.findLast((turn) => turn.role === 'user')!.when!.slice(0, 10),
+        when: () => hooks.context.conversation.findLast((turn) => turn.role === 'user')!.when!,
       }),
       toolApproval: {},
     }),

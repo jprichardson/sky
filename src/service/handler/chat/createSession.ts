@@ -655,9 +655,9 @@ export function createChatHost(config: typeof ConfigModule, env: Record<string, 
               memoryDir: config.DIR_AI_MEMORY,
               notebookDir: config.DIR_BASE,
               source: sourceChatHref(id),
-              today: () =>
-                hooks.context.conversation.findLast((turn) => turn.role === 'user')?.when?.slice(0, 10) ??
-                context.notebookNow.date,
+              when: () =>
+                hooks.context.conversation.findLast((turn) => turn.role === 'user')?.when ??
+                context.notebookNow.plainDateTime.toString(),
             }),
             ...(await createNotebookTools(toolTasks, {
               sourceChat: sourceChatHref(id),

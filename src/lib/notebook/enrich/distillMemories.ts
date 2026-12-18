@@ -114,6 +114,7 @@ export async function distillMemories(input: DistillInput, model: ModelChoice = 
         '- If the conversation contradicts an existing memory, update it (refined) or delete it (invalidated).',
         '- If the user re-taught or clearly relied on an existing memory, confirm it.',
         '- Never create a near-duplicate of an existing memory — confirm or update the existing slug instead.',
+        '- For confirm, update and delete, copy the exact index slug, including any timestamp, underscores and capitalization.',
         '- Never touch entries marked locked.',
         '',
         'Calibration examples (synthetic):',

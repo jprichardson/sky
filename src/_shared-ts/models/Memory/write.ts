@@ -9,54 +9,29 @@
  * capped tighter, `locked` memories are never rewritten or deleted, a
  * missing target is skipped rather than invented, and every op — applied or
  * skipped — returns an outcome the host renders (the 🧠 lines) and the
- * transcript's context log records. Deletion is plain removal: notebook git
- * is the archive.
+ * transcript's context log records.
  */
 
-import { createHash, randomUUID } from 'node:crypto'
-import { link, lstat, mkdir, open, rename, unlink } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
+import { mkdir, readdir } from 'node:fs/promises'
 import * as path from 'node:path'
-import { missing, withProcessLock } from '#lib/jobs/files.ts'
-import { readTextFile } from '#shared/fs/mod.ts'
-import { Document } from '#shared/models/Markdown/mod.ts'
-import { stringify } from '#shared/yaml/mod.ts'
-import { MEMORY_KINDS, type MemoryKind, yamlDate } from './mod.ts'
+import { missing } from '#lib/jobs/files.ts'
+import { withMarkdownWrite } from '#lib/nbfs/withMarkdownWrite.ts'
+import slugify from '#lib/string/slugify.ts'
+import { publishMemoryFile, readMemoryFile, withMemoryLock } from './files.ts'
+import { loadMemories } from './mod.ts'
+import {
+  memoryId,
+  memoryMetadata,
+  memoryRevision,
+  memoryTime,
+  newMemoryNote,
+  parseMemoryNote,
+  type StoredMemory,
+} from './note.ts'
+import type { MemoryOp, MemoryOpOutcome } from './ops.ts'
 
-// -----------------------------------------------------------------------------
-// Ops — what a distillation may ask for
-// -----------------------------------------------------------------------------
-
-export type MemoryOp =
-  /** A new memory (an existing slug is refined in place instead) */
-  | { op: 'create'; kind: MemoryKind; slug: string; summary: string; body: string }
-  /** The conversation re-taught or relied on this memory: bump lastConfirmed and uses */
-  | { op: 'confirm'; slug: string }
-  /** The conversation refined or corrected this memory: rewrite its content */
-  | { op: 'update'; slug: string; summary?: string; body: string }
-  /** The conversation invalidated this memory */
-  | { op: 'delete'; slug: string; reason: string }
-  /**
-   * Notebook-worthy content: surfaced to the user, never written anywhere.
-   * Only the consolidator emits this today (an observation confirmed often
-   * enough to graduate). The distiller stopped proposing on 2026-08-29: a
-   * proposal printed once at chat exit had no consumer — see docs/.
-   */
-  | { op: 'propose'; flow: string; gist: string }
-
-/** One op's fate, for the host's 🧠 line and the transcript's context log. */
-export interface MemoryOpOutcome {
-  op: MemoryOp['op']
-  slug?: string
-  kind?: MemoryKind
-  /** One-line human gist of what happened */
-  summary: string
-  outcome: 'applied' | 'skipped'
-  /** Why a skipped op was skipped */
-  reason?: string
-  /** confirm only: the new distinct-session count */
-  uses?: number
-}
+export { memoryRevision } from './note.ts'
+export type { MemoryOp, MemoryOpOutcome } from './ops.ts'
 
 /**
  * Runaway backstop: a distillation asking for more than this many ops is a
@@ -70,42 +45,13 @@ export const MAX_OPS_PER_SAVE = 8
  * store's growth, which the op cap never did — a rich chat asking for eight
  * creates was inside the cap and still wrong (docs/2026-08-29-distiller-
  * harvested-its-own-answers.md). Confirms, updates, and deletes are not
- * counted: they keep the store honest, not bigger. A create on an existing
- * slug is an update and is not counted either.
+ * counted. Duplicate creates leave the existing memory alone.
  */
 export const MAX_CREATES_PER_SAVE = 3
 
 // -----------------------------------------------------------------------------
 // Serialization
 // -----------------------------------------------------------------------------
-
-const KEY_ORDER = ['created', 'updated', 'kind', 'summary', 'source', 'lastConfirmed', 'uses', 'locked']
-
-interface MemoryFileFields {
-  created: string
-  updated: string
-  kind?: MemoryKind
-  summary: string
-  source: string
-  lastConfirmed: string
-  uses: number
-  locked?: boolean
-  body: string
-}
-
-function memoryMarkdown(f: MemoryFileFields): string {
-  const yaml: Record<string, unknown> = {
-    created: f.created,
-    updated: f.updated,
-    ...(f.kind ? { kind: f.kind } : {}),
-    summary: f.summary,
-    source: f.source,
-    lastConfirmed: f.lastConfirmed,
-    uses: f.uses,
-    ...(f.locked ? { locked: true } : {}),
-  }
-  return `---\n${stringify(yaml, { keyOrder: KEY_ORDER }).trimEnd()}\n---\n\n${f.body}\n`
-}
 
 /** Kebab-case a model-proposed slug; empty result means the op is unusable. */
 export function sanitizeSlug(raw: string): string {
@@ -116,9 +62,6 @@ export function sanitizeSlug(raw: string): string {
     .slice(0, 60)
     .replace(/-+$/g, '')
 }
-
-/** Hash the exact on-disk contents so corrections can detect intervening edits. */
-export const memoryRevision = (content: string): string => createHash('sha256').update(content).digest('hex')
 
 /** A body must be plain prose — leading frontmatter fences would corrupt the file. */
 function cleanBody(raw: string): string {
@@ -133,52 +76,21 @@ function cleanBody(raw: string): string {
 // Applying
 // -----------------------------------------------------------------------------
 
-interface ExistingMemory {
-  revision: string
-  created?: string
-  updated?: string
-  /** The teaching chat — survives confirms, moves on updates */
-  source?: string
-  uses: number
-  kind?: MemoryKind
-  locked: boolean
-  summary: string
-  body: string
-}
-
-async function readExisting(filePath: string): Promise<ExistingMemory | null> {
-  const stat = await lstat(filePath).catch((error: unknown) => {
-    if (missing(error)) return null
-    throw error
-  })
-  if (!stat) return null
-  if (!stat.isFile()) throw new Error('Memory must be a regular file, not a link or directory.')
-  const content = await readTextFile(filePath)
-  const doc = Document.fromMarkdown(content)
-  const rawKind = String(doc.yaml['kind'] ?? '')
-  const source = String(doc.yaml['source'] ?? '').trim()
-  return {
-    revision: memoryRevision(content),
-    created: yamlDate(doc.yaml['created']),
-    updated: yamlDate(doc.yaml['updated']),
-    ...(source ? { source } : {}),
-    uses: Number(doc.yaml['uses'] ?? 0) || 0,
-    kind: (MEMORY_KINDS as readonly string[]).includes(rawKind) ? (rawKind as MemoryKind) : undefined,
-    locked: doc.yaml['locked'] === true,
-    summary: String(doc.yaml['summary'] ?? '').trim(),
-    body: doc.toMarkdown({ yaml: false }).trim(),
-  }
+export function memoryRevisions(entries: StoredMemory[]): Record<string, string> {
+  return Object.fromEntries(entries.map((entry) => [entry.slug, entry.revision]))
 }
 
 export interface ApplyMemoryOpsInput {
   memoryDir: string
   ops: MemoryOp[]
-  /** YYYY-MM-DD stamped into updated/lastConfirmed (and created on new files) */
-  today: string
+  /** Notebook time of the teaching turn or filing, including extended hours. */
+  when: string
   /** Teaching chat's notebook path or host-owned live-chat reference, recorded as source: */
   source: string
-  /** Explicit edits use the revision they read; null reserves a new memory without replacing one. */
-  expectedRevisions?: Record<string, string | null>
+  /** Every existing target must match the snapshot taken before planning, including background work. */
+  expectedRevisions: Readonly<Record<string, string>>
+  /** A host can supply its own Trash, including an isolated destination for tests. */
+  trashDir?: string
   signal?: AbortSignal
   /** Op ceiling override — the consolidator legitimately batches more than a save's cap */
   maxOps?: number
@@ -200,10 +112,7 @@ interface ApplyBudget {
  */
 export async function applyMemoryOps(input: ApplyMemoryOpsInput): Promise<MemoryOpOutcome[]> {
   try {
-    // All writers share a local lock, outside the synced notebook.
-    const key = createHash('sha256').update(path.resolve(input.memoryDir)).digest('hex')
-    const lock = path.join(tmpdir(), 'sky-memory-writes', key)
-    return await withProcessLock(lock, () => applyUnlockedMemoryOps(input))
+    return await withMemoryLock(input.memoryDir, () => applyUnlockedMemoryOps(input))
   } catch (error) {
     return input.ops.map((op) => ({
       op: op.op,
@@ -225,6 +134,31 @@ async function applyUnlockedMemoryOps(input: ApplyMemoryOpsInput): Promise<Memor
     }
     try {
       input.signal?.throwIfAborted()
+      if (op.op === 'update') {
+        // An edit to either side invalidates the proposed wording, even if we could still write the survivor.
+        for (const source of input.ops) {
+          if (source.op !== 'delete' || source.mergedInto !== op.slug) continue
+          const file = path.join(input.memoryDir, memoryId.parse(source.slug) + '.md')
+          const current = await readMemoryFile(file)
+          if (current === null || memoryRevision(current) !== input.expectedRevisions[source.slug]) {
+            throw new Error('Merge source changed since it was read: ' + source.slug)
+          }
+        }
+      }
+      if (op.op === 'delete' && op.mergedInto) {
+        const survivor = outcomes.find((item) => item.op === 'update' && item.slug === op.mergedInto && item.revision)
+        const current = survivor && (await readMemoryFile(path.join(input.memoryDir, op.mergedInto + '.md')))
+        if (!current || memoryRevision(current) !== survivor?.revision) {
+          outcomes.push({
+            op: op.op,
+            slug: op.slug,
+            summary: op.slug,
+            outcome: 'skipped',
+            reason: 'merge target was not saved or changed',
+          })
+          continue
+        }
+      }
       outcomes.push(await applyOne(op, input, budget))
     } catch (err) {
       outcomes.push({ op: op.op, summary: opGist(op), outcome: 'skipped', reason: (err as Error).message })
@@ -246,135 +180,144 @@ async function applyOne(op: MemoryOp, input: ApplyMemoryOpsInput, budget: ApplyB
     return { op: 'propose', summary: `${op.gist} → ${op.flow}`, outcome: 'applied' }
   }
 
-  const slug = sanitizeSlug(op.slug)
-  if (!slug) return { op: op.op, summary: opGist(op), outcome: 'skipped', reason: 'invalid slug' }
-  const filePath = path.join(input.memoryDir, `${slug}.md`)
-  const existing = await readExisting(filePath)
-
-  const expected = input.expectedRevisions?.[slug]
-  if (expected !== undefined && expected !== (existing?.revision ?? null)) {
-    return {
-      op: op.op,
-      slug,
-      summary: existing?.summary || opGist(op),
-      outcome: 'skipped',
-      reason: 'Memory changed since it was read. Search memories again before updating it.',
-    }
+  if (!memoryTime.safeParse(input.when).success) throw new Error('Expected the notebook date and time of the memory.')
+  const [today, time] = input.when.split(' ')
+  if (op.op === 'create') {
+    const prefix = today + '_' + time.replaceAll(':', '').padEnd(6, '0')
+    return createMemory(op, input, budget, today, prefix)
   }
 
-  if (existing?.locked) {
-    return { op: op.op, slug, summary: existing.summary || slug, outcome: 'skipped', reason: 'locked' }
-  }
-
-  switch (op.op) {
-    case 'create': {
-      const body = cleanBody(op.body)
-      if (!body) return { op: 'create', slug, summary: op.summary, outcome: 'skipped', reason: 'empty body' }
-      // Only a create that adds a file draws on the allowance — an existing
-      // slug is an update in truth and is never capped as growth.
-      if (!existing) {
-        if (budget.creates <= 0) {
-          return {
-            op: 'create',
-            slug,
-            kind: op.kind,
-            summary: op.summary,
-            outcome: 'skipped',
-            reason: 'per-save create cap',
-          }
+  const slug = op.slug
+  const skip = (reason: string): MemoryOpOutcome => ({ op: op.op, slug, summary: slug, outcome: 'skipped', reason })
+  if (!memoryId.safeParse(slug).success) return skip('invalid slug')
+  const file = path.join(input.memoryDir, slug + '.md')
+  try {
+    return await withMarkdownWrite(file, async (): Promise<MemoryOpOutcome> => {
+      const raw = await readMemoryFile(file)
+      if (raw === null) return skip('no such memory')
+      const { entry, render } = parseMemoryNote(file, raw)
+      if (entry.locked) return skip('locked')
+      if (input.expectedRevisions[slug] !== entry.revision) {
+        return skip('Memory changed since it was read. Search memories again before updating it.')
+      }
+      input.signal?.throwIfAborted()
+      const result = { op: op.op, slug, kind: entry.kind, summary: entry.summary || slug, outcome: 'applied' as const }
+      switch (op.op) {
+        case 'confirm': {
+          const uses = entry.uses + 1
+          await publishMemoryFile(file, render({ lastConfirmed: today, uses }), { expected: raw })
+          return { ...result, uses }
         }
-        budget.creates -= 1
+        case 'update': {
+          const body = cleanBody(op.body)
+          if (!body) return skip('empty body')
+          const summary = op.summary?.trim() || result.summary
+          const content = render(
+            {
+              updated: today,
+              kind: op.kind,
+              summary,
+              source: input.source,
+              lastConfirmed: today,
+              ...memoryMetadata.parse(op.metadata ?? {}),
+            },
+            body,
+          )
+          await publishMemoryFile(file, content, { expected: raw })
+          return { ...result, kind: op.kind ?? entry.kind, summary, revision: memoryRevision(content) }
+        }
+        case 'delete': {
+          const { defaultTrashDir, trashFile } = await import('#service/handler/attachments/keep.ts')
+          const trash = input.trashDir ?? defaultTrashDir((await import('#config')).DIR_USER_DATA)
+          if ((await readMemoryFile(file)) !== raw) return skip('Memory changed before removal.')
+          await trashFile(file, trash)
+          return { ...result, summary: result.summary + ' — ' + op.reason }
+        }
       }
-      // An existing slug is refined in place — created and uses survive, and
-      // the outcome says 'update' so the host's verb stays truthful.
-      await writeMemory(
-        filePath,
-        memoryMarkdown({
-          created: existing?.created ?? input.today,
-          updated: input.today,
-          kind: op.kind,
-          summary: op.summary,
-          source: input.source,
-          lastConfirmed: input.today,
-          uses: existing?.uses ?? 0,
-          body,
-        }),
-        !existing,
-      )
-      return { op: existing ? 'update' : 'create', slug, kind: op.kind, summary: op.summary, outcome: 'applied' }
-    }
-    case 'confirm': {
-      if (!existing) return { op: 'confirm', slug, summary: slug, outcome: 'skipped', reason: 'no such memory' }
-      const uses = existing.uses + 1
-      // Content is untouched: updated stays put, only lastConfirmed/uses move.
-      // The source stays too — a confirm is evidence the memory holds, not a
-      // re-teaching; only an update moves provenance to the correcting chat.
-      await writeMemory(
-        filePath,
-        memoryMarkdown({
-          created: existing.created ?? input.today,
-          updated: existing.updated ?? input.today,
-          kind: existing.kind,
-          summary: existing.summary || slug,
-          source: existing.source ?? input.source,
-          lastConfirmed: input.today,
-          uses,
-          body: existing.body,
-        }),
-      )
-      return { op: 'confirm', slug, kind: existing.kind, summary: existing.summary || slug, outcome: 'applied', uses }
-    }
-    case 'update': {
-      if (!existing) return { op: 'update', slug, summary: slug, outcome: 'skipped', reason: 'no such memory' }
-      const body = cleanBody(op.body)
-      if (!body)
-        return { op: 'update', slug, summary: existing.summary || slug, outcome: 'skipped', reason: 'empty body' }
-      const summary = op.summary?.trim() || existing.summary || slug
-      // source moves to the correcting chat: an update IS a re-teaching.
-      await writeMemory(
-        filePath,
-        memoryMarkdown({
-          created: existing.created ?? input.today,
-          updated: input.today,
-          kind: existing.kind,
-          summary,
-          source: input.source,
-          lastConfirmed: input.today,
-          uses: existing.uses,
-          body,
-        }),
-      )
-      return { op: 'update', slug, kind: existing.kind, summary, outcome: 'applied' }
-    }
-    case 'delete': {
-      if (!existing) return { op: 'delete', slug, summary: slug, outcome: 'skipped', reason: 'no such memory' }
-      await unlink(filePath)
-      return {
-        op: 'delete',
-        slug,
-        kind: existing.kind,
-        summary: `${existing.summary || slug} — ${op.reason}`,
-        outcome: 'applied',
-      }
-    }
+    })
+  } catch (error) {
+    if (missing(error)) return skip('no such memory')
+    throw error
   }
 }
 
-/** Publish a complete file; a concurrent namesake must never be overwritten on create. */
-async function writeMemory(file: string, content: string, create = false): Promise<void> {
-  await mkdir(path.dirname(file), { recursive: true })
-  const temporary = `${file}.${randomUUID()}.tmp`
-  const handle = await open(temporary, 'wx', 0o600)
-  try {
-    await handle.writeFile(content, 'utf8')
-    await handle.sync()
-    await handle.close()
-    if (create) await link(temporary, file)
-    else await rename(temporary, file)
-  } finally {
-    await handle.close()
-    await unlink(temporary).catch((error: unknown) => {
-      if (!missing(error)) throw error
-    })
+async function createMemory(
+  op: Extract<MemoryOp, { op: 'create' }>,
+  input: ApplyMemoryOpsInput,
+  budget: ApplyBudget,
+  today: string,
+  prefix: string,
+): Promise<MemoryOpOutcome> {
+  const summary = op.summary.trim()
+  const skip = (reason: string, slug?: string): MemoryOpOutcome => ({
+    op: 'create',
+    slug,
+    summary,
+    outcome: 'skipped',
+    reason,
+  })
+  const body = cleanBody(op.body)
+  if (!body) return skip('empty body')
+  if (!summary) return skip('empty summary')
+  const hint = op.slug === undefined ? sanitizeSlug(summary) : sanitizeSlug(op.slug)
+  if (op.slug !== undefined && !hint) return skip('invalid slug')
+  const metadata = memoryMetadata.parse(op.metadata ?? {})
+
+  // Repeat matching under the writer lock. A retry can arrive before the first receipt is returned.
+  const entries = await loadMemories(input.memoryDir)
+  const same = entries.find(
+    (entry) =>
+      entry.kind === op.kind &&
+      entry.body === body &&
+      entry.through === metadata.through &&
+      JSON.stringify(entry.scope) === JSON.stringify(metadata.scope),
+  )
+  if (same) return { ...skip('already remembered', same.slug), unchanged: true, revision: same.revision }
+  const conflict = entries.find(
+    (entry) => entry.slug === op.slug || entry.slug === hint || entry.summary.toLowerCase() === summary.toLowerCase(),
+  )
+  if (conflict)
+    return skip(
+      conflict.locked ? 'locked' : 'Memory already exists. Search memories before correcting it.',
+      conflict.slug,
+    )
+  // Even an unreadable or linked legacy file cannot be silently replaced or shadowed.
+  if (hint && (await readMemoryFile(path.join(input.memoryDir, hint + '.md'))) !== null)
+    return skip('existing memory', hint)
+  if (budget.creates <= 0) return skip('per-save create cap')
+
+  const title =
+    slugify(summary, { preserveCase: true, suggestedWords: 7 })
+      .slice(0, 90)
+      .replace(/^-+|-+$/g, '') || op.kind
+  const base = prefix + '_' + title
+  const content = newMemoryNote(
+    {
+      created: today,
+      updated: today,
+      kind: op.kind,
+      summary,
+      source: input.source,
+      lastConfirmed: today,
+      uses: 0,
+      basis: 'unknown',
+      delivery: 'relevant',
+      ...metadata,
+    },
+    body,
+  )
+  await mkdir(input.memoryDir, { recursive: true })
+  const taken = new Set((await readdir(input.memoryDir)).map((name) => name.toLowerCase()))
+  for (let i = 1; ; i++) {
+    const slug = i === 1 ? base : base + '-' + i
+    if (taken.has(slug.toLowerCase() + '.md')) continue
+    input.signal?.throwIfAborted()
+    try {
+      await publishMemoryFile(path.join(input.memoryDir, slug + '.md'), content, 'create')
+      budget.creates--
+      return { op: 'create', slug, summary, kind: op.kind, outcome: 'applied', revision: memoryRevision(content) }
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
+    }
   }
 }

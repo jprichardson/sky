@@ -4,7 +4,7 @@
  * Deterministic policy (models/Memory/consolidate.ts) expires stale threads
  * and observations, retires durable memories that are both stale and
  * unshipped (usage mined from saved chats' context logs), proposes
- * well-confirmed observations for real notebook capture, and enforces the
+ * well-confirmed observations for real notebook capture, and reports the
  * store's token budget. One optional AI step merges near-duplicates. Every
  * op — applied and skipped alike — prints, and --dry-run shows the full
  * plan without touching a file.
@@ -18,10 +18,10 @@ import type { CommandArgs, CommandDescription, InferParams } from '#commands/mod
 import { dedupeMemories } from '#lib/notebook/enrich/dedupeMemories.ts'
 import { DIR_AI_MEMORY, DIR_STATE_AI_CHATS, DIR_TIME } from '#shared/config.ts'
 import { chatLogDirOf } from '#shared/models/Chat/ChatStore/logFile.ts'
-import { CONSOLIDATE_POLICY, planConsolidation } from '#shared/models/Memory/consolidate.ts'
+import { canMergeMemory, CONSOLIDATE_POLICY, planConsolidation } from '#shared/models/Memory/consolidate.ts'
 import { loadMemories } from '#shared/models/Memory/mod.ts'
 import { gatherMemoryUsage } from '#shared/models/Memory/usage.ts'
-import { applyMemoryOps, type MemoryOp } from '#shared/models/Memory/write.ts'
+import { applyMemoryOps, memoryRevisions } from '#shared/models/Memory/write.ts'
 import { PlainDate } from '#universal/dates/nbdt/mod.ts'
 
 const params = {
@@ -54,7 +54,7 @@ const CONSOLIDATE_MAX_OPS = 64
 export default class MemoryConsolidateTask extends Command {
   static override description: CommandDescription = {
     name: 'ai:memory:consolidate',
-    description: 'Prune, merge, and budget the AI memory store (ai/memory/)',
+    description: 'Prune and merge the AI memory store (ai/memory/)',
     descriptionLong: [
       'The maintenance pass over the AI memory store:',
       '- expires stale threads and never-promoted observations',
@@ -62,10 +62,9 @@ export default class MemoryConsolidateTask extends Command {
       '- retires durable memories that are stale AND unshipped (usage mined',
       "  from saved chats' context logs — zero extra instrumentation)",
       '- merges near-duplicates (the one AI step; skip with --no-ai)',
-      `- enforces the ~${CONSOLIDATE_POLICY.storeMaxTokens}-token store budget, weakest first`,
+      `- reports the ~${CONSOLIDATE_POLICY.storeMaxTokens}-token store budget without deleting notes for size`,
       '',
-      'locked: true memories are never touched. Deletion is plain removal —',
-      'the notebook git history is the archive.',
+      'Locked and pinned notes stay in place. Removed notes move to Trash.',
     ],
     usage: [
       'sky ai:memory:consolidate --dry-run',
@@ -94,18 +93,14 @@ export default class MemoryConsolidateTask extends Command {
     })
 
     // The one AI step. An abstain (model failure) drops merging, never the run.
-    const merges = noAi ? [] : ((await dedupeMemories(entries)) ?? [])
-    const mergeOps: MemoryOp[] = merges.flatMap((m) => [
-      { op: 'update' as const, slug: m.keep, summary: m.summary, body: m.body },
-      ...m.absorb.map((slug) => ({ op: 'delete' as const, slug, reason: `merged into ${m.keep}` })),
-    ])
-
-    const plan = planConsolidation({ entries, usage, usageAvailable: chatsScanned > 0, today })
-    const ops = [...mergeOps, ...plan.ops]
+    const expectedRevisions = memoryRevisions(entries)
+    const merges = noAi ? [] : ((await dedupeMemories(entries.filter(canMergeMemory))) ?? [])
+    const plan = planConsolidation({ entries, usage, usageAvailable: chatsScanned > 0, today, merges })
+    const { ops } = plan
 
     output.log(
       colors.dim(
-        `Store: ${entries.length} memories (~${plan.storeTokens} tokens, cap ${CONSOLIDATE_POLICY.storeMaxTokens}) — telemetry: ${chatsScanned} chats over ${days}d`,
+        `Store: ${entries.length} memories (~${plan.storeTokens} tokens, suggested budget ${CONSOLIDATE_POLICY.storeMaxTokens}) — telemetry: ${chatsScanned} chats over ${days}d`,
       ),
     )
     for (const note of plan.notes) {
@@ -132,7 +127,8 @@ export default class MemoryConsolidateTask extends Command {
     const outcomes = await applyMemoryOps({
       memoryDir: DIR_AI_MEMORY,
       ops,
-      today: today.toString(),
+      when: context.notebookNow.plainDateTime.toString(),
+      expectedRevisions,
       source: `ai:memory:consolidate ${today}`,
       maxOps: CONSOLIDATE_MAX_OPS,
     })

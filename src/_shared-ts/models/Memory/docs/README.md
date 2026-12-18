@@ -1,9 +1,13 @@
 ---
 created: 2026-08-29
-updated: 2026-11-30
+updated: 2026-12-17
 ---
 
 # The memory store — what the assistant carries between chats
+
+This page describes the current implementation.
+The [proactive learning proposal](2026-12-17-proactive-learning.md) covers how Sky could learn from patterns across
+chats and apply those lessons in other features.
 
 `ai/memory/` in the notebook is the assistant's own cross-session memory:
 one markdown file per fact, written and pruned by the assistant under a
@@ -53,34 +57,74 @@ document. The first live week misread both — see the
 An explicit request to remember a commitment or time-bound fact can save it as a thread, with its concrete date and context.
 That request does not authorize invented details or changes to the authoritative notebook record.
 
-## File shape
+## File shape and identity
+
+Active claims are ordinary Markdown files under the active notebook's `DIR_AI_MEMORY`.
+The basename without `.md` is the exact, case-sensitive ID used by the index, search, corrections and usage logs.
+New notes take a `YYYY-MM-DD_HHMMSS_Case-Preserved-Summary` name from the teaching turn or filing time.
+A minute-resolution notebook stamp supplies `00` seconds.
+A collision gets a numeric suffix starting at `-2`.
+Neither a correction nor a read renames a file, including legacy names such as `atlas-glossary.md`.
 
 ```markdown
 ---
-created: 2026-03-10
-updated: 2026-03-10
-kind: glossary
-summary: The big deck means the Atlas overview deck
-source: time/2026/W11/03-10/actions/ai-chats/09-30_Atlas-Launch-Planning.md
-lastConfirmed: 2026-03-12
+created: 2031-03-10
+updated: 2031-03-10
+kind: preference
+summary: Lead Atlas release updates with risks
+source: time/2031/W11/03-10/actions/ai-chats/09-30_Atlas-Update.md
+lastConfirmed: 2031-03-12
 uses: 2
-locked: true
+basis: stated
+scope:
+  purposes: [draft, weekly-summary]
+  project: Atlas
+  task: release-update
+delivery: relevant
+through: 2031-03-31
 ---
 
-When Jane says "the big deck" she means the Atlas overview deck.
+Lead Atlas release updates with documented risks to the release date.
 ```
 
-- `source` identifies the teaching chat: its notebook path after save-time capture,
-  `/chat/source/<id>` for a live web chat, or `chat:terminal:<start-time>` for terminal chat.
-  A confirm keeps it; an update moves it to the correcting chat.
-- `uses` counts distinct sessions that confirmed the memory.
-- `locked: true` is hand-set: no writer rewrites, deletes, or
-  confirms the file, and budget eviction skips it — so a locked memory
-  never accumulates `uses`. Hand-written seeds are locked; a seed that
-  should keep earning confirms stays unlocked.
-- Hand edits always win; the dir is plain markdown.
-- Bodies are 1–3 sentences in the third person that still read months
-  later — no "tonight", no "the report above".
+- `source` identifies the teaching chat by notebook path, `/chat/source/<id>` or `chat:terminal:<start-time>`.
+  A confirmation keeps it and an update points to the correction.
+- `basis` may be `stated`, `inferred` or `unknown`.
+  Legacy notes default to `unknown` on read, even if the old `uses` confirmation counter is high.
+  Explicit saves and corrections set `stated`.
+  The existing save-time distiller creates notes of unknown basis.
+- `scope` lists alternative purposes and any required project, task or recipient.
+  [The schema](../note.ts) defines the vocabulary.
+  Unknown conditions and malformed metadata cause the reader to skip the note and the writer to refuse edits.
+  An optional `through` date includes the entire last notebook day.
+- `delivery` defaults to `relevant` and may be `core`.
+  An optional owner `pinned` flag is independent of `locked`.
+  Delivery and pinning are stored for the future selector.
+  Neither reserves prompt space today.
+- `locked: true` protects against every writer operation, including confirmations.
+  Comments and additional YAML properties survive edits.
+  A confirmation changes only the counter and confirmation date and preserves the exact body.
+- Bodies are 1–3 self-contained sentences that still read months later.
+
+## Private evidence and snapshots
+
+[MemoryState](../state.ts) takes the active notebook's `DIR_STATE` as its root.
+Opening it or reading an empty store creates nothing.
+The storage API is ready for offline evaluation.
+Live chat does not populate it yet.
+
+- `ai/memory/evidence/` under that state root holds immutable, versioned JSON grouped by claim.
+  Each record identifies the owning chat, zero-based turn, notebook time, original text span, content digests,
+  signal, relationship to the claim, model and policy version.
+  A proposal can hold tentative guidance or a contrary interpretation alongside an existing revision.
+  Replaying the same span for the same claim returns the first record, including across concurrent processes.
+- A citation stores offsets and digests.
+  Resolving the original words requires the correct chat and unchanged dated user turn.
+  The storage layer checks the speaker.
+  Distinguishing pasted text from the owner's words belongs to the future learner.
+- `ai/memory/history/` under that state root can keep exact private revisions keyed by ID and content digest.
+  Preserving a snapshot leaves the active file alone.
+  Neither private directory participates in notebook memory scans or prompt construction.
 
 ## Read side (`mod.ts`)
 
@@ -88,53 +132,61 @@ When Jane says "the big deck" she means the Atlas overview deck.
   prompt must assemble with the service down.
 - Preferences render into the **Standing Memory** block of the chat
   system prompt (`renderPreferenceBlock`, 2k-token cap, frozen at session
-  start for prompt-cache stability). Every preference is therefore a
-  standing instruction in every chat; the kind has to be earned.
+  start for prompt-cache stability). The block stops at the first preference
+  that exceeds the remaining budget. A lock protects the file from edits,
+  but does not reserve space in the prompt.
 - Glossary + lesson render into the query producers
   (`renderVocabularyBlock` → `ai:context:sel` / `ai:context:evolve`), so
   first-turn retrieval already searches canonical terms.
-- Every memory also rides the chat context universe as a scored document
-  (entity type `memory`); the scorer ships on-topic ones and floors the
-  rest — in practice ~35 of 40 per turn.
+- Chat can also receive memory through ordinary notebook documents.
+  Until shared selection is enabled, chat context, voice, standing prompts and query generation withhold scoped,
+  time-limited and inferred notes.
+  Explicit search can inspect these notes and their constraints.
 
 ## Write side
 
 - `commands/lib/chat/memoryTools.ts` exposes `search_memories` and `remember` in both full chat hosts.
   An explicit instruction to remember is saved in the current turn, without another confirmation or waiting for chat close.
-  The host supplies the memory directory, conversation source, and current message date; the model supplies only the fact.
+  The host supplies the memory directory, conversation source, and current message time; the model supplies only the fact.
   The result reads the saved file back and returns its text and explorer link before the assistant confirms success.
   It persists even if the conversation is later discarded.
   The standing prompt stays frozen in the current session; the tool result carries the new fact until future chats load it.
-- Search returns exact contents and a revision for corrections.
-  Semantic IDs preserve the existing store's deduplication and correction identity across retries.
-  A new request cannot overwrite an existing ID; a correction must match the revision it read.
-  Identical kind and body return the existing memory without another write.
+- Search returns the note with its SHA-256 revision from the same read.
+  Creation checks for duplicate claims under the writer lock.
+  Repeated kind, body, scope and end date return the existing note.
+  A matching title or suggested slug cannot authorize a replacement.
+  Corrections supply the exact ID and revision.
 - `lib/notebook/enrich/distillMemories.ts` runs at chat save
   (`Chat/ChatStore/save.ts`) on Opus 5.5: the packed transcript
   against the store's index → ops `create` / `confirm` / `update` /
   `delete`. No `propose` from the distiller — a proposal printed at chat
   exit had no consumer.
 - `write.ts` applies them. `MAX_OPS_PER_SAVE` (8) bounds runaway output;
-  `MAX_CREATES_PER_SAVE` (3) bounds growth and counts only new files — a
-  create on an existing slug is an update. Locked and missing targets skip
-  with a reason. Save-time outcomes render as a 🧠 line at chat exit and land
+  `MAX_CREATES_PER_SAVE` (3) bounds growth and counts only new files.
+  Locked, missing or stale targets skip with a reason. Save-time outcomes render as a 🧠 line at chat exit and land
   in the chat's CONTEXT-LOG `memory` field.
 - Every writer shares a machine-local lock outside the synced notebook.
   Writes publish complete files atomically, new files reserve their names exclusively, and linked targets are rejected.
-  Direct corrections check revisions under that lock so another Sky writer cannot overwrite an intervening change.
+  Corrections, chat filing and consolidation all recheck the revision observed before planning.
+  The writer also takes the Markdown editor lock before changing an existing note.
+  Removed files go to Trash.
 - The chat system prompt tells the model memories are notes, not the
   record.
 
 ## Consolidation (`consolidate.ts` → `sky ai:memory:consolidate`)
 
-Weekly, hand-run until automations land (`--dry-run` prints the plan and
-touches nothing). Deterministic policy over frontmatter: thread and
-observation expiry; observation promotion at `uses ≥ 3` (a `propose` op,
-printed, never auto-captured); durable kinds expire only when 180 days
-stale *and* never shipped — ship telemetry comes from `usage.ts`, mined
-from CONTEXT-LOGs, and `chatsScanned = 0` means unknown, not zero; then a
-15k-token store cap evicting weakest-first (ships → uses → freshness →
-slug). The one AI step merges near-duplicates (`dedupeMemories.ts`).
+Consolidation runs by hand.
+`--dry-run` prints the plan without applying it.
+An explicit end date overrides the thread and observation age windows.
+Observations with at least three legacy confirmations can still be proposed for notebook capture.
+Legacy durable notes can expire after 180 days without use when ship telemetry is available.
+Stated durable instructions, locks, pins and core delivery are protected from that rule.
+The 15k-token store budget is diagnostic only.
+
+The duplicate finder handles only plain, unlocked notes of unknown basis.
+Accepted groups are disjoint and excluded from expiry in the same pass.
+A dependent removal requires a successful survivor write whose exact revision is still present.
+If that check fails, both files stay available.
 
 ## Narratives
 

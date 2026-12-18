@@ -93,9 +93,7 @@ test('planConsolidation - locked and undated memories are spared and noted', () 
   })
 })
 
-test('planConsolidation - budget pressure expires weakest first, never locked', () => {
-  // Three ~7k-token bodies: together well over the 15k cap, and expiring
-  // one weak entry brings the survivors back under it.
+test('planConsolidation - a large store only triggers a diagnostic', () => {
   const bigBody = 'memory '.repeat(4000)
   const entries = [
     entry({ slug: 'locked-big', body: bigBody, locked: true, uses: 0 }),
@@ -105,11 +103,57 @@ test('planConsolidation - budget pressure expires weakest first, never locked', 
   const result = plan(entries, [['strong-big', { ships: 9 }]])
   assert({
     given: 'a store over budget with a locked, a weak, and a well-used memory',
-    should: 'expire the weak one first and leave the locked one alone',
+    should: 'report the budget without removing any memory',
     actual: {
       deleted: result.ops.filter((o) => o.op === 'delete').map((o) => (o.op === 'delete' ? o.slug : '')),
       overBudget: result.storeTokens > CONSOLIDATE_POLICY.storeMaxTokens,
+      warning: result.notes.some((note) => note.includes('budget')),
     },
-    expected: { deleted: ['weak-big'], overBudget: true },
+    expected: { deleted: [], overBudget: true, warning: true },
+  })
+})
+
+test('planConsolidation - explicit end dates include the last notebook day and override age', () => {
+  const old = { kind: 'thread' as const, freshness: '2025-01-01' }
+  const result = plan([
+    entry({ ...old, slug: 'ends-today', through: TODAY.ymd }),
+    entry({ ...old, slug: 'ended-yesterday', through: TODAY.addDays(-1).ymd }),
+    entry({ slug: 'stated', basis: 'stated', kind: 'preference', freshness: old.freshness }),
+    entry({ ...old, slug: 'pinned', pinned: true }),
+  ])
+  assert({
+    given: 'long-running threads, a stated preference and a pinned note',
+    should: 'expire only the thread whose explicit final day has passed',
+    actual: result.ops,
+    expected: [{ op: 'delete', slug: 'ended-yesterday', reason: 'ended after 2026-05-31' }],
+  })
+})
+
+test('planConsolidation - merge groups are disjoint and cannot also expire', () => {
+  const merge = { keep: 'first', absorb: ['second'], summary: 'A joint note', body: 'Merged.' }
+  const result = planConsolidation({
+    today: TODAY,
+    usage: new Map(),
+    usageAvailable: true,
+    entries: [
+      entry({ slug: 'first', kind: 'thread', freshness: '2025-01-01' }),
+      entry({ slug: 'second', kind: 'thread' }),
+      entry({ slug: 'third', kind: 'thread' }),
+      entry({ slug: 'other-scope', kind: 'thread', scope: { project: 'Atlas' } }),
+    ],
+    merges: [
+      merge,
+      { ...merge, keep: 'second', absorb: ['third'] },
+      { ...merge, keep: 'third', absorb: ['other-scope'] },
+    ],
+  })
+  assert({
+    given: 'a stale survivor, overlapping suggestions and an entry with a separate scope',
+    should: 'plan just the first merge and make retirement depend on its survivor',
+    actual: result.ops,
+    expected: [
+      { op: 'update', slug: 'first', summary: merge.summary, body: merge.body },
+      { op: 'delete', slug: 'second', reason: 'merged into first', mergedInto: 'first' },
+    ],
   })
 })

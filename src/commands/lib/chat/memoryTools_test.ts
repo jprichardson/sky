@@ -18,7 +18,7 @@ async function fixture(run: (options: MemoryToolsOptions) => Promise<void>) {
       notebookDir,
       memoryDir: path.join(notebookDir, 'ai', 'memory'),
       source: '/chat/source/sample-conversation',
-      today: () => '2031-03-16',
+      when: () => '2031-03-16 09:30:15',
     })
   } finally {
     await rm(notebookDir, { recursive: true, force: true })
@@ -42,6 +42,7 @@ test('remember writes immediately through the chat tool and future chats read th
       actual: [
         result.action,
         result.memory.body,
+        result.memory.basis,
         result.memory.href,
         markdown.includes(`source: ${options.source}`),
         markdown.includes('created: 2031-03-16'),
@@ -50,7 +51,8 @@ test('remember writes immediately through the chat tool and future chats read th
       expected: [
         'create',
         preference.body,
-        '/explorer/ai/memory/use-metric-units.md',
+        'stated',
+        '/explorer/ai/memory/2031-03-16_093015_Use-metric-units.md',
         true,
         true,
         `- ${preference.body}`,
@@ -62,7 +64,7 @@ test('remember writes immediately through the chat tool and future chats read th
 test('remember retries do not duplicate a fact or silently replace a different memory', async () => {
   await fixture(async (options) => {
     await rememberMemory(preference, options)
-    const before = await readFile(path.join(options.memoryDir, 'use-metric-units.md'), 'utf8')
+    const before = await readFile(path.join(options.memoryDir, '2031-03-16_093015_Use-metric-units.md'), 'utf8')
     const retry = await rememberMemory({ ...preference, summary: 'Metric measurements' }, options)
     const conflict = await rememberMemory({ ...preference, body: 'Use miles for all distances.' }, options)
     assert({
@@ -72,7 +74,7 @@ test('remember retries do not duplicate a fact or silently replace a different m
         retry.success && retry.action,
         conflict.success,
         (await loadMemories(options.memoryDir)).length,
-        (await readFile(path.join(options.memoryDir, 'use-metric-units.md'), 'utf8')) === before,
+        (await readFile(path.join(options.memoryDir, '2031-03-16_093015_Use-metric-units.md'), 'utf8')) === before,
       ],
       expected: ['unchanged', false, 1, true],
     })
@@ -108,7 +110,7 @@ test('memory search supplies revisions and corrections retain identity while pro
 test('memory writes report locked targets, cancellation and disk failures without claiming success', async () => {
   await fixture(async (options) => {
     await rememberMemory(preference, options)
-    const file = path.join(options.memoryDir, 'use-metric-units.md')
+    const file = path.join(options.memoryDir, '2031-03-16_093015_Use-metric-units.md')
     await writeFile(file, (await readFile(file, 'utf8')).replace('kind: preference', 'locked: true\nkind: preference'))
     const found = await searchMemories({}, options)
     if (!found.success) throw new Error(found.error)
@@ -160,6 +162,80 @@ test('memory writes reject traversal and linked files and reserve new names when
         raced.filter((r) => r.success).length,
       ],
       expected: [false, false, 'Keep this note.', 1],
+    })
+  })
+})
+
+test('legacy memories stay searchable and explicit corrections preserve their identity and constraints', async () => {
+  await fixture(async (options) => {
+    const file = path.join(options.memoryDir, 'metric-units.md')
+    await mkdir(options.memoryDir, { recursive: true })
+    await writeFile(
+      file,
+      [
+        '---',
+        'kind: preference',
+        'created: 2031-01-01',
+        'uses: 12',
+        'summary: Metric units',
+        'scope: { purposes: [draft], project: Atlas }',
+        '---',
+        'Use metric units for lengths.',
+      ].join('\n'),
+    )
+    const search = await searchMemories({ query: 'metric' }, options)
+    if (!search.success) throw new Error(search.error)
+    const [old] = search.memories
+    const correction = await rememberMemory({ ...preference, id: old.id, revision: old.revision }, options)
+    if (!correction.success) throw new Error(correction.error)
+    const entries = await loadMemories(options.memoryDir)
+    assert({
+      given: 'a search and an explicit correction to a scoped legacy memory',
+      should: 'keep its old link, retain the scope, and mark the new user instruction as stated',
+      actual: [
+        old.basis,
+        correction.action,
+        correction.memory.href,
+        correction.memory.scope,
+        correction.memory.basis,
+        entries.length,
+        entries[0].created,
+        entries[0].uses,
+        renderPreferenceBlock(entries),
+      ],
+      expected: [
+        'unknown',
+        'update',
+        '/explorer/ai/memory/metric-units.md',
+        { purposes: ['draft'], project: 'Atlas' },
+        'stated',
+        1,
+        '2031-01-01',
+        12,
+        '',
+      ],
+    })
+  })
+})
+
+test('simultaneous retries share one memory and both get a verified receipt', async () => {
+  await fixture(async (options) => {
+    const [a, b] = await Promise.all([
+      rememberMemory(preference, options),
+      rememberMemory({ ...preference, summary: 'Metric measurements' }, options),
+    ])
+    if (!a.success) throw new Error(a.error)
+    if (!b.success) throw new Error(b.error)
+    assert({
+      given: 'two explicit requests for identical guidance under different titles',
+      should: 'return the same id and revision after one exclusive creation',
+      actual: [
+        [a.action, b.action].sort(),
+        a.memory.id === b.memory.id,
+        a.memory.revision === b.memory.revision,
+        (await loadMemories(options.memoryDir)).length,
+      ],
+      expected: [['create', 'unchanged'], true, true, 1],
     })
   })
 })

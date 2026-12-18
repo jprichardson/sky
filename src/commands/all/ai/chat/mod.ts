@@ -674,9 +674,9 @@ export default class AiChatTask extends Command {
               memoryDir: DIR_AI_MEMORY,
               notebookDir: DIR_BASE,
               source: `chat:terminal:${startTime.toString()}`,
-              today: () =>
-                hooks.context.conversation.findLast((turn) => turn.role === 'user')?.when?.slice(0, 10) ??
-                context.notebookNow.date,
+              when: () =>
+                hooks.context.conversation.findLast((turn) => turn.role === 'user')?.when ??
+                context.notebookNow.plainDateTime.toString(),
             }),
             ...notebookTools,
             send_message: messageTool.tool,

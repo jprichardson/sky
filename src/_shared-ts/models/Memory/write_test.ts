@@ -4,9 +4,18 @@ import * as path from 'node:path'
 import { exists, readTextFile } from '#shared/fs/mod.ts'
 import { assert, test } from '#test'
 import { loadMemories } from './mod.ts'
-import { applyMemoryOps, MAX_CREATES_PER_SAVE, MAX_OPS_PER_SAVE, type MemoryOp, sanitizeSlug } from './write.ts'
+import {
+  applyMemoryOps,
+  MAX_CREATES_PER_SAVE,
+  MAX_OPS_PER_SAVE,
+  type MemoryOp,
+  memoryRevision,
+  memoryRevisions,
+  sanitizeSlug,
+} from './write.ts'
 
 const TODAY = '2026-03-10'
+const WHEN = TODAY + ' 09:30:15'
 const SOURCE = 'time/2026/03/09-15/03-10/actions/ai-chats/09-30_Atlas-Launch-Planning.md'
 
 async function tmpMemoryDir(): Promise<string> {
@@ -14,7 +23,14 @@ async function tmpMemoryDir(): Promise<string> {
 }
 
 async function apply(memoryDir: string, ops: MemoryOp[]) {
-  return applyMemoryOps({ memoryDir, ops, today: TODAY, source: SOURCE })
+  return applyMemoryOps({
+    memoryDir,
+    ops,
+    when: WHEN,
+    source: SOURCE,
+    trashDir: path.join(memoryDir, '.test-trash'),
+    expectedRevisions: memoryRevisions(await loadMemories(memoryDir)),
+  })
 }
 
 const existingFile = (fields: { locked?: boolean; uses?: number } = {}) =>
@@ -55,18 +71,27 @@ test('applyMemoryOps - create writes a full memory file into an empty store', as
         body: 'Use metric units in answers.',
       },
     ])
+    const slug = '2026-03-10_093015_Use-metric-units'
+    const content = await readTextFile(path.join(dir, slug + '.md'))
     assert({
       given: 'a create op against an empty store',
-      should: 'report it applied under the sanitized slug',
+      should: 'report the reserved filename and exact revision',
       actual: outcomes,
       expected: [
-        { op: 'create', slug: 'metric-units', kind: 'preference', summary: 'Use metric units', outcome: 'applied' },
+        {
+          op: 'create',
+          slug,
+          kind: 'preference',
+          summary: 'Use metric units',
+          outcome: 'applied',
+          revision: memoryRevision(content),
+        },
       ],
     })
     assert({
       given: 'the written file',
       should: 'carry the full frontmatter and body, loadable by the read side',
-      actual: await readTextFile(path.join(dir, 'metric-units.md')),
+      actual: content,
       expected: [
         '---',
         `created: ${TODAY}`,
@@ -76,6 +101,8 @@ test('applyMemoryOps - create writes a full memory file into an empty store', as
         `source: ${SOURCE}`,
         `lastConfirmed: ${TODAY}`,
         'uses: 0',
+        'basis: unknown',
+        'delivery: relevant',
         '---',
         '',
         'Use metric units in answers.',
@@ -94,7 +121,7 @@ test('applyMemoryOps - create writes a full memory file into an empty store', as
   }
 })
 
-test('applyMemoryOps - create on an existing slug refines it in place as an update', async () => {
+test('applyMemoryOps - a create naming an existing slug cannot replace the original', async () => {
   const dir = await tmpMemoryDir()
   try {
     await writeFile(path.join(dir, 'deck-shorthand.md'), existingFile())
@@ -110,15 +137,9 @@ test('applyMemoryOps - create on an existing slug refines it in place as an upda
     const written = await readTextFile(path.join(dir, 'deck-shorthand.md'))
     assert({
       given: 'a create op whose slug already exists',
-      should: 'apply as an update, preserving created and uses',
-      actual: {
-        op: outcomes[0].op,
-        outcome: outcomes[0].outcome,
-        created: written.includes('created: 2026-01-05'),
-        uses: written.includes('uses: 2'),
-        body: written.includes('Q2 overview deck'),
-      },
-      expected: { op: 'update', outcome: 'applied', created: true, uses: true, body: true },
+      should: 'require a separate revision-checked update and leave the original byte-identical',
+      actual: [outcomes[0].outcome, written, (await loadMemories(dir)).length],
+      expected: ['skipped', existingFile(), 1],
     })
   } finally {
     await rm(dir, { recursive: true, force: true })
@@ -196,7 +217,7 @@ test('applyMemoryOps - update rewrites content and moves source to the correctin
   }
 })
 
-test('applyMemoryOps - delete removes the file', async () => {
+test('applyMemoryOps - delete moves an intact copy to Trash', async () => {
   const dir = await tmpMemoryDir()
   try {
     await writeFile(path.join(dir, 'deck-shorthand.md'), existingFile())
@@ -208,11 +229,13 @@ test('applyMemoryOps - delete removes the file', async () => {
         outcome: outcomes[0].outcome,
         summary: outcomes[0].summary,
         gone: !(await exists(path.join(dir, 'deck-shorthand.md'))),
+        recoverable: await readTextFile(path.join(dir, '.test-trash', 'deck-shorthand.md')),
       },
       expected: {
         outcome: 'applied',
         summary: 'The big deck means the Atlas overview deck — deck retired',
         gone: true,
+        recoverable: existingFile(),
       },
     })
   } finally {
@@ -285,11 +308,11 @@ test('applyMemoryOps - missing targets, invalid slugs, empty bodies, and proposa
 test('applyMemoryOps - ops beyond the per-save cap are skipped visibly', async () => {
   const dir = await tmpMemoryDir()
   try {
-    await writeFile(path.join(dir, 'deck-shorthand.md'), existingFile())
-    const ops: MemoryOp[] = Array.from({ length: MAX_OPS_PER_SAVE + 2 }, () => ({
+    const ops: MemoryOp[] = Array.from({ length: MAX_OPS_PER_SAVE + 2 }, (_, index) => ({
       op: 'confirm' as const,
-      slug: 'deck-shorthand',
+      slug: 'deck-' + index,
     }))
+    for (const op of ops) if (op.op === 'confirm') await writeFile(path.join(dir, op.slug + '.md'), existingFile())
     const outcomes = await apply(dir, ops)
     assert({
       given: `${MAX_OPS_PER_SAVE + 2} ops in one save`,
@@ -308,12 +331,19 @@ test('applyMemoryOps - ops beyond the per-save cap are skipped visibly', async (
 test('applyMemoryOps - maxOps raises the cap for consolidation batches', async () => {
   const dir = await tmpMemoryDir()
   try {
-    await writeFile(path.join(dir, 'deck-shorthand.md'), existingFile())
-    const ops: MemoryOp[] = Array.from({ length: MAX_OPS_PER_SAVE + 2 }, () => ({
+    const ops: MemoryOp[] = Array.from({ length: MAX_OPS_PER_SAVE + 2 }, (_, index) => ({
       op: 'confirm' as const,
-      slug: 'deck-shorthand',
+      slug: 'deck-' + index,
     }))
-    const outcomes = await applyMemoryOps({ memoryDir: dir, ops, today: TODAY, source: SOURCE, maxOps: 64 })
+    for (const op of ops) if (op.op === 'confirm') await writeFile(path.join(dir, op.slug + '.md'), existingFile())
+    const outcomes = await applyMemoryOps({
+      memoryDir: dir,
+      ops,
+      when: WHEN,
+      source: SOURCE,
+      expectedRevisions: memoryRevisions(await loadMemories(dir)),
+      maxOps: 64,
+    })
     assert({
       given: 'a batch beyond the save cap with maxOps raised',
       should: 'apply every op',
@@ -337,15 +367,16 @@ test('applyMemoryOps - new files beyond the create cap are skipped; updates and 
   const dir = await tmpMemoryDir()
   try {
     await writeFile(path.join(dir, 'deck-shorthand.md'), existingFile())
+    await writeFile(path.join(dir, 'another.md'), existingFile())
     const ops: MemoryOp[] = [
       ...Array.from({ length: MAX_CREATES_PER_SAVE }, (_, i) => newFile(`new-${i}`)),
-      newFile('deck-shorthand'), // exists → an update in truth, never growth
+      { op: 'update', slug: 'deck-shorthand', body: 'A revised glossary entry.' },
       newFile('one-too-many'),
-      { op: 'confirm', slug: 'new-0' },
+      { op: 'confirm', slug: 'another' },
     ]
     const outcomes = await apply(dir, ops)
     assert({
-      given: `${MAX_CREATES_PER_SAVE} new files, a create on an existing slug, one more new file, and a confirm`,
+      given: `${MAX_CREATES_PER_SAVE} new files, an update, one more new file, and a confirm`,
       should: 'apply the allowance, the update, and the confirm, skipping only the extra new file',
       actual: outcomes.map((o) => `${o.op}:${o.outcome}${o.reason ? `:${o.reason}` : ''}`),
       expected: [
@@ -357,9 +388,9 @@ test('applyMemoryOps - new files beyond the create cap are skipped; updates and 
     })
     assert({
       given: 'the store afterwards',
-      should: 'hold the allowance plus the pre-existing file and nothing more',
+      should: 'hold the allowance plus the pre-existing files and nothing more',
       actual: (await loadMemories(dir)).length,
-      expected: MAX_CREATES_PER_SAVE + 1,
+      expected: MAX_CREATES_PER_SAVE + 2,
     })
   } finally {
     await rm(dir, { recursive: true, force: true })
@@ -370,12 +401,283 @@ test('applyMemoryOps - maxCreates raises the new-file allowance', async () => {
   const dir = await tmpMemoryDir()
   try {
     const ops = Array.from({ length: MAX_CREATES_PER_SAVE + 2 }, (_, i) => newFile(`batch-${i}`))
-    const outcomes = await applyMemoryOps({ memoryDir: dir, ops, today: TODAY, source: SOURCE, maxCreates: 64 })
+    const outcomes = await applyMemoryOps({
+      memoryDir: dir,
+      ops,
+      when: WHEN,
+      source: SOURCE,
+      expectedRevisions: {},
+      maxCreates: 64,
+    })
     assert({
       given: 'more new files than the save allowance with maxCreates raised',
       should: 'apply every create',
       actual: outcomes.filter((o) => o.outcome === 'applied').length,
       expected: MAX_CREATES_PER_SAVE + 2,
+    })
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('loadMemories - reading existing notes never edits them or guesses their origin', async () => {
+  const dir = await tmpMemoryDir()
+  try {
+    const file = path.join(dir, 'legacy-note.md')
+    const raw = existingFile({ uses: 200, locked: true })
+    await writeFile(file, raw)
+    const [entry] = await loadMemories(dir)
+    assert({
+      given: 'a locked, frequently used note with legacy frontmatter',
+      should: 'read provenance, dates and the exact revision without inferring a basis or assigning a pin',
+      actual: [
+        entry.slug,
+        entry.created,
+        entry.updated,
+        entry.lastConfirmed,
+        entry.source,
+        entry.uses,
+        entry.basis,
+        entry.delivery,
+        entry.locked,
+        entry.pinned,
+        entry.revision,
+        await readTextFile(file),
+      ],
+      expected: [
+        'legacy-note',
+        '2026-01-05',
+        '2026-01-06',
+        '2026-01-07',
+        'hand-seeded',
+        200,
+        'unknown',
+        'relevant',
+        true,
+        undefined,
+        memoryRevision(raw),
+        raw,
+      ],
+    })
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('applyMemoryOps - confirmations and corrections preserve the original scope and user metadata', async () => {
+  const dir = await tmpMemoryDir()
+  try {
+    const slug = '2031-03-10_102520_Atlas-API'
+    const file = path.join(dir, slug + '.md')
+    const body = '\r\n  Use the short name.  \r\n\r\n'
+    const raw =
+      [
+        '---',
+        'created: 2031-03-10',
+        'kind: preference',
+        'summary: Atlas API',
+        'source: hand-seeded',
+        'basis: stated',
+        'scope:',
+        '  purposes: [answer, draft]',
+        '  project: Atlas',
+        '  task: release-update',
+        '  recipient: Jane Doe',
+        'delivery: core',
+        'pinned: true',
+        'through: 2031-03-31',
+        '# Maintained by the owner',
+        'custom: "001"',
+        '---',
+        '',
+      ].join('\r\n') + body
+    await writeFile(file, raw)
+    const [confirm] = await apply(dir, [{ op: 'confirm', slug }])
+    const afterConfirm = await readTextFile(file)
+    const [update] = await apply(dir, [{ op: 'update', slug, summary: 'New name', body: 'Use the full project name.' }])
+    const [entry] = await loadMemories(dir)
+    const written = await readTextFile(file)
+    assert({
+      given: 'a hand-edited note with a mixed-case id, comments, quoted text and Windows line endings',
+      should: 'preserve scope, other fields and the link while updating the teaching source only on correction',
+      actual: [
+        confirm.outcome,
+        afterConfirm.endsWith(body),
+        afterConfirm.includes('source: hand-seeded'),
+        update.outcome,
+        entry.slug,
+        entry.summary,
+        entry.source,
+        entry.uses,
+        entry.basis,
+        entry.delivery,
+        entry.pinned,
+        entry.through,
+        entry.scope,
+        written.includes('# Maintained by the owner\r\ncustom: "001"'),
+      ],
+      expected: [
+        'applied',
+        true,
+        true,
+        'applied',
+        slug,
+        'New name',
+        SOURCE,
+        1,
+        'stated',
+        'core',
+        true,
+        '2031-03-31',
+        { purposes: ['answer', 'draft'], project: 'Atlas', task: 'release-update', recipient: 'Jane Doe' },
+        true,
+      ],
+    })
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('applyMemoryOps - collisions use suffixes and never reassign an existing file', async () => {
+  const dir = await tmpMemoryDir()
+  try {
+    const first = '2026-03-10_093015_atlas-api.md'
+    await writeFile(path.join(dir, first), existingFile())
+    const [created] = await apply(dir, [
+      {
+        op: 'create',
+        kind: 'lesson',
+        summary: 'Atlas API',
+        body: 'Check the release schedule.',
+        metadata: { basis: 'stated', scope: { purposes: ['weekly-summary'] }, through: '2031-03-31' },
+      },
+    ])
+    const entry = (await loadMemories(dir)).find((item) => item.slug === created.slug)
+    assert({
+      given: 'an unrelated file with the same creation stamp and case-insensitively identical title',
+      should: 'reserve the next name while preserving the capitalized API and the original file',
+      actual: [created.slug, entry?.basis, entry?.scope, entry?.through, await readTextFile(path.join(dir, first))],
+      expected: [
+        '2026-03-10_093015_Atlas-API-2',
+        'stated',
+        { purposes: ['weekly-summary'] },
+        '2031-03-31',
+        existingFile(),
+      ],
+    })
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('applyMemoryOps - a stale merge survivor cannot cause the loss of either side', async () => {
+  const dir = await tmpMemoryDir()
+  try {
+    const first = path.join(dir, 'first.md')
+    const second = path.join(dir, 'second.md')
+    await writeFile(first, existingFile())
+    await writeFile(second, existingFile())
+    const expectedRevisions = memoryRevisions(await loadMemories(dir))
+    const edited = existingFile() + 'A later hand edit.\n'
+    await writeFile(first, edited)
+    const outcomes = await applyMemoryOps({
+      memoryDir: dir,
+      when: WHEN,
+      source: SOURCE,
+      expectedRevisions,
+      trashDir: path.join(dir, '.test-trash'),
+      ops: [
+        { op: 'update', slug: 'first', body: 'An outdated merge.' },
+        { op: 'delete', slug: 'second', reason: 'merged into first', mergedInto: 'first' },
+        { op: 'delete', slug: 'first', reason: 'an outdated expiry' },
+      ],
+    })
+    assert({
+      given: 'a hand edit made after the merge was planned',
+      should: 'refuse stale rewrites, dependent deletions and stale expiry',
+      actual: [outcomes.map((o) => o.outcome), await readTextFile(first), await readTextFile(second)],
+      expected: [['skipped', 'skipped', 'skipped'], edited, existingFile()],
+    })
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('applyMemoryOps - invalid scope, malformed frontmatter and traversal cannot be normalized into valid edits', async () => {
+  const dir = await tmpMemoryDir()
+  try {
+    const inputs = [
+      '---\nlocked: true\n',
+      '---\nscope: {purpose: draft}\n---\nTest.',
+      '---\nthrough: 2031-02-29\n---\nTest.',
+    ]
+    const revisions: Record<string, string> = {}
+    for (const [i, raw] of inputs.entries()) {
+      await writeFile(path.join(dir, 'note-' + i + '.md'), raw)
+      revisions['note-' + i] = memoryRevision(raw)
+    }
+    await writeFile(path.join(dir, 'safe.md'), existingFile())
+    revisions.safe = memoryRevision(existingFile())
+    const outcomes = await applyMemoryOps({
+      memoryDir: dir,
+      when: WHEN,
+      source: SOURCE,
+      expectedRevisions: revisions,
+      ops: ['note-0', 'note-1', 'note-2', '../safe'].map((slug) => ({ op: 'update', slug, body: 'Replacement.' })),
+    })
+    assert({
+      given: 'an unclosed header, unsupported scope, invalid day and a path that sanitizes to another memory id',
+      should: 'skip every operation without broadening the rule or replacing a file',
+      actual: [
+        outcomes.map((o) => o.outcome),
+        await readTextFile(path.join(dir, 'safe.md')),
+        await Promise.all(inputs.map((_, i) => readTextFile(path.join(dir, 'note-' + i + '.md')))),
+      ],
+      expected: [['skipped', 'skipped', 'skipped', 'skipped'], existingFile(), inputs],
+    })
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('applyMemoryOps - a merge reads both revisions and moves the absorbed note to Trash only after success', async () => {
+  const dir = await tmpMemoryDir()
+  try {
+    const survivor = path.join(dir, 'survivor.md')
+    const other = path.join(dir, 'other.md')
+    const trashDir = path.join(dir, '.test-trash')
+    await writeFile(survivor, existingFile())
+    await writeFile(other, existingFile())
+    const expectedRevisions = memoryRevisions(await loadMemories(dir))
+    const latest = existingFile() + 'Only for release notes.\n'
+    await writeFile(other, latest)
+    const merge = (revisions: Record<string, string>) =>
+      applyMemoryOps({
+        memoryDir: dir,
+        when: WHEN,
+        source: SOURCE,
+        trashDir,
+        expectedRevisions: revisions,
+        ops: [
+          { op: 'update', slug: 'survivor', body: 'The big deck refers to the Atlas overview only for release notes.' },
+          { op: 'delete', slug: 'other', reason: 'merged into survivor', mergedInto: 'survivor' },
+        ],
+      })
+    const stale = await merge(expectedRevisions)
+    const before = await readTextFile(survivor)
+    const current = await merge(memoryRevisions(await loadMemories(dir)))
+    assert({
+      given: 'a correction to the absorbed note, then a merge based on the corrected pair',
+      should: 'skip the stale group, verify the new survivor and keep the latest absorbed version recoverable',
+      actual: [
+        stale.map((item) => item.outcome),
+        before,
+        current.map((item) => item.outcome),
+        current[0].revision === memoryRevision(await readTextFile(survivor)),
+        await exists(other),
+        await readTextFile(path.join(trashDir, 'other.md')),
+      ],
+      expected: [['skipped', 'skipped'], existingFile(), ['applied', 'applied'], true, false, latest],
     })
   } finally {
     await rm(dir, { recursive: true, force: true })

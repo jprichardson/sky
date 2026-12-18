@@ -1,16 +1,14 @@
 import * as path from 'node:path'
 import { tool } from 'ai'
 import { z } from 'zod'
-import { readTextFile } from '#shared/fs/mod.ts'
-import { Document } from '#shared/models/Markdown/mod.ts'
-import { loadMemories, MEMORY_KINDS, type MemoryEntry } from '#shared/models/Memory/mod.ts'
-import { applyMemoryOps, memoryRevision, sanitizeSlug } from '#shared/models/Memory/write.ts'
+import { loadMemories, MEMORY_KINDS, memoryId, type StoredMemory } from '#shared/models/Memory/mod.ts'
+import { applyMemoryOps } from '#shared/models/Memory/write.ts'
 
 export interface MemoryToolsOptions {
   memoryDir: string
   notebookDir: string
   source: string
-  today: () => string
+  when: () => string
 }
 
 const RememberInput = z.object({
@@ -22,10 +20,7 @@ const RememberInput = z.object({
     .max(4000)
     .describe('The user-taught memory, faithful to their meaning and clear in future chats'),
   kind: z.enum(MEMORY_KINDS),
-  id: z
-    .string()
-    .regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/)
-    .max(60)
+  id: memoryId
     .optional()
     .describe('Existing memory id from search_memories when correcting that memory; omit for a new memory'),
   revision: z
@@ -37,18 +32,20 @@ const RememberInput = z.object({
 
 type RememberInput = z.infer<typeof RememberInput>
 
-async function receipt(entry: MemoryEntry, options: MemoryToolsOptions) {
-  const content = await readTextFile(entry.path)
-  const doc = Document.fromMarkdown(content)
-  const body = doc.toMarkdown({ yaml: false }).trim()
+function receipt(entry: StoredMemory, options: MemoryToolsOptions) {
   const file = path.relative(options.notebookDir, entry.path).split(path.sep).join('/')
   return {
     id: entry.slug,
-    kind: String(doc.yaml.kind ?? ''),
-    summary: String(doc.yaml.summary ?? '').trim() || body.split('\n', 1)[0],
-    body,
-    locked: doc.yaml.locked === true,
-    revision: memoryRevision(content),
+    kind: entry.kind ?? '',
+    summary: entry.summary,
+    body: entry.body,
+    locked: entry.locked === true,
+    revision: entry.revision,
+    basis: entry.basis,
+    delivery: entry.delivery,
+    scope: entry.scope,
+    through: entry.through,
+    pinned: entry.pinned,
     file,
     href: `/explorer/${file.split('/').map(encodeURIComponent).join('/')}`,
   }
@@ -76,7 +73,7 @@ export async function searchMemories(
     const end = offset + 20
     return {
       success: true as const,
-      memories: await Promise.all(matches.slice(offset, end).map((entry) => receipt(entry, options))),
+      memories: matches.slice(offset, end).map((entry) => receipt(entry, options)),
       total: matches.length,
       ...(end < matches.length ? { nextOffset: end } : {}),
     }
@@ -91,34 +88,33 @@ export async function rememberMemory(raw: RememberInput, options: MemoryToolsOpt
     const input = RememberInput.parse(raw)
     if (Boolean(input.id) !== Boolean(input.revision))
       return failure(new Error('To update a memory, supply both its id and revision from search_memories.'))
-    const memories = await loadMemories(options.memoryDir)
-    if (!input.id) {
-      const same = memories.find((entry) => entry.kind === input.kind && entry.body === input.body)
-      if (same) return { success: true as const, action: 'unchanged' as const, memory: await receipt(same, options) }
-    }
-    // A semantic key deduplicates retries and lets corrections keep the same memory identity.
-    const id = input.id ?? sanitizeSlug(input.summary)
-    if (!id) return failure(new Error('Give this memory a descriptive title containing letters or numbers.'))
-    signal?.throwIfAborted()
+    const fact = { kind: input.kind, summary: input.summary, body: input.body, metadata: { basis: 'stated' as const } }
     const [outcome] = await applyMemoryOps({
       memoryDir: options.memoryDir,
-      today: options.today(),
+      when: options.when(),
       source: options.source,
       signal,
-      expectedRevisions: { [id]: input.revision ?? null },
-      ops: [{ op: 'create', slug: id, kind: input.kind, summary: input.summary, body: input.body }],
+      expectedRevisions: input.id && input.revision ? { [input.id]: input.revision } : {},
+      ops: [input.id ? { op: 'update', slug: input.id, ...fact } : { op: 'create', ...fact }],
     })
-    if (outcome?.outcome !== 'applied') {
+    const unchanged = outcome?.unchanged
+    if (!unchanged && outcome?.outcome !== 'applied') {
       return failure(
         new Error(`Memory "${input.summary}" was not saved: ${outcome?.reason ?? 'the write did not complete'}.`),
       )
     }
-    const saved = (await loadMemories(options.memoryDir)).find((entry) => entry.slug === id)
+    const saved = (await loadMemories(options.memoryDir)).find(
+      (entry) => entry.slug === outcome.slug && entry.revision === outcome.revision,
+    )
     if (!saved)
       return failure(
         new Error(`Memory "${input.summary}" could not be read back. Check the memory file before retrying.`),
       )
-    return { success: true as const, action: outcome.op, memory: await receipt(saved, options) }
+    return {
+      success: true as const,
+      action: unchanged ? ('unchanged' as const) : outcome.op,
+      memory: receipt(saved, options),
+    }
   } catch (error) {
     return failure(error)
   }
