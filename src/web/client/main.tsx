@@ -22,6 +22,7 @@ import { LiveChats } from './chat/LiveChats.tsx'
 import { SidebarChats } from './chat/SidebarChats.tsx'
 import { sidebarChatRows } from './chat/sidebarRows.ts'
 import { ClockAmbient, ClockMain, clockChanged, useClockNow } from './clock/clock.tsx'
+import { CollectionsMain } from './collections/CollectionsMain.tsx'
 import { DayView, threadsChanged, useThreads } from './day/day.tsx'
 import type { ChatCloseNotice } from './day/dayChatClose.tsx'
 import { DayFilesMain, filesRouteOf, shortLabel } from './day/dayFiles.tsx'
@@ -233,6 +234,7 @@ function Canvas() {
   // /workstreams/<id>, so that address opens the same page.
   const projectsPath = ['/projects', '/workstreams'].find((root) => path === root || path.startsWith(`${root}/`))
   const isProjects = projectsPath !== undefined
+  const isCollections = path === '/collections' || path.startsWith('/collections/')
   const isAgents = path === '/agents' || path.startsWith('/agents/')
   const projectId = (projectsPath && decodeURIComponent(path.slice(projectsPath.length + 1))) || null
   useEffect(() => {
@@ -355,6 +357,7 @@ function Canvas() {
     placesRoute === null &&
     !isProjects &&
     !isAgents &&
+    !isCollections &&
     !isRecurring &&
     !isMade &&
     extensionPage === null &&
@@ -405,6 +408,7 @@ function Canvas() {
       isWhiteboard ||
       isProjects ||
       isAgents ||
+      isCollections ||
       importId ||
       explorerFile !== null
     )
@@ -445,6 +449,7 @@ function Canvas() {
     isWhiteboard,
     isProjects,
     isAgents,
+    isCollections,
     importId,
     explorerFile,
     onDayPage,
@@ -857,6 +862,8 @@ function Canvas() {
           <ResponseScoreMain navigate={navigate} />
         ) : isWhiteboard ? (
           <WhiteboardMain search={search} navigate={navigate} />
+        ) : isCollections ? (
+          <CollectionsMain key={path + search} path={path} search={search} navigate={navigate} />
         ) : isAgents ? (
           <AgentsMain key={path} page={path.slice('/agents/'.length)} navigate={navigate} />
         ) : isProjects ? (

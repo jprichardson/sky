@@ -11,6 +11,7 @@ export interface MoreLink {
 const records: MoreLink[] = [
   { href: '/projects', label: 'Projects', icon: 'projects' },
   { href: '/agents', label: 'Agents', icon: 'agents' },
+  { href: '/collections', label: 'Collections', icon: 'collections' },
   { href: '/people', label: 'People', icon: 'people' },
   { href: '/orgs', label: 'Organizations', icon: 'orgs' },
   { href: '/places', label: 'Places', icon: 'places' },

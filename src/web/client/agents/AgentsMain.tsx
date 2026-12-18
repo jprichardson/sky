@@ -1,6 +1,9 @@
 import { Button, Loader, Modal } from '@mantine/core'
 import { useEffect, useState } from 'react'
 import type { AgentAction, AgentBrief, AgentsReport, AgentSummary } from '#lib/agents/types.ts'
+import type { Selection } from '../../../service/handler/collections/types.ts'
+import { AgentCollections } from '../collections/AgentCollections.tsx'
+import { request as collectionRequest } from '../collections/api.ts'
 import { renderStatic } from '../editor/wysiwyg/render.ts'
 import { RenderedHtml } from '../lib/renderedHtml.tsx'
 import { AgentPortrait } from './AgentPortrait.tsx'
@@ -120,6 +123,7 @@ function Profile({
         <p>Time zone · {a.timezone}</p>
       </section>
       {view === 'Profile' && <SharedModels key={a.key} agent={a} />}
+      {view === 'Profile' && <AgentCollections agent={a.key} navigate={navigate} />}
       <div className="sky-agent-brief" hidden={view !== 'Profile'}>
         <h2>Starting brief</h2>
         <p>
@@ -199,7 +203,7 @@ export function AgentsMain({ page, navigate }: { page: string; navigate: (path: 
       window.clearTimeout(timer)
     }
   }, [revision, creating])
-  async function submit(input: AgentBrief | AgentAction) {
+  async function submit(input: AgentBrief | AgentAction, access?: Selection & { revision: string }) {
     setBusy(true)
     setActionError('')
     try {
@@ -209,6 +213,16 @@ export function AgentsMain({ page, navigate }: { page: string; navigate: (path: 
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(creatingAgent ? input : {}),
       })
+      if (creatingAgent && access) {
+        try {
+          await collectionRequest('share', { ...access, recipient: { agent: result.key } })
+        } catch {
+          const params = new URLSearchParams({ agent: result.key, retry: '1' })
+          for (const id of access.ids) params.append('id', id)
+          navigate('/collections/share?' + params)
+          return
+        }
+      }
       if (creatingAgent) navigate('/agents/' + result.key)
       refresh((n) => n + 1)
     } catch (error) {

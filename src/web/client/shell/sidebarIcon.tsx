@@ -1,4 +1,5 @@
 const icons = {
+  collections: <path d="m2 7 10-5 10 5-10 5L2 7Zm0 5 10 5 10-5M2 17l10 5 10-5" />,
   agents: (
     <>
       <rect x="3" y="6.5" width="16" height="14" rx="2.5" />

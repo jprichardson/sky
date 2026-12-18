@@ -1,6 +1,9 @@
 import { Button, TextInput } from '@mantine/core'
 import { useState } from 'react'
 import { agentKey, agentName, type AgentBrief, type AgentsReport, pressRelations } from '#lib/agents/types.ts'
+import type { Selection } from '../../../service/handler/collections/types.ts'
+import { CollectionSelection } from '../collections/CollectionSelection.tsx'
+import { GrantReview } from '../collections/GrantReview.tsx'
 import { MarkdownField } from '../editor/markdownEditor.tsx'
 import { AgentPortrait } from './AgentPortrait.tsx'
 
@@ -17,7 +20,7 @@ export function NewAgent({
   error,
 }: {
   report: AgentsReport
-  save: (brief: AgentBrief) => void
+  save: (brief: AgentBrief, access?: Selection & { revision: string }) => Promise<void>
   busy: boolean
   error: string
 }) {
@@ -25,6 +28,12 @@ export function NewAgent({
     ...pressRelations,
     name: report.agents.some((a) => a.key === agentKey(pressRelations.name)) ? '' : pressRelations.name,
   }))
+  const [access, change] = useState<Selection>(() => ({
+    ids: new URLSearchParams(location.search).getAll('collection'),
+    mode: 'review',
+    recordings: false,
+  }))
+  const [review, show] = useState(false)
   const duplicate = report.agents.some((a) => a.key === agentKey(brief.name))
   const invalid = brief.name && !agentName.test(brief.name.trim())
   const ready =
@@ -81,6 +90,7 @@ export function NewAgent({
           )}
         </section>
       ))}
+      <CollectionSelection value={access} change={change} />
       <section className="sky-agent-info">
         <h2>Private workspace</h2>
         <p>
@@ -92,10 +102,27 @@ export function NewAgent({
       {error && <p role="alert">{error}</p>}
       <div className="sky-agent-actions">
         <span>Setup continues in the background.</span>
-        <Button variant="primary" loading={busy} disabled={!ready} onClick={() => save(brief)}>
-          Create agent
+        <Button
+          variant="primary"
+          loading={busy}
+          disabled={!ready}
+          onClick={() => (access.ids.length ? show(true) : void save(brief))}
+        >
+          {access.ids.length ? 'Review access' : 'Create agent'}
         </Button>
       </div>
+      {review && (
+        <GrantReview
+          selection={access}
+          who={brief.name}
+          agent
+          label="Create agent"
+          busy={busy}
+          error={error}
+          close={() => show(false)}
+          confirm={(revision) => void save(brief, { ...access, revision })}
+        />
+      )}
     </>
   )
 }

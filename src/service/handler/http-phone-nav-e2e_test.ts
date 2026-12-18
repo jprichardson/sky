@@ -164,10 +164,10 @@ test(
       assert({
         given: 'More at the foot of the desktop sidebar',
         should: 'keep three defaults outside and put named notebook destinations first and Settings last inside',
-        actual: [await pins(), desktopRows.slice(0, 6), desktopRows.at(-1)],
+        actual: [await pins(), desktopRows.slice(0, 7), desktopRows.at(-1)],
         expected: [
           ['Whiteboard', 'Automations', 'Explorer'],
-          ['Projects', 'Agents', 'People', 'Organizations', 'Places', 'Recurring'],
+          ['Projects', 'Agents', 'Collections', 'People', 'Organizations', 'Places', 'Recurring'],
           'Settings',
         ],
       })
@@ -277,12 +277,13 @@ test(
       assert({
         given: 'More tapped',
         should: 'open the panel with the tools and the records the drawer held',
-        actual: [await more.getAttribute('aria-expanded'), rows.slice(0, 9), rows.at(-1)],
+        actual: [await more.getAttribute('aria-expanded'), rows.slice(0, 10), rows.at(-1)],
         expected: [
           'true',
           [
             'Projects',
             'Agents',
+            'Collections',
             'People',
             'Organizations',
             'Places',

@@ -433,6 +433,12 @@ export function SearchWorkspace({
   }
   // The header shows before the field takes focus: the narrow layout hides it while search is closed.
   const reveal = useCallback(() => {
+    const collection = document.querySelector<HTMLTextAreaElement>('.skc-editor .skc-query textarea')
+    if (collection) {
+      collection.focus()
+      collection.select()
+      return
+    }
     if (document.activeElement !== input.current) previousFocus.current = document.activeElement as HTMLElement | null
     flushSync(() => setOpened(true))
     input.current?.focus()
@@ -683,6 +689,17 @@ export function SearchWorkspace({
                     : 'Search names, dates, titles, and document text.'}
                 </p>
               </div>
+              {initial.kind !== 'more' && (initial.query.trim() || initial.kind !== 'all') && (
+                <Button
+                  size="compact-sm"
+                  variant="primary-quiet"
+                  onClick={() =>
+                    onNavigate('/collections/new?' + new URLSearchParams({ q: initial.query, kind: initial.kind }))
+                  }
+                >
+                  Save as collection
+                </Button>
+              )}
               <Menu withinPortal>
                 <Menu.Target>
                   <Button size="compact-sm">{initial.sort === 'newest' ? 'Newest first' : 'Most relevant'} ⌄</Button>
