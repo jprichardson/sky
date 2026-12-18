@@ -47,6 +47,40 @@ test('a provider with no key anywhere reads as not set, without asking it', asyn
   })
 })
 
+test('reply recovery checks for an available key without asking the provider', async () => {
+  const { app, asked } = appWith({
+    env: { ANTHROPIC_API_KEY: IN_ENV },
+    entries: { 'gemini/main': createSecret('') },
+  })
+  const missing = await app.request('/openai/configured')
+  const empty = await app.request('/gemini/configured')
+  const fromEnv = await app.request('/anthropic/configured')
+  await post(app, '/openai', { key: ACCEPTED })
+  const saved = await app.request('/openai/configured')
+  await app.request('/openai', { method: 'DELETE' })
+  const removed = await app.request('/openai/configured')
+  assert({
+    given: 'missing and empty keys, an environment key, and a key saved and removed in Settings',
+    should: 'return fresh availability only and contact the provider only to validate the save',
+    actual: [
+      await missing.json(),
+      await empty.json(),
+      await fromEnv.json(),
+      await saved.json(),
+      await removed.json(),
+      asked,
+    ],
+    expected: [
+      { configured: false },
+      { configured: false },
+      { configured: true },
+      { configured: true },
+      { configured: false },
+      ['openai'],
+    ],
+  })
+})
+
 test('a key in src/.env reads as such, checked with the provider, and is never sent back whole', async () => {
   const { app, asked } = appWith({ env: { ANTHROPIC_API_KEY: IN_ENV } })
   const answer = await app.request('/anthropic')

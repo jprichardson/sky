@@ -36,6 +36,8 @@ export type ProviderKeyStatus = {
 }
 
 export interface ProviderKeysHost {
+  /** Whether a key can be found, without validating it against the provider. */
+  configured: (id: ProviderKeyId) => Promise<boolean>
   status: (id: ProviderKeyId) => Promise<ProviderKeyStatus>
   /** Check a pasted key with the provider, then store it; a refusal names what went wrong */
   save: (id: ProviderKeyId, key: string) => Promise<{ ok: true } | { ok: false; message: string }>
@@ -58,6 +60,7 @@ export function createProviderKeysHost(
     return (await secrets.list(category)).some((entry) => entry.name === name)
   }
   return {
+    configured: async (id) => (await findKey(secrets, PROVIDER_KEYS[id].secret, lookup)) !== null,
     async status(id) {
       const { secret } = PROVIDER_KEYS[id]
       const found = await findKey(secrets, secret, lookup)
@@ -101,6 +104,15 @@ export function createProviderKeyRoutes(host: ProviderKeysHost): Hono {
   const providerOf = (param: string) => PROVIDER_KEY_IDS.find((id) => id === param)
   const unknown = (param: string) => ({ message: `Sky keeps no API key for “${param}”.` })
 
+  app.get('/:provider/configured', async (c) => {
+    const id = providerOf(c.req.param('provider'))
+    if (!id) return c.json(unknown(c.req.param('provider')), 404)
+    try {
+      return c.json({ configured: await host.configured(id) }, 200, { 'Cache-Control': 'no-store' })
+    } catch (err) {
+      return c.json(message(err), 500)
+    }
+  })
   app.get('/:provider', async (c) => {
     const id = providerOf(c.req.param('provider'))
     if (!id) return c.json(unknown(c.req.param('provider')), 404)

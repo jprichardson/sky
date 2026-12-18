@@ -39,8 +39,18 @@ function Metrics({ details }: { details: Detail[] }) {
   )
 }
 
-export function ReplyDetails({ usage, model, timing }: { usage?: TokenUsage; model?: string; timing?: string }) {
-  if (!usage && !timing) return null
+export function ReplyDetails({
+  usage,
+  model,
+  timing,
+  error,
+}: {
+  usage?: TokenUsage
+  model?: string
+  timing?: string
+  error?: string
+}) {
+  if (!usage && !timing && !error) return null
   const tokens = usage
     ? [
         { label: 'Input', value: formatTokens(totalInput(usage)) },
@@ -63,6 +73,12 @@ export function ReplyDetails({ usage, model, timing }: { usage?: TokenUsage; mod
             <dt>Model</dt>
             <dd>{model}</dd>
           </dl>
+        )}
+        {error && (
+          <section aria-label="Error details">
+            <h3>Error</h3>
+            <pre className="sky-reply-detail-error">{error}</pre>
+          </section>
         )}
         {usage && (
           <section aria-label="Token usage">

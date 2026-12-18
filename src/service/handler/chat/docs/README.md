@@ -1,6 +1,6 @@
 ---
 created: 2026-09-01
-updated: 2026-12-17
+updated: 2026-12-18
 ---
 
 # Chat over HTTP — a thread, its tuning, and the story of its context
@@ -649,8 +649,10 @@ a person can see and touch:
   [2026-09-03-tool-lines-on-the-page.md](2026-09-03-tool-lines-on-the-page.md).
 - **Failed replies survive refresh.** Error and partial reply persistence is
   owned by [ChatSession](../../../../_shared-ts/models/Chat/docs/README.md#fitting-a-conversation-to-its-model).
-  Polling and recovery show that same assistant entry, with Retry reply on the
-  latest failed exchange. A failed assistant entry cannot be a branch point.
+  Polling and recovery show that same assistant entry, with a reply card below any partial text.
+  The latest failure offers Retry reply or links to the required connection in Settings when an API key is missing.
+  On return, the card can offer Retry reply as soon as the key is available, without a request to the provider.
+  A failed assistant entry cannot be a branch point.
 - **The message a restart took.** Every active thread's snapshot is written
   as each turn begins as well as when it ends (the session's
   `snapshotOnSend`, always enabled by the web host), so a service that

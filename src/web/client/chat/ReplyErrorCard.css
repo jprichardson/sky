@@ -1,0 +1,69 @@
+.sky-reply-error {
+  --sky-reply-error-ink: var(--sky-amber);
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr);
+  align-items: start;
+  gap: 10px;
+  width: min(100%, 508px);
+  padding: 14px 16px 12px;
+  border: 1px solid color-mix(in srgb, var(--sky-reply-error-ink) 14%, var(--sky-border-soft));
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--sky-reply-error-ink) 4%, var(--sky-bg));
+}
+
+.sky-reply-error[data-ready] {
+  --sky-reply-error-ink: var(--sky-green);
+}
+
+.sky-reply-error-icon {
+  width: 18px;
+  height: 18px;
+  margin-top: 3px;
+  color: var(--sky-reply-error-ink);
+}
+
+.sky-reply-error-copy h3 {
+  margin: 0;
+  color: var(--sky-text);
+  font-size: 17px;
+  font-weight: 650;
+  line-height: 1.35;
+}
+
+.sky-reply-error-copy p {
+  margin: 4px 0 0;
+  color: var(--sky-text-2);
+  font-size: 15px;
+  line-height: 1.45;
+}
+
+.sky-reply-error-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 4px 12px;
+  margin-top: 10px;
+}
+
+.sky-reply-error-actions .sky-reply-details {
+  flex: 1 1 110px;
+  margin-top: 0;
+}
+
+.sky-reply-error-actions .sky-reply-details > summary {
+  min-height: 36px;
+}
+
+.sky-reply-error-actions .sky-reply-details-body {
+  padding: 10px 0 0;
+  border-width: 1px 0 0;
+  border-radius: 0;
+  background: transparent;
+}
+
+.sky-reply-detail-error {
+  margin: 0;
+  font: 13px/1.5 var(--mantine-font-family-monospace);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

@@ -73,6 +73,7 @@ import { GmailTrashReview } from './GmailTrashReview.tsx'
 import { ImageMarkupEditor } from './ImageMarkupEditor.tsx'
 import { LegalReviewSummary } from './legalReview.tsx'
 import { ReplyDetails } from './replyDetails.tsx'
+import { ReplyErrorCard } from './ReplyErrorCard.tsx'
 import {
   ReplyThreadLink,
   ReplyThreadPanel,
@@ -356,7 +357,16 @@ type Action =
       adjustment?: ContextAdjustment
       branchPoint?: BranchPoint
     })
-  | { type: 'failed'; id: string; message: string; timing?: string }
+  | {
+      type: 'failed'
+      id: string
+      message: string
+      partial?: Pick<Turn, 'content' | 'html' | 'sources'>
+      model?: string
+      modelLabel?: string
+      effort?: Effort
+      timing?: string
+    }
   | { type: 'rendered'; id: string; index: number; html: string }
   | { type: 'saving'; id: string }
   | { type: 'ended'; id: string }
@@ -708,8 +718,12 @@ function reduce(state: ThreadState, action: Action): ThreadState {
         ),
         turns: withReply(state.turns, (r) => ({
           ...r,
+          ...action.partial,
           error: action.message,
           timing: action.timing ?? r.timing,
+          model: action.model ?? r.model,
+          modelLabel: action.modelLabel ?? r.modelLabel,
+          effort: action.effort ?? r.effort,
           // A reply that failed after a compaction was still compacted.
           adjustment: r.adjustment ?? state.compacted ?? undefined,
           branchPoint: undefined,
@@ -1348,7 +1362,21 @@ export function useChat(id: string) {
             case 'turn': {
               finished = true
               if (typeof d.error === 'string') {
-                dispatch({ id, type: 'failed', message: d.error, timing: d.timingText as string | undefined })
+                const partial = typeof d.text === 'string' && d.text ? splitSources(d.text) : undefined
+                dispatch({
+                  id,
+                  type: 'failed',
+                  message: d.error,
+                  partial: partial && {
+                    content: partial.body,
+                    html: renderMarkdown(partial.body, true) ?? undefined,
+                    sources: partial.sources.length > 0 ? partial.sources : undefined,
+                  },
+                  timing: d.timingText as string | undefined,
+                  model: d.model as string | undefined,
+                  modelLabel: d.modelLabel as string | undefined,
+                  effort: d.effort as Effort | undefined,
+                })
               } else {
                 // The reply may name sources of its own; with the pages the searches read they are one list, the one the transcript keeps.
                 const { body: text, sources } = splitSources(d.text as string, d.sourceUrls as string[] | undefined)
@@ -2030,11 +2058,8 @@ function InterruptedTurn({ interrupted, onResend }: { interrupted: Interrupted; 
       <div className="sky-turn">
         <span className="sky-who">
           <span>sky{interrupted.time ? ` · ${interrupted.time}` : ''}</span>
-          <button type="button" className="sky-act" onClick={() => onResend(interrupted.message)}>
-            Send again
-          </button>
         </span>
-        <span className="sky-fate">turn failed — sky restarted while replying.</span>
+        <ReplyErrorCard error={LOST} retryLabel="Send again" onRetry={() => onResend(interrupted.message)} />
       </div>
     </>
   )
@@ -2386,7 +2411,11 @@ export function ThreadColumn({
                   : undefined
               }
               onRetry={
-                turn.error && !busy && i === state.turns.length - 1 && state.turns[i - 1]?.role === 'user'
+                turn.error &&
+                !busy &&
+                state.settings &&
+                i === state.turns.length - 1 &&
+                state.turns[i - 1]?.role === 'user'
                   ? () => void chat.send(state.turns[i - 1]!.content)
                   : undefined
               }
@@ -3291,6 +3320,9 @@ export function TurnView({
     turn.content,
     runs?.map((run) => run.output),
   )
+  const modelName = turn.modelLabel ?? (turn.model ? (labelOf?.(turn.model) ?? turn.model) : undefined)
+  const model = modelName && `${modelName}${turn.effort ? ` · ${effortLabel(turn.effort)}` : ''}`
+  const replyActions = branch || onReplyThread || copyable
 
   return (
     <>
@@ -3317,20 +3349,22 @@ export function TurnView({
         ) : streamed ? (
           <RenderedBlocks className="sky-body sky-rendered" blocks={streamed} />
         ) : (
-          <div className="sky-body">
-            {/* A reply that has only called tools so far has no paragraph yet — one caret, below. */}
-            {(content === '' ? [] : content.split(/\n{2,}/)).map((para, i, all) => (
-              <p key={i} className="sky-para">
-                {para}
-                {streaming && i === all.length - 1 && <span className="sky-caret" aria-hidden="true" />}
-              </p>
-            ))}
-            {streaming && content === '' && (
-              <p className="sky-para">
-                <span className="sky-caret" aria-hidden="true" />
-              </p>
-            )}
-          </div>
+          (!turn.error || content !== '' || streaming) && (
+            <div className="sky-body">
+              {/* A reply that has only called tools so far has no paragraph yet — one caret, below. */}
+              {(content === '' ? [] : content.split(/\n{2,}/)).map((para, i, all) => (
+                <p key={i} className="sky-para">
+                  {para}
+                  {streaming && i === all.length - 1 && <span className="sky-caret" aria-hidden="true" />}
+                </p>
+              ))}
+              {streaming && content === '' && (
+                <p className="sky-para">
+                  <span className="sky-caret" aria-hidden="true" />
+                </p>
+              )}
+            </div>
+          )
         )}
         <ChatImages images={images} />
         {!streaming && limit && !turn.error && (
@@ -3347,27 +3381,19 @@ export function TurnView({
         {turn.sources && turn.sources.length > 0 && !streaming && <SourcesFold sources={turn.sources} />}
         {runs && runs.length > 0 && <RunList runs={runs} folded={!streaming} />}
         {turn.error && (
-          <div role="alert" className="sky-fate sky-turn-error">
-            <span>turn failed — {turn.error}</span>
-            {onRetry && (
-              <Button variant="primary-quiet" size="compact-sm" onClick={onRetry}>
-                Retry reply
-              </Button>
-            )}
-          </div>
+          <ReplyErrorCard
+            error={turn.error}
+            partial={copyable || images.length > 0}
+            onRetry={onRetry}
+            usage={turn.usage}
+            model={model}
+            timing={turn.timing}
+          />
         )}
-        {!streaming && (turn.usage || turn.timing || branch || onReplyThread || copyable) && (
+        {!streaming && (replyActions || (!turn.error && (turn.usage || turn.timing))) && (
           <div className="sky-reply-foot">
-            <ReplyDetails
-              usage={turn.usage}
-              model={
-                turn.model
-                  ? `${turn.modelLabel ?? (labelOf ?? ((p) => p))(turn.model)}${turn.effort ? ` · ${effortLabel(turn.effort)}` : ''}`
-                  : undefined
-              }
-              timing={turn.timing}
-            />
-            {(branch || onReplyThread || copyable) && (
+            {!turn.error && <ReplyDetails usage={turn.usage} model={model} timing={turn.timing} />}
+            {replyActions && (
               <div className="sky-reply-acts">
                 {copyable && <CopyResponseButton text={content} />}
                 {onReplyThread && (
