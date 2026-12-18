@@ -61,6 +61,8 @@ export interface NeedsResponseCandidate {
   hasPriorHistory?: boolean
   /** True when a Beeper capture arrived with a resolved human name (past Beeper's holdUnknown gate). */
   resolvedBeeperName?: boolean
+  /** Gmail may have a newer reply that answers only one of several requests. */
+  latestMessageId?: string
   /** Context up to and including the owner's last reply. */
   transcript: string
   unanswered: UnansweredMessage[]
@@ -84,7 +86,7 @@ export interface AnsweredExchange {
   direct: boolean
 }
 
-/** A short preview, kept without the transcript for both the card and missed replies. */
+/** A listed or missed request, including the local conversation context for its reply. */
 export interface StoredNeedsResponseEntry {
   id: string
   /** The scanner's key when a conversation has more than one independently actionable row. */
@@ -114,6 +116,15 @@ export interface StoredNeedsResponseEntry {
   /** UTC ISO instant this wait first reached the list, so a message Sky found late is not held against the evening. */
   listedAt?: string
   screen?: NeedsResponseScreenVerdict
+  /** Bounded, request-specific evidence. Only exposed on opening the reply. */
+  context?: ReplyContext
+}
+
+export interface ReplyContext {
+  prior: string
+  messages: { from: string; time: string; body: string; requested?: boolean }[]
+  messageId: string
+  latestId: string
 }
 
 /** A request awaiting a reply, with current scores for the Today view. */
@@ -132,6 +143,7 @@ export interface NeedsResponseItem {
   requestLocal?: string
   /** True when it came in today, so tonight's moon waits on it. Older messages never do. */
   today?: boolean
+  waitingSince?: string
   /** Hours the sender has waited since the message Sky first flagged; a follow-up does not restart it. */
   ageHours: number
   /** What a reply earns right now: 100, 80, 60, 40, 20 or 0. */
@@ -202,6 +214,7 @@ export interface CachedScreenReceipt extends NeedsResponseScreenVerdict {
 }
 
 export interface DismissedEntry {
+  sent?: boolean
   how?: 'responded' | 'dismissed'
   /** Older Gmail versions were hashes of the message ID and thread history. */
   through?: string

@@ -54,9 +54,15 @@ test('Gmail keeps each message time and the evidence for a partial answer across
   assert({
     given: 'an inbox thread with two incoming requests and one outgoing answer',
     should: 'allow the screen to match the reply without fetching the thread again',
-    actual: [cached.threadsChecked, candidate.unanswered.map((m) => m.receivedAt), candidate.replies],
+    actual: [
+      cached.threadsChecked,
+      candidate.latestMessageId,
+      candidate.unanswered.map((m) => m.receivedAt),
+      candidate.replies,
+    ],
     expected: [
       0,
+      'reply',
       ['2025-03-15T09:00:00Z', '2025-03-15T09:20:00Z'],
       [{ afterVersion: 'two', repliedAt: '2025-03-15T09:30:00Z', body: 'The venue is approved.' }],
     ],

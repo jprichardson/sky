@@ -8,7 +8,7 @@ import { isAutomatedSender, isOwnerAuthor, isSenderEligible, resolveSender, type
 import type { AnsweredExchange, CachedGmailThread, NeedsResponseCandidate } from './types.ts'
 
 export const GMAIL_INBOX_THREAD_LIMIT = 50
-const GMAIL_CACHE_VERSION = 4
+const GMAIL_CACHE_VERSION = 5
 const MAX_EMAIL_SUMMARY_CHARS = 120
 
 export interface GmailInboxClient {
@@ -105,7 +105,7 @@ function stripHtml(html: string): string {
     .trim()
 }
 
-function cleanBody(msg: GmailMessage): string {
+export function cleanBody(msg: GmailMessage): string {
   const raw = msg.bodyText?.trim() || (msg.bodyHtml ? stripHtml(msg.bodyHtml) : '') || msg.snippet?.trim() || ''
   // Trim quoted reply chains (lines starting with ">") so Jev focuses on the actual new content.
   const withoutQuotes = raw
@@ -341,6 +341,7 @@ export async function scanGmailInbox(options: ScanGmailInboxOptions): Promise<Sc
         receivedAt: received.toString(),
         receivedLocal: formatLocal(received, options.timezone),
         ownerParticipated: lastOwner >= 0,
+        latestMessageId: fullMessages.at(-1)!.id,
         transcript: buildEmailTranscript(fullMessages.slice(0, start), options.timezone),
         unanswered,
         replies,

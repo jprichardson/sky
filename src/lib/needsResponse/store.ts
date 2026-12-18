@@ -3,7 +3,8 @@ import { browserMessageLink, isEnterpriseSlackWorkspace } from '#commands/all/sl
 import { parseSlackPermalink } from '#commands/all/slack/lib/parseMessageLink.ts'
 import { readJson, withProcessLock, writeJson } from '#lib/jobs/files.ts'
 import { hash } from '#lib/outbox/files.ts'
-import { Instant, instantNow, PlainDate } from '#universal/dates/nbdt/mod.ts'
+import { Instant, instantNow, PlainDate, ZonedDateTime } from '#universal/dates/nbdt/mod.ts'
+import { responseActivity, replyInfo, type ReplyStats, type ReplyReceipt } from './activity.ts'
 import { scanCapturedConversations } from './captures.ts'
 import { nextDropAt, pointsAt } from './clock.ts'
 import {
@@ -32,6 +33,7 @@ import {
   type NotebookDays,
 } from './moons.ts'
 import { calendarDayOf, type DayOf } from './notebookDay.ts'
+import type { ReplyQueue, ReplyService } from './replies.ts'
 import { pendingRequests, type RequestCandidate, separateRequests } from './requests.ts'
 import {
   isNeedsResponseExpired,
@@ -84,6 +86,7 @@ export interface NeedsResponseHostOptions {
   /** Open a Beeper Desktop chat when the user clicks a Beeper row. */
   openBeeper?: (chatId: string) => Promise<void>
   expiryDays?: number
+  createReplies?: (queue: ReplyQueue) => ReplyService
 }
 
 /** How the owner cleared a message: the tick says it was answered, the X says it needs no reply. */
@@ -118,9 +121,11 @@ export interface NeedsResponseList {
   weekPoints: number
   /** Absent on a notebook with no started day. */
   tonight?: Tonight
+  stats?: ReplyStats
 }
 
 export interface NeedsResponseHost {
+  replies?: ReplyService
   list: () => Promise<NeedsResponseList>
   missed: () => Promise<NeedsResponseItem[]>
   addMissed: (id: string, version: string) => Promise<NeedsResponseList | null>
@@ -239,6 +244,7 @@ function toPublicItem(
     receivedLocal: entry.receivedLocal,
     requestLocal: entry.requestLocal,
     ...(todayFrom !== null && sinceMs > todayFrom ? { today: true } : {}),
+    waitingSince: waitingSinceOf(entry),
     ageHours: Math.round(ageHours * 10) / 10,
     points,
     dropsInMinutes: dropsAt === null ? null : Math.max(0, Math.round((dropsAt - nowMs) / 60_000)),
@@ -308,17 +314,24 @@ export function createNeedsResponseHost(options: NeedsResponseHostOptions): Need
     return sortNeedsResponseItems(visible)
   }
 
-  const listOf = async (state: NeedsResponseStateFile): Promise<NeedsResponseList> => {
+  const viewOf = async (state: NeedsResponseStateFile) => {
     const day = todayFn().ymd
-    const [earned, moons, days] = await Promise.all([
+    const [earned, moons, days, delegating] = await Promise.all([
       readEarned(earnedPath),
       readMoons(moonsPath),
       options.getDays?.() ?? null,
+      replies?.delegating().catch(() => false),
     ])
     const points = recentPoints(earned, day)
     const from = days && countsFrom(moons, days, day, options.getTimezone())
-    return {
-      items: projectItems(state, state.items, from),
+    const since =
+      from ?? new ZonedDateTime({ date: day, time: '00:00', timezone: options.getTimezone() }).epochMilliseconds - 1
+    const items = projectItems(state, state.items, since)
+    const { stats, records } = responseActivity(earned, items, since)
+    if (delegating) stats.delegating = true
+    const list: NeedsResponseList = {
+      items,
+      stats,
       hasMissed: Object.values(state.skipped).some((entry) => state.dismissed[entry.id]?.version !== entry.version),
       lastScanAt: state.lastScanAt,
       todayPoints: points.today,
@@ -334,8 +347,10 @@ export function createNeedsResponseHost(options: NeedsResponseHostOptions): Need
             },
           }),
     }
+    return { list, records }
   }
 
+  const listOf = async (state: NeedsResponseStateFile) => (await viewOf(state)).list
   const list = async () => {
     const state = await readStateSafely(statePath)
     if (state.lastScanAt) {
@@ -562,13 +577,43 @@ export function createNeedsResponseHost(options: NeedsResponseHostOptions): Need
           }
         }
       }
-      if (!verdict && priorItem?.version === candidate.version) {
-        nextItems[candidate.id] = priorItem
-        continue
+      const retained = !verdict && priorItem?.version === candidate.version
+      const requestedVersion = retained ? priorItem.screen?.requestVersion : verdict?.requestVersion
+      const selected = candidate.unanswered.find((message) => message.version === requestedVersion)
+      const request = selected ?? candidate
+      const messageId = (selected ?? candidate.unanswered.at(-1)!).version
+      const admitted = verdict && passesNeedsResponseScreen(verdict)
+      const original = candidateById.get(candidate.conversationId)!
+      const context = {
+        prior: candidate.transcript,
+        messageId,
+        latestId: original.latestMessageId ?? original.unanswered.at(-1)!.version,
+        messages: original.unanswered.flatMap((message) => [
+          {
+            from: message.senderName,
+            time: message.receivedLocal,
+            body: message.body,
+            requested: message.version === messageId,
+          },
+          ...(original.replies ?? [])
+            .filter((r) => r.afterVersion === message.version)
+            .map((r) => ({
+              from: 'You',
+              time: Instant.from(r.repliedAt)
+                .toZonedDateTimeISO(timezone)
+                .toPlainDateTime()
+                .toString()
+                .slice(0, 16)
+                .replace('T', ' '),
+              body: r.body,
+            })),
+        ]),
       }
 
-      const admitted = verdict && passesNeedsResponseScreen(verdict)
-      const request = candidate.unanswered.find((message) => message.version === verdict?.requestVersion) ?? candidate
+      if (retained) {
+        nextItems[candidate.id] = { ...priorItem, context }
+        continue
+      }
 
       // The wait runs from the message Sky first flagged. A follow-up keeps it running;
       // a reply, or a clear followed by a new message, starts it over.
@@ -601,6 +646,7 @@ export function createNeedsResponseHost(options: NeedsResponseHostOptions): Need
         senderPhone: request.senderPhone,
         ...(candidate.contextLabel ? { contextLabel: candidate.contextLabel } : {}),
         summary: request.summary || candidate.summary,
+        context,
         receivedAt: candidate.receivedAt,
         receivedLocal: candidate.receivedLocal,
         requestLocal: request.receivedLocal !== candidate.receivedLocal ? request.receivedLocal : undefined,
@@ -654,6 +700,7 @@ export function createNeedsResponseHost(options: NeedsResponseHostOptions): Need
             conversationId: prior.conversationId,
             waitingSince: since,
             closedAt: reply,
+            info: replyInfo(prior),
             how: 'replied',
             timezone,
             dayOf,
@@ -676,6 +723,17 @@ export function createNeedsResponseHost(options: NeedsResponseHostOptions): Need
           dayOf,
         })
       }
+      // A new inbound message ends the watch on the previous outgoing reply.
+      earned = earned.map((entry) => {
+        if (!entry.receipt?.waitingFor) return entry
+        const incoming = candidateById.get(entry.conversationId ?? entry.id)
+        if (
+          !incoming ||
+          Instant.from(incoming.receivedAt).epochMilliseconds <= Instant.from(entry.closedAt).epochMilliseconds
+        )
+          return entry
+        return { ...entry, receipt: { ...entry.receipt, waitingFor: undefined } }
+      })
       const days = await options.getDays?.()
       if (days) {
         const moonsBefore = await readMoons(moonsPath)
@@ -711,6 +769,10 @@ export function createNeedsResponseHost(options: NeedsResponseHostOptions): Need
     })
 
     lastScanMs = now.epochMilliseconds
+    if (replies && !errors.length)
+      await replies
+        .afterScan()
+        .catch(() => errors.push('Automatic replies paused. Review the waiting requests in Today.'))
     return {
       scannedAt: nowStr,
       capturesFound: captureCandidates.length,
@@ -730,16 +792,24 @@ export function createNeedsResponseHost(options: NeedsResponseHostOptions): Need
     return activeScan
   }
 
-  const dismiss = async (id: string, version: string, how: NeedsResponseClear = 'dismissed') => {
+  const clear = async (
+    id: string,
+    version: string,
+    how: NeedsResponseClear,
+    delivered?: { entry: StoredNeedsResponseEntry; receipt: ReplyReceipt },
+  ) => {
     const state = await withProcessLock(lockPath, async () => {
       const current = await readStateSafely(statePath)
       const clearedAt = nowFn().toString()
-      const entry = current.items[id]
+      const entry = delivered?.entry ?? current.items[id]
       if (entry?.version !== version) return current
+      if (!delivered && current.dismissed[id]?.version === version) return current
       const email = current.gmailThreads[entry.conversationId ?? id]?.candidate
       const through = email?.version === version ? email.unanswered?.at(-1)?.version : undefined
-      current.dismissed[id] = { version, dismissedAt: clearedAt, how, through }
-      await writeJson(statePath, current, 2)
+      if (current.items[id]?.version === version) {
+        current.dismissed[id] = { version, dismissedAt: clearedAt, how, through, ...(delivered && { sent: true }) }
+        await writeJson(statePath, current, 2)
+      }
       if (how === 'responded') {
         await writeEarned(
           creditListed(await readEarned(earnedPath), {
@@ -747,7 +817,9 @@ export function createNeedsResponseHost(options: NeedsResponseHostOptions): Need
             conversationId: entry.conversationId,
             waitingSince: waitingSinceOf(entry),
             closedAt: clearedAt,
-            how: 'checked',
+            how: delivered ? 'replied' : 'checked',
+            info: replyInfo(entry),
+            receipt: delivered?.receipt,
             timezone: options.getTimezone(),
             dayOf: dayResolver(),
           }),
@@ -758,9 +830,11 @@ export function createNeedsResponseHost(options: NeedsResponseHostOptions): Need
     return listOf(state)
   }
 
+  const dismiss = (id: string, version: string, how: NeedsResponseClear = 'dismissed') => clear(id, version, how)
   const undismiss = async (id: string) => {
     const state = await withProcessLock(lockPath, async () => {
       const current = await readStateSafely(statePath)
+      if (current.dismissed[id]?.sent) return current
       delete current.dismissed[id]
       await writeJson(statePath, current, 2)
       const earned = await readEarned(earnedPath)
@@ -798,5 +872,21 @@ export function createNeedsResponseHost(options: NeedsResponseHostOptions): Need
     void scan().catch(() => {})
   }
 
-  return { list, missed, addMissed, scan, dismiss, undismiss, score, moon, openInApp, refreshIfStale }
+  const replies = options.createReplies?.({
+    now: nowFn,
+    activity: async () => (await viewOf(await readStateSafely(statePath))).records,
+    pending: async () => {
+      const state = await readStateSafely(statePath)
+      // Search the notebook by the same resolved name shown on Today. Delivery stays pinned to the source IDs.
+      return projectItems(state).map((item) => ({
+        ...state.items[item.id],
+        senderName: item.sender || state.items[item.id].senderName,
+      }))
+    },
+    refresh: scan,
+    delivered: async (entry, receipt) => {
+      await clear(entry.id, entry.version, 'responded', { entry, receipt })
+    },
+  })
+  return { list, missed, addMissed, scan, dismiss, undismiss, score, moon, openInApp, refreshIfStale, replies }
 }

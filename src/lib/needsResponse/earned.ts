@@ -1,4 +1,5 @@
 import { Instant, PlainDate } from '#universal/dates/nbdt/mod.ts'
+import type { ReplyReceipt } from './activity.ts'
 import { marksPassed } from './clock.ts'
 import { QUICK_REPLY_MAX_MARKS, RESPONSE_POINTS } from './marks.ts'
 import type { DayOf } from './notebookDay.ts'
@@ -26,6 +27,8 @@ export interface EarnedEntry {
   points: number
   /** False for a quick reply to a message that never reached the Needs response list. */
   listed: boolean
+  info?: { sender: string; source: string; summary: string }
+  receipt?: ReplyReceipt
 }
 
 export interface EarnedFile {
@@ -70,6 +73,8 @@ export function creditListed(
     waitingSince: string
     closedAt: string
     how: 'replied' | 'checked'
+    info?: EarnedEntry['info']
+    receipt?: ReplyReceipt
     timezone: string
     dayOf: DayOf
   },
@@ -85,6 +90,8 @@ export function creditListed(
         closedAt: input.closedAt,
         day: input.dayOf(epoch(input.closedAt)),
         how: input.how,
+        ...(input.info && { info: input.info }),
+        ...(input.receipt && { receipt: input.receipt }),
         ...grade(input.waitingSince, input.closedAt, input.timezone),
         listed: true,
       },
@@ -93,6 +100,9 @@ export function creditListed(
   // The reply itself is the truer time when the owner ticked the message after sending it.
   const truer =
     existing.how === 'checked' && input.how === 'replied' && epoch(input.closedAt) < epoch(existing.closedAt)
+  if (input.receipt && !existing.receipt) {
+    return entries.map((e) => (e === existing ? { ...e, info: input.info, receipt: input.receipt, how: 'replied' } : e))
+  }
   if (!truer) return [...entries]
   return entries.map((entry) =>
     entry === existing
