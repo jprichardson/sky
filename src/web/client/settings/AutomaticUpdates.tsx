@@ -141,16 +141,13 @@ export function AutomaticUpdates({ settings, change, error, disabled }: ReturnTy
             dismiss={() => void change(enabled, policy.migrate, notice.id)}
           />
         )}
-        <Row
-          label={label}
-          sub={`${detail} Your reasoning model reviews the code and structural counts. Journal text stays on the host.`}
-        >
+        <Row label={label} sub={detail}>
           <OnOff label={label} value={enabled} disabled={disabled} onChange={(on) => void change(on, false)} />
         </Row>
         {enabled && (
           <Row
             label="Allow notebook changes"
-            sub="Sky tests renames and moves on a copy and saves a backup before applying them. Leave this off to approve file changes yourself."
+            sub="Leave off to update only the app without calling a model. Turn on to let your reasoning model review code and structural counts. Sky tests changes on a copy and backs up affected files."
           >
             <OnOff
               label="Allow notebook changes"
@@ -165,7 +162,7 @@ export function AutomaticUpdates({ settings, change, error, disabled }: ReturnTy
           sub={
             checkpoint
               ? mono(checkpoint.slice(0, 12))
-              : 'No verified build yet. Sky will inspect this notebook before its first update.'
+              : 'No notebook verification yet. App-only updates leave this checkpoint unchanged.'
           }
           last
         />

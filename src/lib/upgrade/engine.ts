@@ -17,7 +17,7 @@ import {
 import { discover, pinned, recheck } from './discovery.ts'
 import { Busy, closeGate, drain, participants, readPause } from './gate.ts'
 import { fingerprint, scan } from './notebook.ts'
-import { buildTools, createPlan, readPlan, rehearse, type Rehearsal, type UpgradePlan } from './plan.ts'
+import { buildTools, createPlan, readPlan, rehearse, type Rehearsal, type Update } from './plan.ts'
 import type { Reviewer } from './review.ts'
 import { prepareRescue, rescueFile, watchUpgrade } from './safety.ts'
 import { snapshot } from './snapshot.ts'
@@ -96,10 +96,12 @@ export interface Attempt {
 async function verifyLive(install: Installation, verified: Rehearsal, tools: EngineTools) {
   const live = build(install, install.code, path.join(verified.scratch, 'live'), install.notebook)
   await tools.builds.smoke(live)
-  const records = await tools.builds.probe(live)
-  await verifyRecords(install.notebook, verified.records, records, [])
-  if (fingerprint(await scan(install.notebook)) !== verified.plan.after)
-    throw new Error('The live notebook differs from the verified copy.')
+  if (verified.migration) {
+    const records = await tools.builds.probe(live)
+    await verifyRecords(install.notebook, verified.migration.records, records, [])
+    if (fingerprint(await scan(install.notebook)) !== verified.migration.plan.after)
+      throw new Error('The live notebook differs from the verified copy.')
+  }
   // Reuse only the core commands from the isolated scan. User extensions are discovered
   // by the normal manifest builder on the next invocation when there is local configuration.
   const home = skyLocalDir(install.home)
@@ -110,15 +112,14 @@ async function verifyLive(install: Installation, verified: Rehearsal, tools: Eng
 
 export async function execute(
   install: Installation,
-  plan: UpgradePlan,
+  update: Update,
   attempt: Attempt,
   tell: Report,
   tools = production,
 ) {
-  const {
-    range: { target },
-    id,
-  } = plan
+  const { target } = update.range
+  const migration = 'assessment' in update ? update : undefined
+  const id = migration?.id
   const { root } = install
   const { signal, automatic } = attempt
   const gate = attempt.gate ?? DEFAULT_CI_GATE
@@ -127,8 +128,8 @@ export async function execute(
     await attempt.authorize()
     if (automatic) {
       const settings = await policy(install)
-      if (settings.mode === 'off' || (plan.edits.length && !settings.migrate))
-        throw new Deferred('Notebook changes need owner authorization.', { gate })
+      if (settings.mode === 'off' || settings.migrate !== !!migration)
+        throw new Deferred('Automatic update settings changed.', { gate })
       if (
         gate === 'autonomous-ready' &&
         selectGate({ automatic: true, mode: settings.mode, headless: install.headless }) !== 'autonomous-ready'
@@ -141,13 +142,19 @@ export async function execute(
   await authorize()
   await tell('checking', `Checking CI gate ${gate} in GitHub Actions.`, target, id, { gate, runUrl: undefined })
   const initialCI = await green(install, target, tools, gate, signal)
-  await tell('rehearsing', 'Checking the candidate against a private notebook copy.', target, id, {
-    gate,
-    runUrl: initialCI.runUrl,
-  })
+  await tell(
+    'rehearsing',
+    migration ? 'Checking the candidate against a private notebook copy.' : 'Testing Sky in an isolated checkout.',
+    target,
+    id,
+    {
+      gate,
+      runUrl: initialCI.runUrl,
+    },
+  )
   return rehearse(
     install,
-    plan,
+    update,
     async (verified) => {
       await authorize()
       if (automatic && (await participants(root)).some((p) => p.kind !== 'service')) throw new Busy()
@@ -160,12 +167,12 @@ export async function execute(
         await watchUpgrade(root, pause)
         await drain(root, automatic ? 15_000 : 120_000, signal)
         await authorize()
-        await recheck(install, plan.range)
+        await recheck(install, update.range)
         const record = await snapshot(
           install,
           verified,
           async () => {
-            await recheck(install, plan.range)
+            await recheck(install, update.range)
             await authorize()
           },
           signal,
@@ -173,10 +180,16 @@ export async function execute(
         await authorize()
         await tell('applying', 'Applying the rehearsed changes.', target, id, { gate, runUrl: finalCI.runUrl })
         await applySnapshot(install, record, pause, async () => {
-          await tell('verifying', 'Verifying the notebook, CLI and service.', target, id, {
-            gate,
-            runUrl: finalCI.runUrl,
-          })
+          await tell(
+            'verifying',
+            migration ? 'Verifying the notebook, CLI and service.' : 'Verifying the CLI, web app and service.',
+            target,
+            id,
+            {
+              gate,
+              runUrl: finalCI.runUrl,
+            },
+          )
           await verifyLive(install, verified, tools)
         })
       } catch (error) {
@@ -190,18 +203,20 @@ export async function execute(
         }
         if (outcome === 'restored') {
           const reason = error instanceof Error ? error.message : 'Live verification failed.'
-          throw new Error(`${reason} Sky restored the previous build and notebook.`, { cause: error })
+          const restored = migration ? 'the previous build and notebook' : 'the previous build'
+          throw new Error(`${reason} Sky restored ${restored}.`, { cause: error })
         }
         if (outcome !== 'committed') throw error
       }
       await tell(
         'updated',
-        `Verified Sky ${target.slice(0, 8)}. ${plan.edits.length} notebook files changed.`,
+        migration
+          ? `Verified Sky ${target.slice(0, 8)}. ${migration.edits.length} notebook files changed.`
+          : `Updated Sky to ${target.slice(0, 8)}. Notebook migrations are off.`,
         target,
         id,
         { gate, runUrl: finalCI.runUrl },
       )
-      return plan
     },
     signal,
     tools.builds,
@@ -216,7 +231,8 @@ export async function manual(install: Installation, request: Manual, tools = pro
       throw new Error('An upgrade is paused. Inspect sky upgrade:status before continuing.')
     if (request.action === 'apply') {
       const plan = await readPlan(install, request.id)
-      return execute(install, plan, { automatic: false, authorize: async () => {} }, tell, tools)
+      await execute(install, plan, { automatic: false, authorize: async () => {} }, tell, tools)
+      return plan
     }
     await tell('checking', 'Checking origin/main.')
     const range = pinned(await discover(install))

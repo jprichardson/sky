@@ -75,7 +75,7 @@ interface Pending {
   current?: boolean
   retryAt?: number
   waitingForCI?: number
-  migrate: boolean
+  scope: 'app' | 'notebook'
   gate?: CIGate
 }
 
@@ -137,17 +137,19 @@ async function pendingAttempt(
   tell: Report,
 ) {
   const file = pendingPath(install)
-  const saved = await readJson<Pending>(file)
+  // Older schedulers could cache failed reviews even with migrate=false. Never
+  // carry their plan, retry timer or review hold into an app-only update.
+  const scope = settings.migrate ? 'notebook' : 'app'
+  const previous = await readJson<Pending>(file)
+  const saved = previous?.scope === scope ? previous : null
   let pending = saved && saved.target === remote ? saved : null
-  if (pending && (pending.migrate !== settings.migrate || pending.gate !== gate)) {
-    const gateChanged = pending.gate !== gate
+  if (pending && pending.gate !== gate) {
     pending = {
       ...pending,
-      migrate: settings.migrate,
       gate,
       retryAt: undefined,
-      waitingForCI: gateChanged ? undefined : pending.waitingForCI,
-      rehearsed: gateChanged ? undefined : pending.rehearsed,
+      waitingForCI: undefined,
+      rehearsed: undefined,
     }
   }
   const now = tools.time.now().epochMilliseconds
@@ -156,7 +158,7 @@ async function pendingAttempt(
   if (pending?.retryAt && pending.retryAt > now) return
   if (
     pending?.current &&
-    (await checkpoint(install)) === remote &&
+    (!settings.migrate || (await checkpoint(install)) === remote) &&
     (await revision(install.code, 'HEAD'))?.sha === remote
   )
     return
@@ -191,13 +193,17 @@ async function pendingAttempt(
     pending = {
       target: range.target,
       range,
-      migrate: settings.migrate,
+      scope,
       gate,
-      plan: sameRange(saved?.range, range) ? saved?.plan : undefined,
+      plan: settings.migrate && sameRange(saved?.range, range) ? saved?.plan : undefined,
     }
-    if (range.buildHead === range.target && !checked.needsReview) {
+    if (range.buildHead === range.target && (!settings.migrate || !checked.needsReview)) {
       await writeJson(file, { ...pending, current: true })
-      await tell('current', 'Sky and this notebook are up to date.', range.target)
+      await tell(
+        'current',
+        settings.migrate ? 'Sky and this notebook are up to date.' : 'Sky is up to date.',
+        range.target,
+      )
       return
     }
     await writeJson(file, pending)
@@ -205,10 +211,9 @@ async function pendingAttempt(
   const { target } = range
   // A missing preview or a stale pointer must never redirect this attempt to
   // another valid plan. Rebuild from the pinned range and recheck CI instead.
-  const cached = pending.plan ? await readPlan(install, pending.plan).catch(() => null) : null
+  const cached = settings.migrate && pending.plan ? await readPlan(install, pending.plan).catch(() => null) : null
   let plan: UpgradePlan | null = cached && sameRange(cached.range, range) ? cached : null
-  // A saved plan is evidence, never authorization. Reuse it across policy changes,
-  // and only ask the model again for a blocked decision if the notebook changed.
+  // Only ask the model again for a blocked decision if the notebook changed.
   if (
     plan?.assessment.decisions.length &&
     plan.before !== fingerprint(await scan(install.notebook, undefined, signal))
@@ -218,7 +223,7 @@ async function pendingAttempt(
   }
   for (let attempt = 0; ; attempt++) {
     try {
-      if (!plan) {
+      if (settings.migrate && !plan) {
         await authorize()
         // Never send an unverified branch to the configured model automatically.
         await tell('checking', `Checking CI gate ${gate} in GitHub Actions.`, target, undefined, {
@@ -234,26 +239,20 @@ async function pendingAttempt(
         pending.plan = plan.id
         await writeJson(file, pending)
       }
-      if (plan.assessment.decisions.length || (plan.edits.length && !settings.migrate)) {
+      if (plan?.assessment.decisions.length) {
         // Authorization changes invalidate this cache. Revisit unresolved owner decisions
         // periodically so that correcting a collision can unblock the same build.
         await writeJson(file, { ...pending, retryAt: now + 15 * intervalMs })
-        await tell(
-          'blocked',
-          plan.assessment.decisions.join(' ') ||
-            'Sky is waiting for approval to change notebook files. Review the plan before continuing.',
-          target,
-          plan.id,
-        )
+        await tell('blocked', plan.assessment.decisions.join(' '), target, plan.id)
         return
       }
-      await execute(install, plan, { automatic: true, gate, authorize, signal }, tell, tools)
-      await writeJson(file, { target, current: true, migrate: settings.migrate, gate })
+      await execute(install, plan ?? { range }, { automatic: true, gate, authorize, signal }, tell, tools)
+      await writeJson(file, { target, current: true, scope, gate })
       return
     } catch (error) {
       if (error instanceof NotebookChanged) {
         plan = null
-        pending = { target, range, migrate: settings.migrate, gate }
+        pending = { target, range, scope, gate }
         await writeJson(file, pending)
         if (!attempt) continue
         throw new Deferred('The notebook is still changing. Sky will review it again at the next check.', { gate })

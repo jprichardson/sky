@@ -68,7 +68,7 @@ export default class CheckTask extends Command {
         `Notebook         ${result.lastMigratedHead ?? 'no verified baseline'}`,
         `Target           ${result.target ?? 'unavailable'}`,
         `Behind ${result.behind ?? '?'}   Ahead ${result.ahead ?? '?'}`,
-        `Automatic updates  ${settings.mode}${automaticGate ? ` (${automaticGate})` : ''}   Notebook changes  ${settings.migrate ? 'allowed' : 'ask first'}`,
+        `Automatic updates  ${settings.mode}${automaticGate ? ` (${automaticGate})` : ''}   Notebook migrations  ${settings.migrate ? 'on' : 'off'}`,
         ...(ci
           ? [`CI  ${ci} (${ciGate ?? gate})${ciRunUrl ? `  ${ciRunUrl}` : ''}`]
           : ciRunUrl
@@ -78,7 +78,11 @@ export default class CheckTask extends Command {
       ]
       if (!result.blocked.length)
         info.push(
-          result.needsReview ? 'Review the changes with sky upgrade:plan.' : 'Notebook verified at the target build.',
+          !result.needsReview
+            ? 'Notebook verified at the target build.'
+            : settings.mode !== 'off' && !settings.migrate
+              ? 'Automatic updates install Sky only. The notebook checkpoint stays unchanged.'
+              : 'Review the changes with sky upgrade:plan.',
         )
       return { value: result, text: info.join('\n') }
     })

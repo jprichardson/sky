@@ -17,7 +17,8 @@ export interface Snapshot {
   previous: string | null
   edits: Edit[]
   destinations: string[]
-  after: string
+  /** A null fingerprint means only the app was switched. A reviewed migration can also have zero edits. */
+  after: string | null
   deps: Dependency[]
 }
 
@@ -50,8 +51,9 @@ export async function snapshot(
   beforePublish?: () => Promise<void>,
   signal?: AbortSignal,
 ) {
-  const { candidate, plan } = verified
-  const { range, edits } = plan
+  const { candidate, range } = verified
+  const plan = verified.migration?.plan
+  const edits = plan?.edits ?? []
   const { code, notebook } = install
   const id = randomUUID()
   // A cancelled reservation contains only disposable copies. Let rehearsal cleanup
@@ -66,7 +68,7 @@ export async function snapshot(
   }
   if (
     (await checkpoint(install)) !== range.lastMigratedHead ||
-    fingerprint(await scan(notebook, undefined, signal)) !== plan.before
+    (plan && fingerprint(await scan(notebook, undefined, signal)) !== plan.before)
   ) {
     throw new NotebookChanged()
   }
@@ -81,8 +83,16 @@ export async function snapshot(
     await saveCopy(await location(candidate.notebook, edit.to), path.join(dir, `after-${i}`), edit.after)
   }
   const deps = await stageDependencies(code, candidate.code, dir, range)
-  const destinations = plan.assessment.changes.filter((rule) => rule.kind === 'move').map((rule) => rule.to)
-  const data: Snapshot = { id, range, previous: await latest(install), edits, destinations, after: plan.after, deps }
+  const destinations = plan?.assessment.changes.filter((rule) => rule.kind === 'move').map((rule) => rule.to) ?? []
+  const data: Snapshot = {
+    id,
+    range,
+    previous: await latest(install),
+    edits,
+    destinations,
+    after: plan?.after ?? null,
+    deps,
+  }
   await writeJson(path.join(dir, 'snapshot.json'), { data, hash: digest(JSON.stringify(data)) })
   const destination = snapshotDir(install, id)
   await mkdir(path.dirname(destination), { recursive: true, mode: 0o700 })
@@ -127,9 +137,10 @@ export async function preflightRestore(install: Installation, record: Snapshot, 
   const { range } = record
   const { head } = await inspectBuild(install.code, range.target, range.buildHead)
   const verified = await checkpoint(install)
+  const expected = record.after === null ? range.lastMigratedHead : range.target
   if (
     (!interrupted && (head !== range.target || (await gitText(install.code, 'status', '--porcelain')))) ||
-    (verified !== range.target && !(interrupted && verified === range.lastMigratedHead))
+    (verified !== expected && !(interrupted && verified === range.lastMigratedHead))
   ) {
     throw new Error('The checkout or notebook checkpoint changed. Review the current installation before restoring.')
   }

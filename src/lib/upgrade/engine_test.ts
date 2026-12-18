@@ -1,7 +1,7 @@
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process'
 import { once } from 'node:events'
 import { rmSync } from 'node:fs'
-import { cp, mkdir, mkdtemp, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises'
+import { cp, mkdir, mkdtemp, readFile, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import * as path from 'node:path'
 import process from 'node:process'
@@ -404,46 +404,134 @@ test(
   },
 )
 
-test('Waiting for consent preserves the plan without another paid review', { timeout: 30000 }, async () => {
+test('App-only updates leave migration review for a later opt-in', { timeout: 30000 }, async () => {
   await fixture(async (input) => {
-    const { tools, target } = await setup(input)
     const { install, base } = input
+    const { tools, target, plan } = await setup(input)
     let now = at('13:00')
     let reviews = 0
+    let probes = 0
+    let checks = 0
     const scheduler: SchedulerTools = {
       ...schedulerTools,
       ...tools,
       time: { now: () => now, idle: async () => null, started: async () => null },
+      check: async (...args) => {
+        checks++
+        return schedulerTools.check(...args)
+      },
+      builds: {
+        ...tools.builds,
+        probe: async (...args) => {
+          probes++
+          return tools.builds.probe(...args)
+        },
+      },
       model: async (...args) => {
         reviews++
         return tools.model!(...args)
       },
     }
+    // A previous release could cache a blocked migration even with changes switched off.
+    await writeJson(path.join(install.state, 'pending.json'), {
+      target,
+      range: plan.range,
+      plan: plan.id,
+      migrate: false,
+      gate: 'personal-ready',
+      retryAt: at('15:00').epochMilliseconds,
+    })
     await setPolicy(install, { mode: 'autonomous', migrate: false })
     await tick(install, scheduler)
-    const blocked = await status(install)
-    now = at('14:00')
+    now = at('13:01')
     await tick(install, scheduler)
+    const updated = await status(install)
     assert({
-      given: 'automatic app updates without permission to migrate the notebook',
-      should: 'preserve the same proposal and current version, even after the retry interval',
+      given: 'a cached migration, notebook changes off and a second poll at the installed commit',
+      should: 'install the app once with no model, notebook probes, plan, edits or checkpoint advance',
       actual: [
-        blocked.event?.phase,
-        !!blocked.event?.plan,
-        (await status(install)).event?.plan,
+        updated.event?.phase,
+        updated.event?.plan,
+        updated.buildHead,
         await checkpoint(install),
+        await contents(install.notebook, oldName),
         reviews,
+        probes,
+        checks,
       ],
-      expected: ['blocked', true, blocked.event?.plan, base, 2],
+      expected: ['updated', undefined, target, base, body, 0, 0, 1],
     })
     await setPolicy(install, { mode: 'autonomous', migrate: true })
-    now = at('14:01')
+    now = at('13:02')
     await tick(install, scheduler)
     assert({
-      given: 'the owner authorizes migrations before the next check',
-      should: 'verify and apply the same plan immediately at that check',
-      actual: [await checkpoint(install), (await status(install)).event?.plan, reviews],
-      expected: [target, blocked.event?.plan, 2],
+      given: 'the owner later enables migrations without a new push',
+      should: 'review the skipped range even though the app is already current',
+      actual: [await checkpoint(install), await contents(install.notebook, newName), reviews],
+      expected: [target, body, 2],
+    })
+  })
+})
+
+test('An app-only rollback never creates a notebook checkpoint', { timeout: 30000 }, async () => {
+  await fixture(async (input) => {
+    const { install, base } = input
+    const { tools, target } = await setup(input)
+    await recordCheckpoint(install, null)
+    // A notebook scan would reject this symlink. Code installation has no reason to follow it.
+    await symlink(oldName, path.join(install.notebook, 'shortcut.md'))
+    await setPolicy(install, { mode: 'personal', migrate: false })
+    let fail = true
+    let now = at('01:00')
+    const scheduler: SchedulerTools = {
+      ...schedulerTools,
+      ...tools,
+      time: {
+        now: () => now,
+        idle: async () => 4 * 3_600_000,
+        started: async () => now.plainDateTime.plainDate.addDays(-1),
+      },
+      model: async () => {
+        throw new Error('Unexpected model call')
+      },
+      builds: {
+        ...tools.builds,
+        smoke: async ({ code }) => {
+          if (fail && code === install.code) throw new Error('Bad startup')
+        },
+      },
+    }
+    const error = await problem(tick(install, scheduler))
+    assert({
+      given: 'a failed live startup after an overnight app-only switch',
+      should: 'restore the original checkout and its dependencies without touching the notebook',
+      actual: [
+        error.includes('Bad startup'),
+        await gitText(install.code, 'rev-parse', 'HEAD'),
+        await checkpoint(install),
+        await contents(install.code, 'src/node_modules/previous'),
+        await contents(install.notebook, oldName),
+        paused(install.root),
+      ],
+      expected: [true, base, null, 'old', body, false],
+    })
+    fail = false
+    now = at('01:00', '2030-01-03')
+    const later = await advance(input.origin, { ...source('habits'), 'README.md': 'Atlas' }, 'Add docs', target)
+    await tick(install, scheduler)
+    const installed = await status(install)
+    await manualRollback(install, true)
+    assert({
+      given: 'a successful update with no baseline followed by an explicit rollback',
+      should: 'keep the checkpoint empty in both directions',
+      actual: [
+        installed.buildHead,
+        installed.lastMigratedHead,
+        await gitText(install.code, 'rev-parse', 'HEAD'),
+        await checkpoint(install),
+        await contents(install.notebook, oldName),
+      ],
+      expected: [later, null, base, null, body],
     })
   })
 })
@@ -457,7 +545,7 @@ test('An old cached plan cannot redirect an automatic attempt to a different com
     await writeJson(path.join(install.state, 'pending.json'), {
       target: later,
       range: { ...plan.range, target: later },
-      migrate: true,
+      scope: 'notebook',
       plan: plan.id,
     })
     let reviews = 0
@@ -825,7 +913,7 @@ test(
         autoStatus = 'pending'
         await writeJson(path.join(install.state, 'pending.json'), {
           target,
-          migrate: false,
+          scope: 'app',
           gate: 'personal-ready',
           retryAt: at('15:00').epochMilliseconds,
           waitingForCI: 5,
@@ -835,11 +923,8 @@ test(
           path.join(install.state, 'pending.json'),
         )
 
-        // Now let autonomous-ready pass to cache a plan while blocked on migrate=false.
-        autoStatus = 'passed'
-        await tick(install, makeScheduler(3))
-        const blocked = await status(install)
-        const cachedPlanId = blocked.event?.plan
+        // A manually reviewed plan still needs the full gate, independent of automatic permissions.
+        const cachedPlanId = (await manual(install, { action: 'plan' }, tools))?.id
 
         // Manual execution (both rehearse and apply) MUST escalate to personal-ready (which fails here!).
         const manualTools: EngineTools = {
@@ -854,9 +939,9 @@ test(
           : ''
         const rehearseDenied = await problem(manual(install, { action: 'rehearse' }, manualTools))
 
-        // Enabling migrate lets headless autonomous tick finish on autonomous-ready even while personal-ready is failed.
-        await setPolicy(install, { mode: 'autonomous', migrate: true })
-        await tick(install, makeScheduler(4))
+        // Only the app should switch on autonomous-ready.
+        autoStatus = 'passed'
+        await tick(install, makeScheduler(3))
         const updated = await status(install)
 
         assert({
@@ -873,7 +958,7 @@ test(
             failed.event?.runUrl,
             afterGateReset?.gate,
             afterGateReset?.waitingForCI,
-            blocked.event?.phase,
+            updated.event?.plan,
             !!cachedPlanId,
             manualDenied.includes('personal-ready'),
             rehearseDenied.includes('personal-ready'),
@@ -894,7 +979,7 @@ test(
             RUN_URL,
             'autonomous-ready',
             1,
-            'blocked',
+            undefined,
             true,
             true,
             true,
@@ -902,7 +987,7 @@ test(
             'updated',
             'autonomous-ready',
             RUN_URL,
-            target,
+            base,
             true,
           ],
         })

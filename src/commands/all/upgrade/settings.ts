@@ -13,7 +13,9 @@ import { present } from './_run.ts'
 const params = {
   json: Flag.bool('Print machine-readable JSON', { default: false }),
   mode: Flag.string('off, personal (overnight) or autonomous (every minute)'),
-  migrate: Flag.bool('Allow verified, reversible notebook changes with the selected mode', { default: false }),
+  migrate: Flag.bool('Enable model review and reversible notebook migrations during automatic updates', {
+    default: false,
+  }),
 }
 
 export default class SettingsTask extends Command {

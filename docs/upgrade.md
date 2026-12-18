@@ -1,11 +1,11 @@
 ---
 created: 2026-08-26
-updated: 2026-12-17
+updated: 2026-12-18
 ---
 
 # Upgrading Sky
 
-Sky updates a [Git installation](INSTALL.md) and verifies its notebook together.
+Sky can update a [Git installation](INSTALL.md) independently of its notebook.
 Click the Sky icon to open **About Sky**.
 The page reads local update activity every five seconds and reconnects automatically after a restart.
 It checks `origin/main` when you open the page, when the installed commit changes and when Sky reconnects.
@@ -19,18 +19,21 @@ Update history shows when Sky finished each check or installation.
 Automatic updates start off.
 In **About Sky**, turn on **Update overnight** on a personal Mac or **Update between assignments** on a headless host.
 **Allow notebook changes** is a separate permission.
-Leave it off if you want to review moves and renames yourself.
-An update that requires file changes then waits for approval, with the existing app still in place.
+Leave it off to install app updates without calling a model or planning migrations.
+Sky checks the candidate CLI, web app and offline queue compatibility and can roll back a failed restart.
+It skips notebook compatibility review, so a build that expects a new file layout may need a later migration.
+The notebook checkpoint stays where it was, even across multiple app updates.
+Turning this option on later lets the updater review the skipped changes and migrate the notebook.
 
 You can also choose one mode from the terminal.
-Omit `--migrate` to allow only updates that leave notebook files unchanged.
+Add `--migrate` only to enable automatic model review and notebook changes.
 
 ```bash
-sky upgrade:settings --mode personal --migrate
+sky upgrade:settings --mode personal
 ```
 
 ```bash
-sky upgrade:settings --mode autonomous --migrate
+sky upgrade:settings --mode autonomous
 ```
 
 - **Personal** checks once between 22:00 and 04:00 local time.
@@ -45,7 +48,7 @@ sky upgrade:settings --mode autonomous --migrate
   Headless installations running autonomous mode can update once the core and security CI gate (`autonomous-ready`)
   passes, while longer web browser and VS Code extension tests finish.
   Non-headless installations still wait for `personal-ready`.
-  CI, review, rehearsal and work in progress determine when an update can go live.
+  CI, rehearsal, active work and any enabled migration review determine when an update can go live.
   An installation in a VM has its own checkout, notebook, settings and history.
 
 The supervised Sky service runs the scheduler.
@@ -54,7 +57,10 @@ Two schedulers on the same installation share the same interval.
 Use `sky upgrade:settings` to inspect permissions or `sky upgrade:settings --mode off` to disable automatic updates.
 Manual commands work with either setting.
 
-## What the review uses
+## What migration review uses
+
+Automatic updates use this review only with **Allow notebook changes** on.
+Manual `sky upgrade:plan` and `sky upgrade` still request a review when preparing a new plan.
 
 The installed Git SHA and the last build verified for this notebook can differ.
 Sky reviews from the notebook's checkpoint to one pinned target, including skipped commits and the net source diff.
@@ -64,7 +70,7 @@ The code is authoritative, so a missing migration note cannot exclude a commit.
 
 Sky sends committed changes, commit messages and selected source files to the reasoning model configured in Settings.
 It includes structural counts for identifiers found in the inspected readers and writers.
-Check that provider and any usage costs before enabling updates.
+Check that provider and any usage costs before enabling migrations.
 The review omits notebook bodies, field values, personal filenames and local configuration.
 An incomplete review or unavailable model leaves the checkpoint unchanged.
 
@@ -147,7 +153,7 @@ Rollback covers changes made by the updater, so retain your backup for that firs
 - Use the [pinned Bun version](INSTALL.md#1-install-bun) with noninteractive Git access.
   Bun changes and local configuration changes need separate attention.
   Stop a service started outside `bin/sky-service` before switching.
-- Allow space for a notebook copy, dependencies and recovery files.
+- Allow space for dependencies and recovery files. Migrations also need space for a notebook copy.
   The checkout and Sky's private state must share a volume, as must notebook files being migrated.
   Keep the checkout, notebook and state in separate directories.
   Symlinks and special files in visible notebook paths need review.

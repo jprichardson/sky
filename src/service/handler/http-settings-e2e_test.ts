@@ -167,6 +167,7 @@ test(
         return (await (await saved).json()).policy
       }
       const overnightPolicy = await enableUpdateOption('Update overnight')
+      await page.getByText(/update only the app without calling a model/).waitFor()
       const migratePolicy = await enableUpdateOption('Allow notebook changes')
       const fullCiVisible = await page.getByText(/full CI suite \(personal-ready\)/).isVisible()
       await maybeScreenshot(page, 'about-sky-desktop.png', { envVar: 'SKY_SETTINGS_SCREENSHOTS', fullPage: true })

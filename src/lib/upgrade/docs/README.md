@@ -1,6 +1,6 @@
 ---
 created: 2026-12-13
-updated: 2026-12-17
+updated: 2026-12-18
 ---
 
 # Git updates and notebook verification
@@ -26,7 +26,14 @@ There is no dependency on the VM manager.
 
 `buildHead` is the actual Git HEAD.
 `lastMigratedHead` is the last commit whose readers were verified against this notebook.
-When code reached B but the last notebook verification was A, a push of C needs review of A through C.
+With automatic migrations off the scheduler passes only a pinned Git range to the installer.
+The CLI and offline client checks still run, but the updater skips the model, notebook copy, scans and transformations.
+The recovery snapshot records a null notebook fingerprint and neither installation nor rollback writes a checkpoint.
+A reviewed plan with zero edits still has a fingerprint and advances the checkpoint.
+Pending work is scoped to the selected mode so a cached review cannot block an app-only upgrade.
+
+When code reached B but the last notebook verification was A, enabling migrations reviews A through the latest target,
+even if the app is already at that target.
 The live switch and any rollback still start from B.
 A manually supplied first-install `--from` can add older source evidence without pretending that it passed verification.
 

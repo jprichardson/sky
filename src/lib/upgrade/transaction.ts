@@ -57,7 +57,7 @@ async function restore(install: Installation, record: Snapshot, pause: Pause, in
     await changeFile(install, record, i, false)
   }
   await checkService(root, pause, range.buildHead)
-  await recordCheckpoint(install, range.lastMigratedHead)
+  if (record.after !== null) await recordCheckpoint(install, range.lastMigratedHead)
   await writeJson(latestFile(install), { id: record.previous })
   // A supervisor must not reinstall a failed or deliberately reverted build a minute later.
   await writeJson(path.join(install.state, 'restored.json'), { target: range.target })
@@ -105,12 +105,12 @@ export async function applySnapshot(
   await progress(install, record, pause, 'verification')
   await verify()
   await checkService(root, pause, range.target)
-  if (pause.service && fingerprint(await scan(install.notebook)) !== record.after)
+  if (record.after !== null && pause.service && fingerprint(await scan(install.notebook)) !== record.after)
     throw new Error('The notebook changed while the new service was starting.')
   // Sky's pause cannot prevent an external Git client from moving HEAD while
   // the candidate is starting. Only checkpoint the checkout we just verified.
   await recheck(install, { ...range, buildHead: range.target })
-  await recordCheckpoint(install, range.target)
+  if (record.after !== null) await recordCheckpoint(install, range.target)
   await writeJson(latestFile(install), { id: record.id })
   await writeJson(path.join(install.state, 'restored.json'), null)
   await progress(install, record, pause, 'committed')
