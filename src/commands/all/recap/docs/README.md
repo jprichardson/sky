@@ -1,6 +1,6 @@
 ---
 created: 2026-09-01
-updated: 2026-10-29
+updated: 2026-12-18
 ---
 
 # Recap commands
@@ -146,10 +146,13 @@ the day's existing file. Its rules:
   The model reads the recap against every tag used since 2025, ranked by the service's tag score, where recent files
   weigh more.
   It runs on the reasoning role (Opus 5.5): uncapped, the fast role returned most of the menu for a busy day.
-- **Rel comes from the body and the prior.** Subjects extracted from the
-  recap body resolve against open projects and known entities; this app's
-  earlier refs are candidates too. Ordinary recap selection keeps at most two; Slack's whole-day recap keeps every
-  substantive relationship, including references to closed projects, and reads the complete text for both tags and rel.
+- **Rel comes from the body and the prior.**
+  Subjects extracted from the recap body resolve against the entity index (projects of any status); this app's earlier
+  refs are candidates too.
+  Every capture keeps as many substantive relationships as it is about without a two-reference cap (`autoRel.ts`,
+  2026-12-02); Slack's whole-day recap runs in comprehensive mode so it links every substantively discussed entity,
+  reads the complete text without a tag cap, and appends newly found tags and references on regeneration while
+  retaining existing curation.
 - **Abstaining is fine.** A slot the classifiers cannot fill stays empty,
   exactly as before.
 

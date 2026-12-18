@@ -1,6 +1,6 @@
 ---
 created: 2026-09-05
-updated: 2026-09-05
+updated: 2026-12-18
 ---
 
 # Timing commands, model requests, and tools
@@ -90,14 +90,15 @@ This is the measurement history for later bottleneck detection and before/after
 comparisons, not an automatic alerting or optimization system. No consumer has
 to run a diagnostic command to produce it.
 
-Every new chat turn stores an optional `timing` object beside `usage` in its
-existing v2 `CONTEXT-LOG`. It is a `TimingDetail`: the summary, precise UTC
-start/end stamps and outcome, individual `spans`, and `droppedSpans`. Each
-span retains its name, IDs, parent, relative start, duration, outcome, and any
-model/retry/token metadata. Repeated calls stay separate. `wallMs: 45250`
-means 45.25 seconds from accepted prompt to result, even when both visible
-transcript headings say the same minute. Old transcripts simply lack timing;
-their minute stamps cannot reconstruct accurate historical durations.
+Every new chat turn stores an optional `timing` object beside `usage` in the saved chat's sidecar log JSON file under
+Sky's state (`ChatStore/logFile.ts`), while crash snapshots (and older pre-2026-11-21 transcripts until re-saved) keep
+it in the inline `CONTEXT-LOG` comment.
+It is a `TimingDetail`: the summary, precise UTC start/end stamps and outcome, individual `spans`, and `droppedSpans`.
+Each span retains its name, IDs, parent, relative start, duration, outcome, and any model/retry/token metadata.
+Repeated calls stay separate.
+`wallMs: 45250` means 45.25 seconds from accepted prompt to result, even when both visible transcript headings say the
+same minute.
+Old transcripts simply lack timing; their minute stamps cannot reconstruct accurate historical durations.
 
 The session freezes this detail before the first autosave. Save, resume, and
 snapshot restoration carry it forward unchanged. Branches inherit the timing

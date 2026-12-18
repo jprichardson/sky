@@ -1,6 +1,6 @@
 ---
 created: 2026-09-03
-updated: 2026-12-17
+updated: 2026-12-18
 ---
 
 # The day's items, the day's rail, and the day's files
@@ -538,10 +538,11 @@ scrolls; its foot is anchored.
 - **Working** — import jobs in hand: running, waiting for the person, or
   stopped where a start could pick them up, with Review or Open. A filed
   import is on the day already and leaves the rail; a file sky refused was
-  never work and never shows. The sidebar lists no threads, and of imports
-  only those waiting for the person, on every page but their own, so a
-  question is seen wherever the person is. The rail is where a day's chats
-  and work show.
+  never work and never shows.
+  On chat pages the main sidebar expands live threads under Chat (`<SidebarChats>`); outside Chat it lists no threads,
+  and of imports it shows only those waiting for the person, on every page but their own, so a question is seen wherever
+  the person is.
+  The day's rail is where a day's own live chats and in-flight work show.
 - **File Attachments** — the drop pad, anchored at the foot, with the
   count of what the day keeps in its heading and Browse beside it. The pad
   lists nothing; Browse opens the day's files as a page (below).
@@ -606,8 +607,9 @@ reload.
 - **Remove** (`POST …/remove`) sends a file or a folder to the Trash and
   answers with a move Undo can quote; the files page is where it is
   offered.
-- **On the phone** Add a file in the header is the import's picker; the pad is a desk
-  thing, so a phone has no way to keep a file yet.
+- **On the phone** Details (`<DayRail>`) opens as an overlay with both file paths:
+  Add a file beside Meetings opens the import picker, and the `File Attachments` pad at the foot keeps files through
+  "choose files…".
 
 ### Why a look, then a move
 

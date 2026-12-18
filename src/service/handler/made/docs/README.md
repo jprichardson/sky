@@ -1,6 +1,6 @@
 ---
 created: 2026-12-06
-updated: 2026-12-17
+updated: 2026-12-18
 ---
 
 # Sky Made — one place for what Sky makes
@@ -140,7 +140,7 @@ Such a thing can be taken off the list with "Remove from Sky Made".
 ## Podcasts and the player
 
 A podcast is played where it is listed. How one is recorded is in the
-[podcast design](../../../lib/podcast/docs/README.md).
+[podcast design](../../../../lib/podcast/docs/README.md).
 
 - **One player for the whole app.**
   `PlayerProvider` sits above the pages and owns the one sound element.

@@ -1,6 +1,6 @@
 ---
 created: 2026-09-07
-updated: 2026-11-30
+updated: 2026-12-18
 ---
 
 # CalendarScheduler
@@ -80,8 +80,9 @@ returns the same structured data without requiring `--json`.
 
 ## Chat and voice
 
-`calendar_schedule` and `calendar_update` are discovered from the commands'
-`@AIChatTool` decorators. Browser voice includes them in its curated command set.
+`calendar_schedule` and `calendar_update` are discovered from the commands' `@AIChatTool` decorators.
+Browser voice leases them from its owning chat through `ChatSession.conversationTools`, with no separate curated command
+allowlist.
 Both take a natural-language `request`, return unresolved questions or candidates,
 and leave clarification to the conversation. Each call must include its relevant
 context and all settled answers. Call preparation with the user's words before

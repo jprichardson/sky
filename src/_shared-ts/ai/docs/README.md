@@ -1,6 +1,6 @@
 ---
 created: 2026-09-01
-updated: 2026-12-17
+updated: 2026-12-18
 ---
 
 # Model registry — roles, profiles, providers
@@ -27,7 +27,7 @@ New chats can start with a per-call effort override on top of the Chat preset
 The registry reads assignments and presets fresh for each resolution,
 so the service needs no restart. Existing profile names remain valid.
 
-[Shared model access for agents](../../lib/agents/docs/README.md#sharing-model-access) replaces only the final
+[Shared model access for agents](../../../lib/agents/docs/README.md#sharing-model-access) replaces only the final
 provider transport inside a managed VM. Keep token counting, caching and stream handling above that transport.
 A new provider operation also needs a host-side permission check before a shared credential can sign it.
 
@@ -99,7 +99,10 @@ the notebook took.
 `promptCache.ts` is the plumbing: a breakpoint on each instruction segment
 (`cachedInstructions`) and a breakpoint that moves to the last message on
 every step (`withCacheTail`, `cacheTailStep` — the
-[2026-09-03](2026-09-03-cache-tail-every-step.md) note). Anthropic keys its
+[2026-09-03](2026-09-03-cache-tail-every-step.md) note).
+Every `streamText` / `generateText` loop with `stopWhen` passes `prepareStep: cacheTailStep`,
+or each step re-bills the whole replayed history.
+Anthropic keys its
 cache by the byte prefix up to a breakpoint; OpenAI caches a prefix
 automatically but routes by `prompt_cache_key`, which `ChatEngine` sends
 from `ChatEngineOptions.cacheKey` on OpenAI's own endpoints only (an
@@ -247,15 +250,6 @@ recorded verdicts. See the [2026-09-17](2026-09-17-typesafe-jev.md) note and
 - Changing the shipped `ROLES.reasoning` also changes the VS Code command-palette titles.
   Run `node scripts/syncTitles.ts` in `extensions/vscode`; `dev:check`
   fails until they are in sync.
-
-## Prompt caching
-
-`promptCache.ts` owns the Anthropic cache breakpoints: `cachedInstructions`
-marks the stable instruction segments, `withCacheTail` marks the last
-message of a conversation, and `cacheTailStep` moves that marker before
-every step of a tool loop. Rule: every `streamText` / `generateText` loop
-with `stopWhen` passes `prepareStep: cacheTailStep`, or each step re-bills
-the whole replayed history.
 
 ## Usage
 

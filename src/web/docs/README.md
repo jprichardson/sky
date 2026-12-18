@@ -1,6 +1,6 @@
 ---
 created: 2026-09-03
-updated: 2026-12-13
+updated: 2026-12-18
 ---
 
 # The web app's shell and client
@@ -94,7 +94,7 @@ A note written on the day follows the
 [day's note design](../../service/handler/day/docs/README.md#a-note-written-on-the-day).
 Streaks opens from the day's **View all streaks** link. Its history and day-file
 writes follow the [streaks contract](../../service/handler/streaks/docs/README.md).
-More opens Projects, People, Organizations, Places, and Recurring.
+More opens Projects, Agents, Collections, People, Organizations, Places, and Recurring.
 The underlying records follow the [profile contract](../../service/handler/people/docs/README.md),
 [places contract](../../lib/places/docs/README.md#web-management-and-maps),
 and [recurring contract](../../service/handler/recurring/docs/README.md).
@@ -197,8 +197,8 @@ the ask, every request, linked work, and voice questions.
 
 ## Today and date navigation
 
-Today is a primary sidebar destination above Chat, Outbox, and Projects. It
-always opens the notebook's current day at `/`. Tomorrow, recent days, This week,
+Today is a primary sidebar destination above Future, Chat, Outbox (when enabled), Projects, and Agents.
+It always opens the notebook's current day at `/`. Tomorrow, recent days, This week,
 and Next week appear beneath it only on day, week, streaks, and day-files pages.
 Tomorrow shares the indented date group with Yesterday and the other dates.
 Subdued blue text and a divider separate it from **Past days**, with no extra
@@ -218,12 +218,12 @@ see the [Sky Made design](../../service/handler/made/docs/README.md).
 A podcast Sky made plays through the app's one player, which sits above the pages so the sound carries on across them;
 see [Podcasts and the player](../../service/handler/made/docs/README.md#podcasts-and-the-player).
 
-The four primary rows pair their labels with 22px outline icons from
-`client/shell/sidebarIcon.tsx`: a sun, speech bubble, outgoing tray, and branching
-nodes. Their rounded 1.6px strokes match the footer; inactive icons use the
-secondary text color and the selected icon uses the primary accent in both
-themes. The nested dates align with the primary labels. Icons are decorative;
-the labels and `aria-current` identify each destination and its selected state.
+The primary rows (Today, Future, Chat, Outbox when enabled, Projects, and Agents) pair their labels with 22px outline
+icons from `client/shell/sidebarIcon.tsx`: a sun, sunrise, speech bubble, outgoing tray, briefcase, and agent badge.
+Their rounded 1.6px strokes match the footer; inactive icons use the secondary text color and the selected icon uses the
+primary accent in both themes.
+The nested dates align with the primary labels.
+Icons are decorative; the labels and `aria-current` identify each destination and its selected state.
 
 ## Sidebar utilities
 
@@ -262,7 +262,8 @@ and why the page takes its shape at the tap.
 
 More (`client/shell/MorePanel.tsx`) floats above the bar.
 It shows the wordmark, clock, and pending restart or import above the navigation.
-Projects, People, Organizations, and Places come first. Tools and installed extension pages follow, with Settings last.
+Projects, Agents, Collections, People, Organizations, and Places come first.
+Tools and installed extension pages follow, with Settings last.
 Tapping outside, More again, Escape, or going anywhere closes it.
 
 The rest of the sidebar has a place on the page it belongs to:

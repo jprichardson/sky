@@ -1,6 +1,6 @@
 ---
 created: 2026-09-26
-updated: 2026-12-09
+updated: 2026-12-18
 ---
 
 # Extensions
@@ -69,10 +69,9 @@ reach extension commands through that one manifest.
   blocks as the other settings pages. Export `connection: { summary }` too when
   that page connects an account, so Sky can link to it from Settings › Connections;
 - `Page`, with `nav: { label }` — a page of its own at
-  `/extensions/<author>/<slug>`, behind an entry in the sidebar beside
-  People & Orgs and Places.
+  `/extensions/<author>/<slug>`, listed under More → Tools (`moreDestinations.ts`).
 
-The contract is `client/extensionContract.ts`, published as
+The contract is `web/client/extensions/extensionContract.ts`, published as
 `@skywrite/core/extensions`, so an extension imports the types instead of
 redeclaring them. Each screen receives `run`, which runs one of the
 extension's own commands through `/extensions/_api/run` and answers with

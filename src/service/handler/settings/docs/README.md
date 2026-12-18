@@ -1,6 +1,6 @@
 ---
 created: 2026-08-30
-updated: 2026-12-16
+updated: 2026-12-18
 ---
 
 # Settings — the web's settings section
@@ -180,9 +180,10 @@ Pages:
   accounts; Manage shows saved vaults and optional exclusions. Connect discovers
   local accounts and starts native approval without an account-entry form.
   Setup instructions appear only after a connection failure. All accessible
-  vaults are included by default. Settings reads saved metadata without contacting
-  providers; Refresh vaults is explicit. Apple Passwords is marked unavailable:
-  storing Sky's API keys in Keychain does not supply Apple Passwords login access.
+  vaults are included by default.
+  Settings reads saved metadata without contacting providers; Refresh vaults is explicit.
+  Apple Passwords has an active Connect/Manage flow that sets up Brave (Chromium) and prepares Apple's browser extension
+  via `prepareAppleExtension` (storing Sky's API keys in Keychain remains separate under Connections).
   The old `/settings/credentials` page resolves here. Provider contracts remain
   in [credential providers](../../../../lib/credentials/docs/README.md).
 - **Connections → TypeSafe** — `/settings/connections/typesafe`: the existing
@@ -191,13 +192,14 @@ Pages:
   Google setup and Connections link here; the former `/settings/credentials/typesafe`
   link remains supported. See
   `_shared-ts/ai/docs/2026-09-17-typesafe-jev.md`.
-- **Connections → Anthropic, OpenAI, Cerebras** — `/settings/connections/<provider>`
-  (`providerKeys.ts`, routes under `/keys/<provider>`): the model providers'
-  keys, set up the way TypeSafe's is. A pasted key is checked by listing the
-  provider's models and stored as `<provider>/main` only when accepted; every
-  visit checks again, so the row reads Connected, Refused or Not set. A key
-  still in `src/.env` reads as such until one is saved here. Where Sky reads
-  these keys: [Providers and their keys](../../../../_shared-ts/ai/docs/README.md#providers-and-their-keys).
+- **Connections → Anthropic, OpenAI, Gemini, Cerebras, SubQ** — `/settings/connections/<provider>`
+  (`providerKeys.ts`, routes under `/keys/<provider>`): the five model providers'
+  keys, set up the way TypeSafe's is.
+  A pasted key is checked with a lightweight authenticated provider request (listing models, or `GET /v1/files?limit=1`
+  for SubQ) and stored as `<provider>/main` only when accepted; every visit checks again, so the row reads Connected,
+  Refused or Not set.
+  A key still in `src/.env` reads as such until one is saved here.
+  Where Sky reads these keys: [Providers and their keys](../../../../_shared-ts/ai/docs/README.md#providers-and-their-keys).
 - **Extensions** — `/settings/extensions`: the installed extensions, each
   with its version, author, categories, or why it did not load, a switch,
   and Reload. An extension with a settings screen opens at
@@ -219,7 +221,7 @@ Pages:
   Outbox sidebar entry on desktop and mobile. A successful save updates
   navigation immediately; the saved choice is loaded again when the app opens.
   This controls navigation visibility, leaving Outbox data and direct links intact.
-  "Jev drives the browser" — `experimental.jevBrowser`, ON by default —
+  "Jev drives the browser" — `experimental.jevBrowser`, off by default (it defaulted on until 2026-10-22) —
   `sky browser:task` lets Jev pick each move from a table of the page,
   with the reasoning model reading when Jev is stuck, typing, checking
   the files and writing the report; since 2026-09-25.
@@ -341,7 +343,7 @@ Tests script every part; route and browser tests use fake SDK clients and
 | Account integration grants | the keychain, through `context.secrets`; managed by Connections |
 | Website logins, passkeys and verification codes | the user's password manager; no inventory or secret reads in Settings |
 | Password manager setup preferences | `state/credentials/sources.json` — metadata only, not sign-in authorization |
-| Provider API keys | the keychain, under the provider's name (Cerebras and TypeSafe read their entries; TypeSafe's has a row of its own, checked with TypeSafe); `src/.env` is still what OpenAI and Anthropic read, and the page does not show those — keychain-first for them is the open rung |
+| Provider API keys | the keychain, under `<provider>/main`, managed and validated under Connections for Anthropic, OpenAI, Gemini, Cerebras, SubQ, and TypeSafe; the five language-model providers check the keychain first and fall back to `src/.env` |
 
 The config file stays free of secrets. Connections shows presence, usernames
 and key tails. Settings has no endpoint for revealing stored credential values.

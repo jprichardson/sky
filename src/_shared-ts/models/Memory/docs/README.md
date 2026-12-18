@@ -1,6 +1,6 @@
 ---
 created: 2026-08-29
-updated: 2026-12-17
+updated: 2026-12-18
 ---
 
 # The memory store — what the assistant carries between chats
@@ -163,8 +163,10 @@ Live chat does not populate it yet.
   exit had no consumer.
 - `write.ts` applies them. `MAX_OPS_PER_SAVE` (8) bounds runaway output;
   `MAX_CREATES_PER_SAVE` (3) bounds growth and counts only new files.
-  Locked, missing or stale targets skip with a reason. Save-time outcomes render as a 🧠 line at chat exit and land
-  in the chat's CONTEXT-LOG `memory` field.
+  Locked, missing or stale targets skip with a reason.
+  Save-time outcomes render as a 🧠 line at chat exit and land in the `memory` field of the saved chat's sidecar log
+  JSON under Sky's state (`ChatStore/logFile.ts`; see
+  [the transcript file](../../Chat/docs/README.md#the-transcript-file)).
 - Every writer shares a machine-local lock outside the synced notebook.
   Writes publish complete files atomically, new files reserve their names exclusively, and linked targets are rejected.
   Corrections, chat filing and consolidation all recheck the revision observed before planning.

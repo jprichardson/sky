@@ -1,6 +1,6 @@
 ---
 created: 2026-09-08
-updated: 2026-12-02
+updated: 2026-12-18
 ---
 
 # Places
@@ -239,9 +239,8 @@ key. Tests use temporary notebooks and scripted Google responses, never live key
 
 `../describe_test.ts` and `../locations_test.ts` cover descriptions, matching written
 locations, and saving a found city inside its state without duplicating records.
-`service/handler/http-people-location-e2e_test.ts` drives the Location picker:
+`service/handler/http-people-e2e_test.ts` drives the Location picker:
 Google Maps, text from before places, a city added by hand, and the place link.
-`http-wysiwyg-location-e2e_test.ts` does the same for a profile in the explorer.
 
 `../places_test.ts` covers geographic records, moves, aliases, duplicate names,
 reference conflicts and repeatable repair. The Links route tests cover the

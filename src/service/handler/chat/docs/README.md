@@ -586,7 +586,7 @@ a person can see and touch:
   The day's list shows such a thread as `waiting` with "needs your go".
 - **Calendar invitations and updates.** The calendar tools prepare and read
   receipts without asking. Creation approvals show an editable meeting draft
-  using the `/clock` composer's controls, followed by the creation receipt and
+  using the `/schedule` composer's controls, followed by the creation receipt and
   Calendar/Zoom links. Updates retain their before/after approval summary. See the
   [calendar workflow](../../../../lib/calendarScheduler/docs/README.md#chat-and-voice).
 - **Tool progress and inspection.** The engine emits `tool-execution-start`
@@ -688,7 +688,7 @@ a person can see and touch:
   of total input. Errors remain visible beside the reply. The terminal
   prints its usage line after each reply. Every model call also lands in
   the usage log, under the command making it; `sky ai:usage` rolls the day up
-  ([2026-09-05](../../../_shared-ts/ai/docs/2026-09-05-usage-meter.md)).
+  ([2026-09-05](../../../../_shared-ts/ai/docs/2026-09-05-usage-meter.md)).
 - **Whether the thread is filed.** The header's one-click Temporary switch
   sits beside Save & close / Discard. Temporary adds a subtle violet tint;
   the close action reserves its width so toggling never shifts the switch.

@@ -1,6 +1,6 @@
 ---
 created: 2026-09-08
-updated: 2026-11-26
+updated: 2026-12-18
 ---
 
 # Notebook search
@@ -28,11 +28,12 @@ partition date takes precedence over its last edit date. Day results open
 `/<YYYY-MM-DD>`. A recognized day can be opened even without a day file, but
 that navigation shortcut does not count as an existing document.
 
-People, organizations and places open on their pages; other records open in
-Explorer. A profile's address is the slug People & Orgs reserves for it, so
-the route asks that store; when it cannot answer, profiles open as files and
-search still works. A place opens at its ref, unless another record claims
-the same ref: the page cannot tell them apart, so both open in Explorer.
+People, organizations, places, meetings (`meetingHref`), and messages or conversations (`messageHref`) open on their
+dedicated pages; other records open in Explorer.
+A profile's address is the slug People & Orgs reserves for it, so the route asks that store; when it cannot answer,
+profiles open as files and search still works.
+A place opens at its ref, unless another record claims the same ref: the page cannot tell them apart, so both open in
+Explorer.
 
 `web/client/search/search.tsx` owns the persistent header and `/search` page.
 Below the 900px narrow layout the header stays hidden until the phone bar's search button calls `openSearch()`.

@@ -1,6 +1,6 @@
 ---
 created: 2026-09-04
-updated: 2026-12-08
+updated: 2026-12-18
 ---
 
 # The week page
@@ -27,9 +27,9 @@ in the started day's own zone with hours past 24 until the next day starts,
 so 30:52 on Thursday means Friday has come and has not been started: Friday
 is due. Flying east does not trip this — Berlin 01:15 on Friday is Thursday
 18:15 in Chicago, and the clock says so — because the zone is the day
-file's, not the machine's. This week is the week of that calendar day, so
-on a Monday morning with Sunday still open, this week is the new one and
-Sunday's End is one step back.
+file's, not the machine's.
+This week is the week of that calendar day, so on a Monday morning with Sunday still unreviewed, this week is the new
+one and Sunday's Day Review (and summary closure) is one step back.
 
 ## The blocks
 
