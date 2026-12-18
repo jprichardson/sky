@@ -7,6 +7,7 @@ import { serve } from '@hono/node-server'
 import { MockLanguageModelV4 } from 'ai/test'
 import { AgentChat, AssignmentReport } from '#lib/agents/assignments.ts'
 import { createAgentsHost, type AgentsHost } from '#lib/agents/host.ts'
+import * as assets from '#lib/agents/image.ts'
 import { pressRelations, type AgentSummary } from '#lib/agents/types.ts'
 import { planWorkstreamDay } from '#lib/workstreams/day.ts'
 import { runWorkstream, scanWorkstreams, type RunWorkstreamOptions } from '#lib/workstreams/runner.ts'
@@ -788,6 +789,76 @@ test('the agent conversation pages through old messages while the model only rec
     })
   } finally {
     select.mockRestore()
+    await close()
+  }
+})
+
+test('a request for an image renders once and returns only the agent’s private PNG', async () => {
+  const { say, history, store, owner, guest, close } = await fixture()
+  const png = Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
+    'base64',
+  )
+  const shot = {
+    intent: 'image',
+    title: 'Paper Boat',
+    reply: 'I’ll illustrate the boat.',
+    imagePrompt: 'A blue paper boat',
+    sources: [],
+    due: '',
+  }
+  const { select } = simulatedModel(shot, { ...shot, intent: 'edit-image', imagePrompt: 'Make it red' })
+  const tasks: assets.ImageTask[] = []
+  const base = assets.imageJob(randomUUID())
+  const job = spyOn(assets, 'imageJob').mockImplementation(() => ({
+    ...base,
+    start: async (input) => {
+      tasks.push(input)
+      await writeFile(await assets.imagePath(input.root, input.id), png, { flag: 'wx' })
+      return { id: randomUUID(), owner: 1, status: 'complete' as const, input }
+    },
+  }))
+  try {
+    const input = message('Create one private illustration of the boat.')
+    const first = await say(input)
+    const repeated = await say(input)
+    const edit = await say(message('Make the boat red.'))
+    const report = await history()
+    const route = 'http://localhost' + chat + '/' + input.requestId + '/image'
+    const image = await owner.request(route)
+    const reverse = await guest.request(route)
+    const other = await owner.request(route.replace(input.requestId, randomUUID()))
+    assert({
+      given: 'generation, replay, and a follow-up edit in the direct conversation',
+      should: 'reuse the first render as the sole reference, keep both versions and avoid a new assignment',
+      actual: [
+        first.status,
+        repeated.status,
+        edit.status,
+        tasks.length,
+        tasks[0]?.id !== tasks[1]?.id,
+        tasks[1]?.reference === tasks[0]?.id,
+        report.turns.map((t) => t.image?.status),
+        report.items.length,
+        JSON.stringify(report).includes('imagePrompt'),
+        image.status,
+        image.headers.get('content-type'),
+        Buffer.from(await image.arrayBuffer()).equals(png),
+        reverse.status,
+        other.status,
+      ],
+      expected: [200, 200, 200, 2, true, true, ['ready', 'ready'], 0, false, 200, 'image/png', true, 404, 404],
+    })
+    await writeFile(await assets.imagePath(store.contentRoot, tasks[0].id), '<script>alert(1)</script>')
+    assert({
+      given: 'a damaged asset replaced with active content',
+      should: 'never serve it to the owner',
+      actual: (await owner.request(route)).status,
+      expected: 404,
+    })
+  } finally {
+    select.mockRestore()
+    job.mockRestore()
     await close()
   }
 })

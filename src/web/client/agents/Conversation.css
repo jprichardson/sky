@@ -114,3 +114,29 @@
 :root[data-keyboard] .sky-agents-inner:has(.sky-agent-chat:not([hidden])) > .sky-agent-back {
   display: none;
 }
+
+.sky-agent-picture {
+  margin: 0;
+  width: min(100%, 600px);
+}
+.sky-agent-picture img {
+  display: block;
+  width: auto;
+  max-width: 100%;
+  max-height: 51vh;
+  border-radius: var(--sky-card-radius);
+}
+.sky-agent-picture figcaption {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px 18px;
+  font-size: 15px;
+  color: var(--sky-text-2);
+  margin-top: 10px;
+  overflow-wrap: anywhere;
+}
+.sky-agent-picture a {
+  color: var(--sky-accent);
+  text-underline-offset: 3px;
+}

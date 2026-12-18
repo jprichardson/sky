@@ -206,6 +206,7 @@ export function Assignments({ agent, ready, navigate, notebook, view, selected }
           if (controller.signal.aborted) return
           setChat((current) => latest(current, page))
           items = page.items
+          if (page.turns.some((turn) => turn.image?.status === 'creating')) interval = 2500
         } else {
           const data = await request<AssignmentReport>(
             path + '/assignments' + (selected ? '?id=' + encodeURIComponent(selected) : ''),

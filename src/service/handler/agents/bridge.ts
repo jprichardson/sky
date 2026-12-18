@@ -1,6 +1,7 @@
 import type { z } from 'zod'
 import { AgentChat, AssignmentReport, type AgentMessage, type AssignmentCommand } from '#lib/agents/assignments.ts'
 import { AgentError, type AgentsHost } from '#lib/agents/host.ts'
+import { isChatPng, maxImageBytes } from '#lib/agents/image.ts'
 import { selfKey } from '#lib/agents/types.ts'
 
 async function readReport<T extends AssignmentReport>(response: Response, key: string, schema: z.ZodType<T>) {
@@ -68,4 +69,25 @@ async function exchange<T extends AssignmentReport>(
     if (error instanceof AgentError) throw error
     throw new AgentError('The agent did not confirm the request. Refresh to check its progress before retrying.')
   }
+}
+
+/** Fetch only a turn's PNG on the registered guest. Never let VM content choose an origin or file path. */
+export async function chatImage(host: AgentsHost, key: string, requestId: string) {
+  const port = await host.assignmentPort(key)
+  const url =
+    'http://127.0.0.1:' + port + '/agents/_api/' + selfKey + '/chat/' + encodeURIComponent(requestId) + '/image'
+  const response = await fetch(url, { redirect: 'error', signal: AbortSignal.timeout(15_000) })
+  if (!response.ok || !response.body || response.headers.get('content-type') !== 'image/png') {
+    await response.body?.cancel()
+    return null
+  }
+  let length = 0
+  const chunks: Uint8Array[] = []
+  for await (const chunk of response.body) {
+    length += chunk.byteLength
+    if (length > maxImageBytes) return null
+    chunks.push(chunk)
+  }
+  const data = Buffer.concat(chunks)
+  return isChatPng(data) ? data : null
 }

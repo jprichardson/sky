@@ -75,13 +75,21 @@ The shared chat editor sends text and an optional reference to the specific vers
 The owner’s chat session and tools stay out of the exchange.
 Guest prose is inert text. Embedded links and image markup cannot trigger requests on the owner’s machine.
 
+Ask the agent for a private illustration in Chat, then request edits to its last finished image.
+Each new render starts one [detached job](../../jobs/docs/README.md) in the guest.
+The guest reserves a readable name in `content/agent-images/` under its workstream state and keeps each PNG.
+The conversation records the prompt and reference privately, before starting the worker.
+A repeated message identifier reads the existing result without paying for another render.
+The owner gets a title and status. The host fetches the bounded PNG separately by message identifier from that
+agent’s registered port, so the guest cannot supply a URL or a path on the owner’s computer.
+
 The guest keeps one conversation in `agent-chat.json` beside its project state.
 Its model sees the role, recent messages and the work being discussed.
 Ordinary replies stay in the conversation.
 For a new draft, the guest copies the relevant owner messages verbatim into the brief.
 For a revision it applies the owner's exact feedback to the referenced project and checks the version again.
 The guest records the command before applying it so a retry can reuse the same request ID and decision.
-Chat can only initiate private drafting or supply feedback.
+Chat can initiate private drafting, supply feedback and create private images.
 Only explicit controls can approve, cancel or retry work.
 
 The assignment protocol owns the commitment.

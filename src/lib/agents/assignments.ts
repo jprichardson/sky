@@ -62,6 +62,9 @@ export const AgentTurn = z.strictObject({
   text: AgentMessage.shape.text,
   reply: z.string().trim().min(1).max(6000),
   workId: Id.optional(),
+  image: z
+    .strictObject({ title: z.string().trim().min(1).max(160), status: z.enum(['creating', 'ready', 'failed']) })
+    .optional(),
   question: z.string().max(2400).optional(),
 })
 export type AgentTurn = z.infer<typeof AgentTurn>

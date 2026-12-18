@@ -7,7 +7,7 @@ import { agentKey, selfKey } from '#lib/agents/types.ts'
 import { Id, WorkstreamError } from '#lib/workstreams/types.ts'
 import type { WorkstreamsRoutesOptions } from '../workstreams/mod.ts'
 import { guestAssignments } from './assignments.ts'
-import { agentRequest, chatRequest } from './bridge.ts'
+import { agentRequest, chatRequest, chatImage } from './bridge.ts'
 import { guestChat } from './chat.ts'
 
 export function createAgentRoutes(host: AgentsHost, projects?: WorkstreamsRoutesOptions) {
@@ -59,6 +59,21 @@ export function createAgentRoutes(host: AgentsHost, projects?: WorkstreamsRoutes
     const chat = guestChat(projects)
     const report = input ? await chat.send(agent, input) : await chat.report(agent, cursor.data)
     return c.json(AgentChat.parse(report))
+  })
+  app.get('/:key/chat/:id/image', async (c) => {
+    const { key, id } = c.req.param()
+    if (!AgentMessage.shape.requestId.safeParse(id).success) return c.notFound()
+    const identity = host.identity()
+    if (identity && key !== selfKey) return c.notFound()
+    const bytes =
+      key === selfKey ? identity && projects && (await guestChat(projects).image(id)) : await chatImage(host, key, id)
+    if (!bytes) return c.notFound()
+    return c.body(bytes, 200, {
+      'content-type': 'image/png',
+      'cache-control': 'private, no-cache',
+      'x-content-type-options': 'nosniff',
+      'content-security-policy': "default-src 'none'; sandbox",
+    })
   })
   app.on(['GET', 'POST'], '/:key/assignments', async (c) => {
     c.header('Cache-Control', 'no-store')

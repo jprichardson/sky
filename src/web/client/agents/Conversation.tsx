@@ -16,6 +16,46 @@ interface Props {
   children: ReactNode
 }
 
+function ChatPicture({ agent, turn, onLoad }: { agent: string; turn: AgentChat['turns'][number]; onLoad: () => void }) {
+  const [failed, setFailed] = useState(false)
+  const image = turn.image
+  if (!image) return null
+  if (image.status === 'creating')
+    return (
+      <p role="status">
+        <Loader size={14} /> Creating {image.title}…
+      </p>
+    )
+  if (image.status === 'failed')
+    return (
+      <p role="alert">
+        Couldn’t create “{image.title}”. Check the OpenAI connection and daily limits in Profile, then request a new
+        image.
+      </p>
+    )
+  const url = '/agents/_api/' + encodeURIComponent(agent) + '/chat/' + encodeURIComponent(turn.requestId) + '/image'
+  if (failed)
+    return (
+      <p role="alert">
+        Couldn’t load “{image.title}”. Check that the agent is running.{' '}
+        <Button onClick={() => setFailed(false)}>Try again</Button>
+      </p>
+    )
+  return (
+    <figure className="sky-agent-picture">
+      <a href={url} target="_blank" rel="noopener noreferrer" aria-label={'Open ' + image.title}>
+        <img src={url} alt={image.title} onError={() => setFailed(true)} onLoad={onLoad} />
+      </a>
+      <figcaption>
+        <span>{image.title}</span>
+        <a href={url} download={image.title.replace(/[^a-zA-Z0-9-]+/g, '-') + '.png'}>
+          Download PNG
+        </a>
+      </figcaption>
+    </figure>
+  )
+}
+
 function Question({ text }: { text: string }) {
   return (
     <div className="sky-turn sky-turn-user">
@@ -134,8 +174,8 @@ export function Conversation({ name, chat, visible, disabled, send, earlier, ope
             <div className="sky-agent-chat-start">
               <h2>Chat with {name}</h2>
               <p>
-                Ask a question or describe a draft you need. {name} can keep working after you leave and bring the draft
-                back here for review.
+                Ask a question, request an image or describe a draft you need. {name} can keep working after you leave
+                and bring the draft back here for review.
               </p>
               <p>Only what you send here is shared with {name}.</p>
             </div>
@@ -147,6 +187,16 @@ export function Conversation({ name, chat, visible, disabled, send, earlier, ope
                 {turn.question && <div className="sky-turn sky-body">{turn.question}</div>}
                 <Question text={turn.text} />
                 <div className="sky-turn sky-body">{turn.reply}</div>
+                {turn.image && (
+                  <ChatPicture
+                    agent={chat.agent}
+                    turn={turn}
+                    onLoad={() => {
+                      const el = list.current
+                      if (el && nearEnd.current) el.scrollTop = el.scrollHeight
+                    }}
+                  />
+                )}
                 {turn === latestWork
                   ? children
                   : work &&
