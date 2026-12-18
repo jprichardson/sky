@@ -123,8 +123,26 @@ for (const width of [1440, 393])
           const removeQuery = button('Remove Notebook query ' + question)
           await removeQuery.waitFor()
           await button('Edit search').click()
-          await filtered.locator('summary').click()
+          await filtered.getByRole('button', { name: /^Meetings · series/ }).click()
           await filtered.locator('pre').filter({ hasText: 'bodyContains: "trail signs"' }).waitFor()
+          await capture('Query')
+          assert({
+            given: 'the interpreted query opened under its summary',
+            should: 'keep actions above the code, wrap within the screen and distinguish fields, arguments and strings',
+            actual: await filtered.evaluate((group) => {
+              const code = group.querySelector('pre')!
+              const colors = ['name', 'arg', 'string'].map(
+                (type) => getComputedStyle(code.querySelector('.sky-gql-' + type)!).color,
+              )
+              return [
+                group.querySelector('.skc-query-actions')!.getBoundingClientRect().bottom <=
+                  code.getBoundingClientRect().top,
+                code.scrollWidth <= code.clientWidth + 1 && group.scrollWidth <= group.clientWidth + 1,
+                new Set(colors).size,
+              ]
+            }),
+            expected: [true, true, 3],
+          })
           await button('Add filter').click()
           await button('Close filters').click()
           await removeQuery.click()
@@ -233,6 +251,15 @@ for (const width of [1440, 393])
           await title('Selected sources')
           await page.reload()
           await page.locator('.skc-query-details').getByText('meetings or library', { exact: true }).waitFor()
+          await button('meetings or library').press('Enter')
+          await page.locator('.skc-query-details .sky-gql-string').waitFor()
+          await page.evaluate(() => {
+            Object.defineProperty(navigator, 'clipboard', {
+              value: { writeText: () => Promise.reject(new Error('Clipboard unavailable')) },
+            })
+          })
+          await button('Copy query').click()
+          await page.getByText('Couldn’t copy the query. Select the code below to copy it.').waitFor()
           await page.getByText('4 documents', { exact: true }).first().waitFor()
           assert({
             given: 'a model-suggested union saved directly from the preview',

@@ -319,19 +319,20 @@ export function CollectionEditor({
       {base.rules.map(
         (rule, i) =>
           rule[0] === 'query' && (
-            <div key={i} className="skc-refine">
-              <QueryDetails rule={rule} />
-              {!term && (
-                <button
-                  className="skc-link"
-                  onClick={() => {
-                    drop(i)
-                    update(rule[1])
-                  }}
-                >
-                  Edit search
-                </button>
-              )}
+            <div key={JSON.stringify(rule)} className="skc-refine">
+              <QueryDetails rule={rule}>
+                {!term && (
+                  <button
+                    className="skc-link"
+                    onClick={() => {
+                      drop(i)
+                      update(rule[1])
+                    }}
+                  >
+                    Edit search
+                  </button>
+                )}
+              </QueryDetails>
             </div>
           ),
       )}
@@ -344,8 +345,7 @@ export function CollectionEditor({
         </div>
       ) : inferred ? (
         <div className="skc-refine" aria-label="Notebook query" role="group">
-          <QueryDetails rule={inferred.rule} label={inferred.label} />
-          <div className="skc-query-actions">
+          <QueryDetails rule={inferred.rule} label={inferred.label}>
             <button
               className="skc-link"
               onClick={() => {
@@ -358,7 +358,7 @@ export function CollectionEditor({
             <button className="skc-link" onClick={literal}>
               Search as typed
             </button>
-          </div>
+          </QueryDetails>
         </div>
       ) : query.failed ? (
         <div className="skc-refine">

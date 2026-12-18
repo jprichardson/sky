@@ -319,32 +319,50 @@ button.skc-chip:hover {
 .skc-query-actions {
   margin-left: auto;
 }
+.skc-query-heading,
 .skc-query-actions {
   display: flex;
+  align-items: center;
   flex-wrap: wrap;
   gap: 0 18px;
 }
-.skc-refine .skc-query-details {
+.skc-query-details {
   min-width: 0;
   max-width: 100%;
-  margin: 0;
-  padding: 0;
-  color: var(--sky-text-2);
 }
-.skc-refine .skc-query-details summary {
-  cursor: pointer;
+.skc-editor .skc-query-details,
+.skc-query-details:has([aria-expanded='true']) {
+  width: 100%;
+}
+.skc-query-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 6px 0;
+  border: 0;
+  border-radius: var(--mantine-radius-xs);
+  background: none;
+  color: var(--sky-text-2);
+  text-align: left;
+  font: inherit;
   font-weight: 500;
   font-size: 16px;
-  padding: 6px 0;
+  cursor: pointer;
 }
-.skc-query-details pre {
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  padding: 12px 16px;
-  margin: 6px 0;
-  background: var(--sky-side);
-  border-radius: var(--mantine-radius-md);
-  font-size: 14px;
+.skc-query-toggle:hover,
+.skc-query-toggle[aria-expanded='true'] {
+  color: var(--sky-text);
+}
+.skc-query-toggle:focus-visible {
+  outline: 2px solid var(--sky-action-focus);
+  outline-offset: 3px;
+}
+.skc-query-toggle[aria-expanded='true'] svg {
+  transform: rotate(90deg);
+}
+.skc-query-details .sky-graphql {
+  margin-top: 8px;
 }
 .skc-rows,
 .skc-listing,
