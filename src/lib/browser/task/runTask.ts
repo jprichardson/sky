@@ -123,6 +123,7 @@ export async function runBrowserTask(options: BrowserTaskOptions): Promise<Brows
     const hostTools = typeof options.tools === 'function' ? options.tools(client) : options.tools
     const ending = browserTaskEnding('browser')
     const tools = { ...browserTools, [WAIT_FOR_PERSON_TOOL]: waitForPerson, ...hostTools, ...ending.tools }
+    const toolNames = Object.keys(tools)
 
     const engine = new ChatEngine({
       model: options.model,
@@ -138,7 +139,7 @@ export async function runBrowserTask(options: BrowserTaskOptions): Promise<Brows
         browserTaskInstructions({
           objective: options.objective,
           filesDir: options.filesDir,
-          privateSignIn: privateBrowser,
+          toolNames,
           uploads: options.uploads,
         }),
       ],
@@ -158,7 +159,7 @@ export async function runBrowserTask(options: BrowserTaskOptions): Promise<Brows
       usage: result.usage,
       files,
       server: client.serverInfo ? `${client.serverInfo.name} ${client.serverInfo.version}` : undefined,
-      toolNames: Object.keys(tools),
+      toolNames,
     }
   } finally {
     // The private worker releases the browser while retaining its profile and sign-ins.

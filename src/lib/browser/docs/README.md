@@ -443,6 +443,7 @@ The legacy shared-browser path, retained on other platforms without a configured
    under the rules in `task/prompt.ts`: look before acting, one move at a
    time, the person signs in, a download counts once the file was opened
    and checked.
+   The prompt uses the tools actually exposed for this task, so it only suggests search or screenshots when available.
 6. The model calls `finish_task` with a report and an explicit outcome.
    The engine stops after that step. A handoff that cannot continue or a failed sign-in ends the attempt as blocked.
    A stop or tool limit leaves the task partial. A reply without a confirmed outcome counts as failed.
