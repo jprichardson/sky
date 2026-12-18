@@ -6,7 +6,9 @@ import { atomicWrite, hash, readOptional, withLock } from '#lib/outbox/files.ts'
 import { PlainDateTime } from '#universal/dates/nbdt/mod.ts'
 import { verifyActionArtifact, type ActionAssessment, type ActionVerification } from './actionOutcome.ts'
 import {
+  assessAssignment,
   assessWorkstreamAction,
+  draftAssignment,
   prepareWorkstreamReport,
   proposeWorkstream,
   WorkstreamReportSchema,
@@ -16,6 +18,7 @@ import {
   type WorkstreamReview,
   type ActionAssessor,
 } from './ai.ts'
+import { assignmentContext, assignmentReview, assignmentSources, draftActivity, isAssignment } from './assignment.ts'
 import { applyDecisionEvaluation, evaluateDecision } from './decisionPolicy.ts'
 import type { createReportDelivery, ReportDeliveryGrant } from './delivery.ts'
 import { relationshipProposal } from './relationships.ts'
@@ -65,6 +68,7 @@ export type RunWorkstreamOptions = {
   request?: string
   reportingId?: string
   propose?: WorkstreamProposer
+  draft?: typeof draftAssignment
   report?: WorkstreamReporter
   verifyAction?: ActionAssessor
   prepareCommunication?: PrepareWorkstreamCommunication
@@ -463,17 +467,7 @@ function reportingSource(source: SourceSnapshot, workstream: WorkstreamRecord): 
 
 /** One workstream-aware operation for a person, a context update, or the existing scheduler. */
 export async function runWorkstream(options: RunWorkstreamOptions): Promise<WorkstreamRun> {
-  const {
-    store,
-    id,
-    request,
-    propose = proposeWorkstream,
-    report = prepareWorkstreamReport,
-    verifyAction = assessWorkstreamAction,
-    prepareCommunication,
-    readCommunications,
-    reportDelivery,
-  } = options
+  const { store, id, request, propose = proposeWorkstream, report = prepareWorkstreamReport } = options
   Id.parse(id)
   await store.initialize()
   const trigger = options.trigger ?? 'manual'
@@ -484,6 +478,17 @@ export async function runWorkstream(options: RunWorkstreamOptions): Promise<Work
       let workstream = await store.get(id)
       if (!workstream) throw new WorkstreamError('This project could not be found.', 404)
       const grant = await store.getGrant(id)
+      const assigned = isAssignment(workstream)
+      // The handoff grants local drafting only. No Outbox, delivery or general project tools.
+      const { prepareCommunication, readCommunications, reportDelivery } = assigned ? {} : options
+      const verifyAction = options.verifyAction ?? (assigned ? assessAssignment : assessWorkstreamAction)
+      if (
+        assigned &&
+        (grant.mode === 'off' ||
+          workstream.state !== 'active' ||
+          !workstream.activities.some((a) => a.id === draftActivity && a.state === 'ready' && a.executor === 'sky'))
+      )
+        return nothing(id, now, trigger, 'This assignment has no pending draft.')
       if (!['active', 'proposed'].includes(workstream.state))
         return nothing(id, now, trigger, `Sky is stopped while this project is ${workstream.state}.`)
       if (grant.mode === 'off' && trigger !== 'manual')
@@ -560,7 +565,8 @@ export async function runWorkstream(options: RunWorkstreamOptions): Promise<Work
       const latest = [...runs].sort(
         (a, b) => stamp(b.started).localeCompare(stamp(a.started)) || Number(b.sequence ?? 0) - Number(a.sequence ?? 0),
       )[0]
-      if (trigger !== 'manual' && (recovered || latest?.status === 'interrupted')) {
+      // An interrupted local draft can safely be regenerated. Committed drafts already wait for the owner.
+      if (!assigned && trigger !== 'manual' && (recovered || latest?.status === 'interrupted')) {
         await attention(store, id, now, 'An interrupted attempt needs review before Sky continues.')
         return nothing(id, now, trigger, 'An interrupted attempt needs review before Sky continues.')
       }
@@ -585,11 +591,13 @@ export async function runWorkstream(options: RunWorkstreamOptions): Promise<Work
       const stateFile = path.join(store.stateDir, `${id}.review.json`)
       const saved = await readOptional(stateFile)
       const checkpoint = saved ? CheckpointSchema.parse(JSON.parse(saved)) : null
-      const reporting = options.reportingId
-        ? workstream.reporting.find((policy) => policy.id === options.reportingId)
-        : request
-          ? undefined
-          : workstream.reporting.find((policy) => due(policy.nextDueAt, now))
+      const reporting = assigned
+        ? undefined
+        : options.reportingId
+          ? workstream.reporting.find((policy) => policy.id === options.reportingId)
+          : request
+            ? undefined
+            : workstream.reporting.find((policy) => due(policy.nextDueAt, now))
       if (options.reportingId && !reporting) throw new WorkstreamError('This reporting audience no longer exists.', 404)
       if (
         trigger !== 'manual' &&
@@ -690,47 +698,51 @@ export async function runWorkstream(options: RunWorkstreamOptions): Promise<Work
               : policy,
           )
         } else {
+          if (assigned && !eligibleActivityIds.includes(draftActivity))
+            throw new WorkstreamError('The assigned draft is blocked by a prerequisite.')
           const proposal = WorkstreamReviewSchema.parse(
-            await propose(
-              {
-                now,
-                request: request ?? '',
-                workstream,
-                sources: sources.map((source) => reportingSource(source, workstream)),
-                previousArtifacts,
-                communications,
-                omittedSources: Math.max(0, workstream.sources.length - sources.length),
-                authority: { ...grant, mode: grant.mode === 'off' ? 'assist' : grant.mode },
-                eligibleActivityIds,
-                communicationPreparation: Boolean(prepareCommunication),
-                relatedWork: relatedContext(workstream, records),
-                existingWorkstreams: records
-                  .filter((record) => record.id !== id)
-                  .slice(0, 100)
-                  .map((record) => ({
-                    id: record.id,
-                    title: record.title,
-                    outcome: record.outcome,
-                    parentId: record.parentId,
-                    state: record.state,
-                    relations: record.relations,
-                    activities: record.activities.slice(0, 12).map(({ id, title, outcome, state, result }) => ({
-                      id,
-                      title,
-                      outcome,
-                      state,
-                      result,
-                    })),
-                    omittedActivities: Math.max(0, record.activities.length - 12),
-                  })),
-                previousRun: latest ?? null,
-              },
-              signal,
-            ),
+            assigned
+              ? await assignmentReview(workstream, previousArtifacts[0], options.draft ?? draftAssignment, signal)
+              : await propose(
+                  {
+                    now,
+                    request: request ?? '',
+                    workstream,
+                    sources: sources.map((source) => reportingSource(source, workstream)),
+                    previousArtifacts,
+                    communications,
+                    omittedSources: Math.max(0, workstream.sources.length - sources.length),
+                    authority: { ...grant, mode: grant.mode === 'off' ? 'assist' : grant.mode },
+                    eligibleActivityIds,
+                    communicationPreparation: Boolean(prepareCommunication),
+                    relatedWork: relatedContext(workstream, records),
+                    existingWorkstreams: records
+                      .filter((record) => record.id !== id)
+                      .slice(0, 100)
+                      .map((record) => ({
+                        id: record.id,
+                        title: record.title,
+                        outcome: record.outcome,
+                        parentId: record.parentId,
+                        state: record.state,
+                        relations: record.relations,
+                        activities: record.activities.slice(0, 12).map(({ id, title, outcome, state, result }) => ({
+                          id,
+                          title,
+                          outcome,
+                          state,
+                          result,
+                        })),
+                        omittedActivities: Math.max(0, record.activities.length - 12),
+                      })),
+                    previousRun: latest ?? null,
+                  },
+                  signal,
+                ),
           )
           next = applyReview(workstream, proposal, grant.mode === 'off' ? 'assist' : grant.mode)
           summary =
-            proposal.decisionAssessments?.length || proposal.artifact || proposal.communication
+            !assigned && (proposal.decisionAssessments?.length || proposal.artifact || proposal.communication)
               ? 'Reviewed the current work.'
               : proposal.summary
           for (const assessment of proposal.decisionAssessments ?? []) {
@@ -839,8 +851,11 @@ export async function runWorkstream(options: RunWorkstreamOptions): Promise<Work
             const activity = workstream.activities.find((candidate) => candidate.id === output.activityId)
             const policy = activity ? grant.actionPolicies[activity.id] : undefined
             if (artifact && !policy) summary += `\nPrepared “${artifact.title}” for your review.`
-            if (artifact && activity && policy) {
+            if (artifact && activity && policy && !(assigned && proposal.waitingFor)) {
               let assessment: ActionAssessment
+              const evidence = assigned
+                ? assignmentSources(workstream)
+                : sources.map((source) => reportingSource(source, workstream))
               try {
                 assessment = await verifyAction(
                   {
@@ -849,12 +864,17 @@ export async function runWorkstream(options: RunWorkstreamOptions): Promise<Work
                     successCriteria: policy.successCriteria,
                     requiredSourceIds: policy.requiredSourceIds,
                     artifact: { title: output.title, content },
-                    sources: sources.map((source) => reportingSource(source, workstream)),
+                    sources: evidence,
+                    ...(assigned && assignmentContext(workstream)),
                   },
                   signal,
                 )
               } catch (error) {
                 signal.throwIfAborted()
+                if (assigned)
+                  throw new WorkstreamError(
+                    'The independent draft check failed. Check the Balanced model in the agent’s settings and retry.',
+                  )
                 assessment = {
                   satisfied: false,
                   rationale: 'The independent check could not finish.',
@@ -869,7 +889,7 @@ export async function runWorkstream(options: RunWorkstreamOptions): Promise<Work
                 policy,
                 assessment,
                 content,
-                sources: sources.map((source) => reportingSource(source, workstream)),
+                sources: evidence,
                 runId: run.id,
                 now,
                 policyRevision: grant.revision,
@@ -884,11 +904,20 @@ export async function runWorkstream(options: RunWorkstreamOptions): Promise<Work
                   'The prepared deliverable does not yet meet the agreed success criteria.'
               summary +=
                 actionVerification.outcome === 'accepted'
-                  ? `\nCompleted the agreed deliverable: ${activity.title}.`
+                  ? assigned
+                    ? '\nDraft checked and ready for owner review.'
+                    : `\nCompleted the agreed deliverable: ${activity.title}.`
                   : actionNeedsRevision
                     ? `\nSky will revise the deliverable against the agreed success criteria: ${activity.title}.`
                     : `\nThe deliverable needs review: ${actionVerification.reasons.join(' ')}`
             }
+          }
+          if (assigned && (!artifact || proposal.waitingFor)) {
+            const activity = next.activities.find((a) => a.id === draftActivity)!
+            activity.state = 'waiting'
+            activity.waitingFor =
+              proposal.waitingFor || 'The proposed text matches a previous draft. Please clarify what should change.'
+            delete activity.actionVerification
           }
         }
         signal.throwIfAborted()
@@ -946,24 +975,23 @@ export async function runWorkstream(options: RunWorkstreamOptions): Promise<Work
           if (artifact.activityId) {
             // A failed quality check can be revised with the same inputs. Evidence failures need new context.
             const reviseNow = actionNeedsRevision
+            const completion = !assigned && actionVerification?.outcome === 'accepted' ? actionVerification : undefined
+            const waitingFor =
+              assigned && next.sky.waitingFor
+                ? String(next.sky.waitingFor)
+                : actionVerification?.reasons.join(' ') || 'Owner review of the prepared draft.'
             next.activities = next.activities.map((activity) =>
               activity.id === artifact.activityId
                 ? {
                     ...activity,
                     artifactIds: [...activity.artifactIds, artifact.id],
-                    result:
-                      actionVerification?.outcome === 'accepted'
-                        ? `Completed agreed deliverable: ${artifact.title}. ${actionVerification.rationale}`
-                        : reviseNow
-                          ? `Prepared local draft: ${artifact.title}. Sky will revise it against the agreed success criteria.`
-                          : `Prepared local draft: ${artifact.title}. Review is still needed.`,
-                    state: actionVerification?.outcome === 'accepted' ? 'done' : reviseNow ? 'ready' : 'waiting',
-                    waitingFor:
-                      actionVerification?.outcome === 'accepted'
-                        ? ''
-                        : reviseNow
-                          ? ''
-                          : actionVerification?.reasons.join(' ') || 'Owner review of the prepared draft.',
+                    result: completion
+                      ? `Completed agreed deliverable: ${artifact.title}. ${completion.rationale}`
+                      : reviseNow
+                        ? `Prepared local draft: ${artifact.title}. Sky will revise it against the agreed success criteria.`
+                        : `Prepared local draft: ${artifact.title}. Review is still needed.`,
+                    state: reviseNow ? 'ready' : completion ? 'done' : 'waiting',
+                    waitingFor: completion || reviseNow ? '' : waitingFor,
                     ...(actionVerification ? { actionVerification } : {}),
                   }
                 : activity,

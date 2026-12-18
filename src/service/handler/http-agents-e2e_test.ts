@@ -13,6 +13,9 @@ function fixture() {
   const rows: AgentSummary[] = []
   const agents: AgentsHost = {
     identity: () => undefined,
+    assignmentPort: async () => {
+      throw new Error('No guest in this fixture')
+    },
     async portrait(key) {
       return rows.some((a) => a.key === key) ? Buffer.from(PNG_1X1_BASE64, 'base64') : null
     },
@@ -132,7 +135,7 @@ test(
           await page.title(),
           await notebook.getAttribute('href'),
         ],
-        expected: [true, 'sky · Atlas · Agents', 'http://127.0.0.1:19001/'],
+        expected: [true, 'sky · Chat · Atlas · Agents', 'http://127.0.0.1:19001/'],
       })
       await main.getByRole('button', { name: 'Stop agent' }).click()
       await page.getByRole('dialog').getByRole('button', { name: 'Stop agent' }).click()
@@ -164,7 +167,7 @@ test(
         given: 'back, forward and a narrow direct reload',
         should: 'retain the profile and the correct browser title',
         actual: [back, await page.title(), await main.evaluate((e) => e.scrollWidth <= e.clientWidth), errors],
-        expected: ['sky · New agent', 'sky · Atlas · Agents', true, []],
+        expected: ['sky · New agent', 'sky · Chat · Atlas · Agents', true, []],
       })
       await main.getByRole('button', { name: /All agents/ }).click()
       await page.setViewportSize({ width: 1380, height: 920 })

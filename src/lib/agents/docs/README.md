@@ -33,6 +33,41 @@ On setup and subsequent starts the host supplies those two fields from the regis
 The guest renders its local copy or the agent's initial. It never needs access to the host's registration directory.
 Click the identity to open **About me**. The Sky wordmark still opens **About Sky**.
 
+## Chat and work
+
+Both installations need agent chat support.
+Configure the agent's **Balanced** model in its own notebook, then open the agent in the owner's **Agents** page.
+**Chat** opens a direct conversation with that agent.
+Ask for advice, or ask for a private draft and paste the facts, sources and any deadline into the message.
+**Work** lists the assignments and their status. Open one to inspect its brief, answer a question or review a draft.
+
+The owner initiates each exchange.
+The host checks the saved VM mappings and the recipient's identity before forwarding a message on its loopback port.
+The shared chat editor sends text and an optional reference to the specific version under discussion.
+The owner’s chat session and tools stay out of the exchange.
+Guest prose is inert text. Embedded links and image markup cannot trigger requests on the owner’s machine.
+
+The guest keeps one conversation in `agent-chat.json` beside its project state.
+Its model sees the role, recent messages and the work being discussed.
+Ordinary replies stay in the conversation.
+For a new draft, the guest copies the relevant owner messages verbatim into the brief.
+For a revision it applies the owner's exact feedback to the referenced project and checks the version again.
+The guest records the command before applying it so a retry can reuse the same request ID and decision.
+Chat can only initiate private drafting or supply feedback.
+Only explicit controls can approve, cancel or retry work.
+
+The assignment protocol owns the commitment.
+The guest snapshots its current `me/about.md` and creates a [project](../../../../docs/topics/workstreams/README.md)
+with one assigned activity linked to Today.
+The project stores the grant, progress, draft versions and decisions.
+The first run uses the same lock and effort limits as the scheduled scan, which can resume drafting after a restart.
+Closing the chat leaves accepted work running.
+
+An independent check can return a draft for revision.
+Questions and drafts appear in Chat and Work. Answering a question or requesting changes resumes the same project.
+Approval records the exact draft content hash and closes the project. A later edit needs fresh review.
+Approval never authorizes sending or publication. This runner has no delivery or Outbox tools.
+
 ## Ownership and recovery
 
 The normalized name reserves [three directories](../../../../docs/nbfs.md#agent-directories) under a creation lock.

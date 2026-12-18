@@ -1,0 +1,107 @@
+.sky-assignments {
+  margin: 24px 0 32px;
+}
+.sky-assignment-heading,
+.sky-assignment-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 16px;
+}
+.sky-assignment-heading {
+  margin-bottom: 14px;
+}
+.sky-assignment-row {
+  border: none;
+  border-top: 1px solid var(--sky-border-soft);
+  color: var(--sky-text);
+  font: inherit;
+  background: transparent;
+  width: 100%;
+  text-align: left;
+  cursor: pointer;
+  padding: 18px 0;
+}
+.sky-assignment-row:hover strong {
+  color: var(--sky-accent);
+}
+.sky-assignment-row > span:first-child {
+  min-width: 0;
+}
+.sky-assignment-row small {
+  margin-left: 10px;
+}
+.sky-assignment-row > span:first-child span {
+  display: block;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--sky-text-2);
+  font-size: 16px;
+  margin-top: 4px;
+}
+.sky-assignment-state {
+  flex-shrink: 0;
+  font-weight: 550;
+  color: var(--sky-text-2);
+  font-size: 15px;
+}
+.sky-assignment-state:is([data-state='working'], [data-state='review']) {
+  color: var(--sky-accent);
+}
+.sky-assignment-state:is([data-state='failed'], [data-state='waiting']) {
+  color: var(--mantine-color-orange-7);
+}
+.sky-assignment-state[data-state='approved'] {
+  color: var(--mantine-color-teal-7);
+}
+.sky-assignment-review {
+  border-top: 1px solid var(--sky-border-soft);
+  padding: 20px 0 0;
+}
+.sky-assignments .sky-assignment-review h3 {
+  font-size: 20px;
+  color: var(--sky-text);
+}
+.sky-assignment-review details {
+  margin: 14px 0;
+}
+.sky-assignment-review summary {
+  color: var(--sky-accent);
+  cursor: pointer;
+}
+.sky-assignment-text {
+  white-space: pre-wrap;
+  font-size: 17px;
+  line-height: 1.6;
+  padding: 12px 0;
+  overflow-wrap: anywhere;
+}
+.sky-assignment-draft {
+  padding: 22px 26px 12px;
+  border: 1px solid var(--sky-border-soft);
+  border-radius: var(--sky-card-radius);
+  margin-bottom: 20px;
+}
+.sky-assignments .sky-agent-buttons + p {
+  font-size: 15px;
+  margin-top: 12px;
+}
+.sky-assignment-review .sky-agent-buttons a {
+  color: var(--sky-accent);
+  text-underline-offset: 3px;
+}
+@media (max-width: 620px) {
+  .sky-assignment-draft {
+    padding: 14px 16px 6px;
+  }
+  .sky-assignment-review .sky-assignment-heading,
+  .sky-assignment-row {
+    align-items: flex-start;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .sky-assignment-row > span:first-child {
+    max-width: 100%;
+  }
+}

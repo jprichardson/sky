@@ -123,6 +123,7 @@ export const HistorySchema = z
     actor: z.enum(['human', 'sky']),
     kind: z.string(),
     summary: z.string(),
+    inReplyTo: z.string().optional(),
     activityId: Id.optional(),
     operationId: z.string().optional(),
   })
@@ -176,6 +177,15 @@ export const WorkstreamSchema = z
     created: z.string(),
     updated: z.string(),
     creationOperationId: CreationOperationId.optional(),
+    /** The guest snapshots its role for this assignment. Execution still requires a separate project grant. */
+    assignment: z
+      .object({
+        profile: z.string().max(16_000),
+        requestHash: z.string(),
+        retries: z.number().int().default(0),
+        approvedDigest: z.string().optional(),
+      })
+      .optional(),
     deletion: z.object({ id: Id, at: z.string(), previousRevision: z.string() }).optional(),
     parentId: Id.optional(),
     /** The notebook project this work belongs to, by its folder's name. The folder defines name, outcome and status. */

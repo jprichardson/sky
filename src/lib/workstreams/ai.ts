@@ -1,6 +1,6 @@
 import { generateText, NoObjectGeneratedError, NoOutputGeneratedError, Output } from 'ai'
 import { z } from 'zod'
-import { ASTRA_PROFILE, getProfile, resolveProfile } from '#shared/ai/models.ts'
+import { aiModel, ASTRA_PROFILE, getProfile, resolveProfile } from '#shared/ai/models.ts'
 import { readPromptFile } from '#shared/prompts/load.ts'
 import { renderPromptFile } from '#shared/prompts/mod.ts'
 import { ActionAssessmentSchema, type ActionAssessment } from './actionOutcome.ts'
@@ -92,7 +92,9 @@ export type WorkstreamProposer = (context: WorkstreamAIContext, signal?: AbortSi
 export type WorkstreamReporter = (context: WorkstreamAIContext, signal?: AbortSignal) => Promise<WorkstreamReport>
 export type ActionAssessor = (context: WorkstreamAIContext, signal?: AbortSignal) => Promise<ActionAssessment>
 
-async function instructions(name: 'draft' | 'review' | 'report' | 'verify-action'): Promise<string> {
+type OngoingPrompt = 'review' | 'report' | 'verify-action' | 'assignment' | 'agent-chat'
+
+async function instructions(name: 'draft' | OngoingPrompt): Promise<string> {
   const file = new URL(`./prompts/${name}.prompt.md`, import.meta.url).pathname
   return renderPromptFile(await readPromptFile(file), file, {}).output
 }
@@ -129,16 +131,40 @@ export const prepareWorkstreamReport: WorkstreamReporter = (context, signal) =>
 export const assessWorkstreamAction: ActionAssessor = (context, signal) =>
   generateOngoingWork('verify-action', ActionAssessmentSchema, context, signal)
 
+const AssignmentResult = z.object({
+  summary: z.string().trim().min(1).max(1200),
+  draft: z.string().trim().max(12000),
+  question: z.string().trim().max(1000),
+})
+
+export const draftAssignment = (context: WorkstreamAIContext, signal: AbortSignal) =>
+  generateOngoingWork('assignment', AssignmentResult, context, signal, true)
+
+export const assessAssignment: ActionAssessor = (context, signal) =>
+  generateOngoingWork('verify-action', ActionAssessmentSchema, context, signal, true)
+
+const ChatResponse = z.strictObject({
+  intent: z.enum(['reply', 'assign', 'revise']),
+  reply: z.string().trim().min(1).max(6000),
+  title: z.string().trim().max(160),
+  due: z.string().max(10),
+  sources: z.array(z.number().int().min(1).max(8)).max(8),
+})
+
+export const replyToOwner = (context: WorkstreamAIContext, signal: AbortSignal) =>
+  generateOngoingWork('agent-chat', ChatResponse, context, signal, true)
+
 async function generateOngoingWork<T extends z.ZodType>(
-  purpose: 'review' | 'report' | 'verify-action',
+  purpose: OngoingPrompt,
   validator: T,
   context: WorkstreamAIContext,
   signal = AbortSignal.timeout(60_000),
+  useGuestModel = false,
 ): Promise<z.output<T>> {
   signal.throwIfAborted()
-  const profile = getProfile(ASTRA_PROFILE)
   // Leave room for reasoning as well as the visible result; preserve the user's named profile override.
-  const model = resolveProfile(profile, { maxRetries: 0, maxOutputTokens: 16_000 })
+  const limits = { maxRetries: 0, maxOutputTokens: 16_000 }
+  const model = useGuestModel ? aiModel('balanced', limits) : resolveProfile(getProfile(ASTRA_PROFILE), limits)
   const guidance = await instructions(purpose)
   // The composite review shape needs a structural provider grammar, with all bounds enforced locally.
   const schema = workstreamGenerationSchema(validator)

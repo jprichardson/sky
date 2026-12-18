@@ -466,7 +466,7 @@ export function createHttpApp(options: HttpHandlerOptions): Hono {
     app.route('/meetings/_api', calendar)
   }
 
-  if (options.agents) app.route('/agents/_api', createAgentRoutes(options.agents))
+  if (options.agents) app.route('/agents/_api', createAgentRoutes(options.agents, options.workstreams))
 
   // The automations page's data: the status report. The page itself is /automations, below.
   if (automations) {

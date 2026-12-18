@@ -206,9 +206,11 @@ Expose the web app to the owner through a loopback-only connection.
 Verify the guest can reach only the directories explicitly shared with that agent.
 Keep the owner's services, browser sessions and other agents' directories out of reach.
 
-The host can now [create and start a separate Sky](../../src/lib/agents/docs/README.md) with a press relations brief.
-Use the guest's notebook for the trial.
-The owner still needs to configure dedicated provider access and assign the work inside that Sky.
+The host can [create and start a separate Sky](../../src/lib/agents/docs/README.md) with a press relations brief.
+With dedicated provider access in the guest, the owner can now
+[ask for a private draft in Chat](../../src/lib/agents/docs/README.md#chat-and-work) from the host's Agents page.
+Check that an ordinary question stays in Chat and a request for a draft appears in Work.
+Test missing facts, revisions and review before adding Slack intake or delivery.
 
 Keep the guest's notebook path stable and preserve [project state](../../src/lib/workstreams/storagePaths.ts).
 Sky stores project records, run history and the project automation outside the notebook, keyed by its path.

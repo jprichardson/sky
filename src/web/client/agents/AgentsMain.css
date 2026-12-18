@@ -44,7 +44,30 @@
 .sky-agent-title {
   gap: 20px;
   flex-wrap: wrap;
-  margin: 14px 0 32px;
+  margin: 14px 0 18px;
+}
+.sky-agent-tabs {
+  display: flex;
+  gap: 28px;
+  border-bottom: 1px solid var(--sky-border-soft);
+}
+.sky-agent-tabs button {
+  padding: 10px 2px;
+  background: transparent;
+  border: none;
+  border-bottom: 2px solid transparent;
+  margin-bottom: -1px;
+  color: var(--sky-text-2);
+  font: inherit;
+  cursor: pointer;
+}
+.sky-agent-tabs button:hover,
+.sky-agent-tabs button[aria-pressed='true'] {
+  color: var(--sky-accent);
+}
+.sky-agent-tabs button[aria-pressed='true'] {
+  border-color: currentColor;
+  font-weight: 600;
 }
 .sky-agent-title > div:first-of-type {
   min-width: 0;

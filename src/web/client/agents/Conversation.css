@@ -1,0 +1,116 @@
+.sky-agents:has(.sky-assignments[data-view='Chat']:not([hidden])) {
+  padding-bottom: 18px;
+}
+.sky-agents-inner:has(.sky-assignments[data-view='Chat']:not([hidden])) {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+.sky-agents-inner > .sky-agent-back {
+  align-self: flex-start;
+}
+
+.sky-assignments[data-view='Chat']:not([hidden]),
+.sky-agent-chat:not([hidden]) {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 155px;
+  margin: 0;
+}
+.sky-agent-chat .sky-composer-zone {
+  padding: 12px 3px 3px;
+}
+.sky-agent-messages {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  padding: 26px 12px 20px 3px;
+  overflow-anchor: none;
+  scrollbar-gutter: stable;
+}
+.sky-agent-messages > * {
+  flex-shrink: 0;
+}
+.sky-agent-messages > button {
+  align-self: center;
+}
+.sky-agent-messages .sky-body,
+.sky-agent-messages .sky-bubble-text {
+  white-space: pre-wrap;
+}
+.sky-agent-messages .sky-assignment-review {
+  border: 1px solid var(--sky-border-soft);
+  padding: 18px 22px;
+  border-radius: var(--sky-card-radius);
+}
+.sky-agent-messages .sky-assignment-draft {
+  border: none;
+  border-top: 1px solid var(--sky-border-soft);
+  border-radius: 0;
+  margin: 14px 0 0;
+  padding: 16px 0 0;
+}
+.sky-agent-messages .sky-agent-buttons:empty {
+  display: none;
+}
+.sky-agent-messages .sky-agent-buttons {
+  margin-top: 6px;
+}
+.sky-agent-messages .sky-agent-work-link {
+  background: none;
+  padding: 0;
+  border: none;
+  width: 100%;
+  font: inherit;
+  font-size: 16px;
+  color: var(--sky-accent);
+  text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.sky-agent-messages .sky-agent-work-link:hover {
+  text-decoration: underline;
+}
+.sky-agent-messages h3 .sky-agent-work-link {
+  display: block;
+  font-size: inherit;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.sky-agent-chat-start {
+  margin: auto;
+  text-align: center;
+  max-width: 460px;
+}
+.sky-agent-chat-start p {
+  margin-top: 10px;
+}
+.sky-agent-chat-start p:last-child {
+  font-size: 15px;
+  color: var(--sky-dim);
+}
+@media (max-width: 620px) {
+  .sky-agents:has(.sky-agent-chat:not([hidden])) .sky-agent-title {
+    margin: 0 0 6px;
+    row-gap: 4px;
+  }
+  .sky-agents:has(.sky-agent-chat:not([hidden])) .sky-agent-title .sky-agent-buttons {
+    margin-top: 0;
+  }
+  .sky-agent-messages {
+    padding-inline-end: 3px;
+  }
+  .sky-agent-messages .sky-assignment-review {
+    padding: 14px;
+  }
+  .sky-agent-messages .sky-bubble {
+    max-width: 88%;
+  }
+}
+:root[data-keyboard] .sky-agents:has(.sky-agent-chat:not([hidden])) .sky-agent-title,
+:root[data-keyboard] .sky-agents-inner:has(.sky-agent-chat:not([hidden])) > .sky-agent-back {
+  display: none;
+}

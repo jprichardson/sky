@@ -4,7 +4,9 @@ import type { AgentAction, AgentBrief, AgentsReport, AgentSummary } from '#lib/a
 import { renderStatic } from '../editor/wysiwyg/render.ts'
 import { RenderedHtml } from '../lib/renderedHtml.tsx'
 import { AgentPortrait } from './AgentPortrait.tsx'
+import { Assignments } from './Assignments.tsx'
 import { NewAgent } from './NewAgent.tsx'
+import { request } from './request.ts'
 import './AgentsMain.css'
 
 const labels = {
@@ -32,15 +34,20 @@ function Profile({
   control,
   busy,
   available,
+  navigate,
 }: {
   agent: AgentSummary
   control: (action: AgentAction) => void
   busy: boolean
   available: boolean
+  navigate: (path: string) => void
 }) {
   const [confirm, ask] = useState(false)
   const ready = a.status === 'running' || a.status === 'degraded'
   const url = 'http://127.0.0.1:' + a.port + '/'
+  const params = new URLSearchParams(location.search)
+  const selected = params.get('assignment')
+  const view = selected || params.get('tab') === 'work' ? 'Work' : params.get('tab') === 'profile' ? 'Profile' : 'Chat'
   return (
     <>
       <header className="sky-agent-title">
@@ -54,7 +61,7 @@ function Profile({
         </div>
         <div className="sky-agent-buttons">
           {ready && hostBrowser && (
-            <Button component="a" variant="primary" href={url} target="_blank" rel="noopener noreferrer">
+            <Button component="a" href={url} target="_blank" rel="noopener noreferrer">
               Open notebook ↗
             </Button>
           )}
@@ -74,7 +81,26 @@ function Profile({
           )}
         </div>
       </header>
-      <section className="sky-agent-info" aria-live="polite">
+      <nav className="sky-agent-tabs" aria-label={a.name}>
+        {(['Chat', 'Work', 'Profile'] as const).map((tab) => (
+          <button
+            key={tab}
+            aria-pressed={tab === view}
+            onClick={() => navigate('/agents/' + a.key + (tab === 'Chat' ? '' : '?tab=' + tab.toLowerCase()))}
+          >
+            {tab}
+          </button>
+        ))}
+      </nav>
+      <Assignments
+        agent={a}
+        ready={ready}
+        view={view}
+        selected={selected}
+        navigate={navigate}
+        notebook={hostBrowser ? url : undefined}
+      />
+      <section className="sky-agent-info" aria-live="polite" hidden={ready && view !== 'Profile'}>
         <h2>{ready ? 'Private workspace' : a.message}</h2>
         {ready ? (
           <>
@@ -92,7 +118,7 @@ function Profile({
         )}
         <p>Time zone · {a.timezone}</p>
       </section>
-      <div className="sky-agent-brief">
+      <div className="sky-agent-brief" hidden={view !== 'Profile'}>
         <h2>Starting brief</h2>
         <p>
           Saved to <code>me/about.md</code> at creation.{' '}
@@ -136,14 +162,6 @@ function Profile({
   )
 }
 
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
-  const response = await fetch('/agents/_api' + path, { cache: 'no-store', ...init })
-  const data = await response.json().catch(() => null)
-  if (!response.ok || !data)
-    throw new Error(data?.message || 'Could not reach the agents service. Check your Sky connection and try again.')
-  return data
-}
-
 export function AgentsMain({ page, navigate }: { page: string; navigate: (path: string) => void }) {
   const [report, setReport] = useState<AgentsReport | null>(null)
   const [loadError, setLoadError] = useState('')
@@ -152,9 +170,9 @@ export function AgentsMain({ page, navigate }: { page: string; navigate: (path: 
   const [revision, refresh] = useState(0)
   const agent = report?.agents.find((a) => a.key === page)
   const creating = page === 'new'
-  const title = creating ? 'New agent' : agent ? agent.name + ' · Agents' : 'Agents'
+  const title = creating ? 'New agent' : agent ? '' : 'Agents'
   useEffect(() => {
-    document.title = 'sky · ' + title
+    if (title) document.title = 'sky · ' + title
   }, [title])
   useEffect(() => {
     const controller = new AbortController()
@@ -233,7 +251,7 @@ export function AgentsMain({ page, navigate }: { page: string; navigate: (path: 
               <NewAgent report={report} busy={busy} save={submit} error={actionError} />
             ) : page ? (
               agent ? (
-                <Profile agent={agent} control={submit} busy={busy} available={report.available} />
+                <Profile agent={agent} control={submit} busy={busy} available={report.available} navigate={navigate} />
               ) : (
                 <p>Agent not found. Return to All agents to choose an existing agent.</p>
               )

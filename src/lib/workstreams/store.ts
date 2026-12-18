@@ -724,8 +724,9 @@ export class WorkstreamStore {
     await atomicWrite(file, new Document(run, `${run.summary}\n`).toMarkdown())
   }
 
-  async runs(id: string): Promise<WorkstreamRun[]> {
-    const work = await this.get(id)
+  /** Reports can reuse an inventory record instead of scanning every project again per row. */
+  async runs(id: string | WorkstreamRecord): Promise<WorkstreamRun[]> {
+    const work = typeof id === 'string' ? await this.get(id) : id
     if (!work) return []
     const folder = await workstreamFile(this.contentRoot, path.join(this.contentRoot, path.dirname(work.path), 'runs'))
     let entries
@@ -778,9 +779,12 @@ export class WorkstreamStore {
     if (existing === undefined) await atomicWrite(file, text)
   }
 
-  async readArtifact(id: string, artifactId: string): Promise<{ artifact: Artifact; content: string }> {
+  async readArtifact(
+    id: string | WorkstreamRecord,
+    artifactId: string,
+  ): Promise<{ artifact: Artifact; content: string }> {
     Id.parse(artifactId)
-    const work = await this.get(id)
+    const work = typeof id === 'string' ? await this.get(id) : id
     const artifact = work?.artifacts.find((item) => item.id === artifactId)
     if (!work || !artifact) throw new WorkstreamError('This artifact could not be found.', 404)
     const file = await workstreamFile(

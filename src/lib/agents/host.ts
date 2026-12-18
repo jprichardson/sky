@@ -182,6 +182,14 @@ export function createAgentsHost(config: HostConfig, runtime = { findSmolvm, lif
   }
   return {
     identity,
+    async assignmentPort(key: string) {
+      if (identity()) throw new AgentError('Assignments can only be delegated from the owner’s Sky.')
+      const record = await read(key)
+      if (!record) throw new AgentError('Agent not found. Refresh your list of agents.')
+      const agent = await summary(record, await runtime.findSmolvm())
+      if (agent.status !== 'running' && agent.status !== 'degraded') throw new AgentError(agent.message)
+      return record.port
+    },
     async portrait(key: string) {
       if (key === selfKey) return identity() ? readPortrait(config.DIR_SKY_LOCAL) : null
       if (!(await read(key).catch(() => null))) return null
