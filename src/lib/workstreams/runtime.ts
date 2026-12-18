@@ -1,5 +1,6 @@
 import { slackAuthStatus } from '#commands/all/slack/lib/authStatus.ts'
 import type * as Config from '#config'
+import { collectionSources } from '#lib/agents/collectionSources.ts'
 import { SendPermissions } from '#lib/messaging/permissions.ts'
 import { createOutboxRuntime } from '#lib/outbox/runtime.ts'
 import { KeychainSecretsProvider } from '#lib/secrets/KeychainSecretsProvider.ts'
@@ -27,6 +28,7 @@ export function createWorkstreamsRuntime(config: typeof Config): {
     storage.contentRoot,
     storage.initialize,
   )
+  store.sharedSources = (query, preferred) => collectionSources(config.DIR_BASE, config.DIR_STATE, query, preferred)
   const outbox = createOutboxRuntime(config)
   const communications = createWorkstreamOutbox({ workstreams: store, ...outbox, now: workstreamNow })
   const reportDelivery = createReportDelivery({

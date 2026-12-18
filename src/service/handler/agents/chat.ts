@@ -83,6 +83,7 @@ export function guestChat(projects: WorkstreamsRoutesOptions) {
     if (replyTo && selected?.revision !== replyTo.revision)
       throw new AgentError('The work changed. Check the latest version before replying again.')
     const profile = await work.profile()
+    const sharedDocuments = await store.sharedSources(text)
     const result = await replyToOwner(
       {
         profile,
@@ -101,6 +102,7 @@ export function guestChat(projects: WorkstreamsRoutesOptions) {
           due: selected.due,
           ...(replyTo && { brief: selected.brief, feedback: selected.feedback, draft: selected.draft }),
         },
+        ...(sharedDocuments.length ? { sharedDocuments } : {}),
         message: text,
       },
       AbortSignal.timeout(60_000),

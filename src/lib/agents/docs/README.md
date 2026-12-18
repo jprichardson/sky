@@ -1,6 +1,6 @@
 ---
 created: 2026-12-17
-updated: 2026-12-17
+updated: 2026-12-18
 ---
 
 # Agent setup
@@ -73,6 +73,8 @@ The owner initiates each exchange.
 The host checks the saved VM mappings and the recipient's identity before forwarding a message on its loopback port.
 The shared chat editor sends text and an optional reference to the specific version under discussion.
 The owner’s chat session and tools stay out of the exchange.
+Use [Collections](../../../service/handler/collections/docs/README.md) to share selected documents with an agent.
+Chat and private drafts can use excerpts of those documents and their attached transcripts once they sync.
 Guest prose is inert text. Embedded links and image markup cannot trigger requests on the owner’s machine.
 
 Ask the agent for a private illustration in Chat, then request edits to its last finished image.

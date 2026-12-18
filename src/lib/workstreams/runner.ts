@@ -238,6 +238,7 @@ function fingerprint(
   now: string,
   artifacts: ArtifactSnapshot[],
   communications: Record<string, unknown>[] = [],
+  sharedVersions?: Record<string, string>,
 ): string {
   const { revision: _revision, path: _path, updated: _updated, history: _history, sky, ...work } = workstream
   const related = relatedContext(workstream, peers)
@@ -249,6 +250,7 @@ function fingerprint(
   return hash(
     JSON.stringify({
       work,
+      sharedVersions,
       sources: sources.map(({ id, version }) => ({ id, version })),
       artifacts: artifacts.map(({ id, version }) => ({ id, version })),
       communications: communications
@@ -482,11 +484,10 @@ export async function runWorkstream(options: RunWorkstreamOptions): Promise<Work
       // The handoff grants local drafting only. No Outbox, delivery or general project tools.
       const { prepareCommunication, readCommunications, reportDelivery } = assigned ? {} : options
       const verifyAction = options.verifyAction ?? (assigned ? assessAssignment : assessWorkstreamAction)
+      const draft = assigned ? workstream.activities.find((a) => a.id === draftActivity) : undefined
       if (
         assigned &&
-        (grant.mode === 'off' ||
-          workstream.state !== 'active' ||
-          !workstream.activities.some((a) => a.id === draftActivity && a.state === 'ready' && a.executor === 'sky'))
+        (grant.mode === 'off' || workstream.state !== 'active' || draft?.executor !== 'sky' || draft.state !== 'ready')
       )
         return nothing(id, now, trigger, 'This assignment has no pending draft.')
       if (!['active', 'proposed'].includes(workstream.state))
@@ -570,6 +571,9 @@ export async function runWorkstream(options: RunWorkstreamOptions): Promise<Work
         await attention(store, id, now, 'An interrupted attempt needs review before Sky continues.')
         return nothing(id, now, trigger, 'An interrupted attempt needs review before Sky continues.')
       }
+      const sharedQuery = draft ? [workstream.title, workstream.intent, draft.notes].join(' ') : ''
+      const sharedDocuments = sharedQuery ? await store.sharedSources(sharedQuery) : []
+      const sharedVersions = assigned ? Object.fromEntries(sharedDocuments.map((s) => [s.id, s.version])) : undefined
       const attempted = runs.filter((run) => run.status !== 'nothing')
       const lifetimeLimitReached = grant.maxRunsTotal !== undefined && attempted.length >= grant.maxRunsTotal
       if (
@@ -587,7 +591,16 @@ export async function runWorkstream(options: RunWorkstreamOptions): Promise<Work
       const previousArtifacts = await artifactsFor(store, workstream)
       const communications = readCommunications ? await readCommunications(id) : []
       const records = await store.list()
-      const inputFingerprint = fingerprint(workstream, sources, grant, records, now, previousArtifacts, communications)
+      const inputFingerprint = fingerprint(
+        workstream,
+        sources,
+        grant,
+        records,
+        now,
+        previousArtifacts,
+        communications,
+        sharedVersions,
+      )
       const stateFile = path.join(store.stateDir, `${id}.review.json`)
       const saved = await readOptional(stateFile)
       const checkpoint = saved ? CheckpointSchema.parse(JSON.parse(saved)) : null
@@ -702,7 +715,13 @@ export async function runWorkstream(options: RunWorkstreamOptions): Promise<Work
             throw new WorkstreamError('The assigned draft is blocked by a prerequisite.')
           const proposal = WorkstreamReviewSchema.parse(
             assigned
-              ? await assignmentReview(workstream, previousArtifacts[0], options.draft ?? draftAssignment, signal)
+              ? await assignmentReview(
+                  workstream,
+                  previousArtifacts[0],
+                  options.draft ?? draftAssignment,
+                  signal,
+                  sharedDocuments,
+                )
               : await propose(
                   {
                     now,
@@ -854,7 +873,7 @@ export async function runWorkstream(options: RunWorkstreamOptions): Promise<Work
             if (artifact && activity && policy && !(assigned && proposal.waitingFor)) {
               let assessment: ActionAssessment
               const evidence = assigned
-                ? assignmentSources(workstream)
+                ? [...assignmentSources(workstream), ...sharedDocuments]
                 : sources.map((source) => reportingSource(source, workstream))
               try {
                 assessment = await verifyAction(
@@ -933,6 +952,8 @@ export async function runWorkstream(options: RunWorkstreamOptions): Promise<Work
             'Work or Sky responsibility changed while preparing this result. The obsolete proposal was not applied.',
             409,
           )
+        if (sharedQuery && JSON.stringify(await store.sharedSources(sharedQuery)) !== JSON.stringify(sharedDocuments))
+          throw new WorkstreamError('The shared documents changed. Retry the assignment with the latest evidence.', 409)
         const freshSources = await sourcesFor(store, fresh)
         if (reporting && reportObservedSources) {
           const refreshed = (
@@ -956,8 +977,16 @@ export async function runWorkstream(options: RunWorkstreamOptions): Promise<Work
         const freshArtifacts = await artifactsFor(store, fresh)
         const freshCommunications = readCommunications ? await readCommunications(id) : []
         if (
-          fingerprint(fresh, freshSources, freshGrant, freshRecords, now, freshArtifacts, freshCommunications) !==
-          inputFingerprint
+          fingerprint(
+            fresh,
+            freshSources,
+            freshGrant,
+            freshRecords,
+            now,
+            freshArtifacts,
+            freshCommunications,
+            sharedVersions,
+          ) !== inputFingerprint
         )
           throw new WorkstreamError(
             'Selected context or related work changed while Sky was working. The obsolete proposal was not applied.',
@@ -1135,6 +1164,7 @@ export async function runWorkstream(options: RunWorkstreamOptions): Promise<Work
               now,
               committedArtifacts,
               committedCommunications,
+              sharedVersions,
             ),
             checkedAt: now,
             nextCheckAt: next.sky.nextReviewAt,

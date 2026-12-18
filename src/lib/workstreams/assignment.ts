@@ -1,3 +1,4 @@
+import type { SharedSource } from '#lib/agents/collectionSources.ts'
 import { hash } from '#lib/outbox/files.ts'
 import type { draftAssignment, WorkstreamReview } from './ai.ts'
 import { WorkstreamError, type Workstream } from './types.ts'
@@ -33,6 +34,7 @@ export async function assignmentReview(
   previous: { id: string; content: string; error?: string; truncated: boolean } | undefined,
   generate: typeof draftAssignment,
   signal: AbortSignal,
+  sharedDocuments: SharedSource[] = [],
 ): Promise<WorkstreamReview> {
   const activity = work.activities.find((a) => a.id === draftActivity)!
   if (previous?.error || previous?.truncated)
@@ -40,6 +42,7 @@ export async function assignmentReview(
   const result = await generate(
     {
       ...assignmentContext(work),
+      ...(sharedDocuments.length ? { sharedDocuments } : {}),
       title: work.title,
       brief: work.intent,
       due: work.due,

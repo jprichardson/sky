@@ -793,6 +793,45 @@ test('the agent conversation pages through old messages while the model only rec
   }
 })
 
+test('agent chat, private drafting and the independent check can cite a shared transcript', async () => {
+  const { say, get, store, close, execution } = await fixture()
+  const excerpt = {
+    id: 'shared-0123456789abcdef',
+    version: 'a'.repeat(64),
+    title: 'Library meeting',
+    content: '00:15 ' + answer,
+    truncated: false,
+  }
+  const { model, select } = simulatedModel(
+    conversation[1],
+    { draft: answer, summary: 'Opening confirmed.', question: '' },
+    {
+      satisfied: true,
+      artifactEvidence: [answer],
+      sourceEvidence: [{ sourceId: excerpt.id, quote: answer }],
+      rationale: 'The date matches the transcript.',
+      missingInputs: [],
+      requiresExternalResult: false,
+    },
+  )
+  try {
+    store.sharedSources = async (q) => (q.includes('library') ? [excerpt] : [])
+    delete execution.draft
+    delete execution.verifyAction
+    const sent = AgentChat.parse(await (await say(message(brief))).json())
+    const item = await get(sent.turns[0].workId!)
+    assert({
+      given: 'a shared document matching the owner’s brief',
+      should: 'use the same cited excerpt for the conversation, draft and evidence check',
+      actual: [item.status, model.doGenerateCalls.map((c) => JSON.stringify(c.prompt).includes(excerpt.content))],
+      expected: ['review', [true, true, true]],
+    })
+  } finally {
+    select.mockRestore()
+    await close()
+  }
+})
+
 test('a request for an image renders once and returns only the agent’s private PNG', async () => {
   const { say, history, store, owner, guest, close } = await fixture()
   const png = Buffer.from(

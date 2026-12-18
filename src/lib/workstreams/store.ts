@@ -32,6 +32,10 @@ export type WorkstreamCreationOptions = { operationId?: string; identityTime?: s
 
 /** Files remain authoritative; discovery also handles folders renamed outside Sky. */
 export class WorkstreamStore {
+  sharedSources: (
+    query: string,
+    preferred?: string,
+  ) => Promise<import('#lib/agents/collectionSources.ts').SharedSource[]> = async () => []
   readonly notebookRoot: string
   readonly contentRoot: string
 
