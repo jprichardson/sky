@@ -1,8 +1,9 @@
 import { SendError } from '#lib/messaging/permissions.ts'
-import { messageLink } from '../land/lib/links.ts'
+import { isEnterpriseSlackWorkspace, messageLink } from '../land/lib/links.ts'
 import { slackMessageRowSchema, type SlackRawMessage } from '../read/lib/common.ts'
 import { parseThreadTarget, replyParent, resolveDmTarget } from '../read/lib/targets.ts'
-import type { SlackCredentials } from './connection.ts'
+import { slackConnection } from './agentSlack.ts'
+import { SlackConnectionError, type SlackCredentials } from './connection.ts'
 import { requestSlackApi, SlackApiError } from './slack-api.ts'
 
 export type SlackRoot = {
@@ -78,10 +79,47 @@ export async function recentDmRoots(credentials: SlackCredentials, senderId: str
   return roots(page).map((row) => preview(credentials.workspace, channel, senderId, row))
 }
 
+type ReplyIdentity = { senderId: string; teamId: unknown; enterpriseId: unknown }
+
+// A Grid read can produce a team permalink while the selected connection is the organization.
+// Verify both saved sessions. Never use the link's hostname with the selected account's credentials.
+async function gridSource(
+  credentials: SlackCredentials,
+  { senderId, teamId, enterpriseId }: ReplyIdentity,
+  workspace: string,
+  signal?: AbortSignal,
+) {
+  const org = isEnterpriseSlackWorkspace(credentials.workspace)
+  if (
+    typeof enterpriseId !== 'string' ||
+    !/^E[A-Z0-9]+$/.test(enterpriseId) ||
+    !workspace.startsWith('https://') ||
+    isEnterpriseSlackWorkspace(workspace) === org ||
+    (org ? teamId !== enterpriseId : typeof teamId !== 'string' || !/^T[A-Z0-9]+$/.test(teamId))
+  )
+    throw mismatch()
+  const linked = await slackConnection.credentials(workspace).catch((error) => {
+    if (error instanceof SlackConnectionError && error.issue.reason === 'missing') throw mismatch()
+    throw error
+  })
+  if (linked.workspace !== workspace) throw mismatch()
+  const auth = await requestSlackApi(linked, 'auth.test', {}, signal)
+  if (
+    auth.bot_id ||
+    auth.user_id !== senderId ||
+    auth.enterprise_id !== enterpriseId ||
+    typeof auth.url !== 'string' ||
+    new URL(auth.url).origin !== workspace ||
+    (org ? typeof auth.team_id !== 'string' || !/^T[A-Z0-9]+$/.test(auth.team_id) : auth.team_id !== enterpriseId)
+  )
+    throw mismatch()
+  return linked
+}
+
 /** Resolve a reply permalink to its parent. Never substitute the newest message in the conversation. */
 export async function readSlackReply(
   credentials: SlackCredentials,
-  senderId: string,
+  identity: ReplyIdentity,
   to: string | undefined,
   link: string,
   signal?: AbortSignal,
@@ -89,18 +127,19 @@ export async function readSlackReply(
   const target = parseThreadTarget(link)
   if (!target || !/^[CDG][A-Z0-9]{6,}$/.test(target.channelId))
     throw new SendError('Choose a Slack message link to reply in its thread.')
-  if (target.workspace && target.workspace !== credentials.workspace) {
-    if (
-      !/^T[A-Z0-9]+$/.test(target.workspace) ||
-      (await requestSlackApi(credentials, 'auth.test', {}, signal)).team_id !== target.workspace
-    )
-      throw mismatch()
-  }
+  const { senderId, teamId } = identity
+  let linked: SlackCredentials | undefined
+  if (
+    target.workspace &&
+    target.workspace !== credentials.workspace &&
+    !(target.workspace === teamId && /^T[A-Z0-9]+$/.test(target.workspace))
+  )
+    linked = await gridSource(credentials, identity, target.workspace, signal)
   const { channelId: channel } = target
   const peer = channel.startsWith('D') ? await verifyDm(credentials, channel, to, senderId, signal) : undefined
   if (!peer && to !== undefined && to !== channel) throw mismatch()
-  const read = async (ts: string) => {
-    const page = await requestSlackApi(credentials, 'conversations.replies', { channel, ts, limit: 1 }, signal)
+  const read = async (ts: string, session = credentials) => {
+    const page = await requestSlackApi(session, 'conversations.replies', { channel, ts, limit: 1 }, signal)
     return roots(page).find((row) => row.ts === ts)
   }
   const row = await read(target.ts).catch(async (error) => {
@@ -109,5 +148,10 @@ export async function readSlackReply(
     if (parent) return read(parent)
   })
   if (!row) throw unavailable()
+  if (linked) {
+    const original = await read(row.ts, linked)
+    if (!original || original.user !== row.user || original.bot_id !== row.bot_id || original.text !== row.text)
+      throw mismatch()
+  }
   return { peer, thread: preview(credentials.workspace, channel, senderId, row) }
 }

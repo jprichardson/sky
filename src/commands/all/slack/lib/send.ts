@@ -90,7 +90,16 @@ async function account(credentials: SlackCredentials, signal?: AbortSignal) {
     throw new SendError(
       'The signed-in Slack workspace changed. Check Slack in Settings → Connections. Nothing was sent.',
     )
-  return { provider: 'slack' as const, senderId: auth.user_id, sender, workspace: credentials.workspace }
+  const from = { provider: 'slack' as const, senderId: auth.user_id, sender, workspace: credentials.workspace }
+  const identity = {
+    senderId: from.senderId,
+    teamId: auth.team_id,
+    enterpriseId: typeof auth.url === 'string' ? auth.enterprise_id : undefined,
+  }
+  return {
+    from,
+    readReply: (to: string | undefined, link: string) => readSlackReply(credentials, identity, to, link, signal),
+  }
 }
 
 // Only the live Slack user ID can establish that this is a note to yourself.
@@ -156,12 +165,15 @@ async function person(credentials: SlackCredentials, id: string, signal?: AbortS
 export async function slackReplyOptions(to: string | undefined, link: string | undefined, signal?: AbortSignal) {
   if (to && !userId.test(to) && !dmId.test(to)) throw new SendError('Choose a Slack person or DM.')
   const credentials = await slackConnection.credentials()
-  const { senderId, workspace } = await account(credentials, signal)
+  const {
+    from: { senderId, workspace },
+    readReply,
+  } = await account(credentials, signal)
   if (!link) {
     if (!to) throw new SendError('Choose a Slack conversation or message.')
     return { senderId, workspace, messages: await recentDmRoots(credentials, senderId, to, signal) }
   }
-  const { peer, thread } = await readSlackReply(credentials, senderId, to, link, signal)
+  const { peer, thread } = await readReply(to, link)
   const result = { senderId, workspace, messages: [thread] }
   if (to) return result
   if (peer) {
@@ -197,7 +209,8 @@ export async function reviewSlackMessage(
         workspace: parsed?.kind === 'id' ? parsed.workspace : undefined,
         signal,
       })
-      const target = { ...(await account(credentials, signal)), targetId }
+      const { from, readReply } = await account(credentials, signal)
+      const target = { ...from, targetId }
       await requirePosting(permissions, target)
       const { recipient, participants } = await sharedRecipient(credentials, targetId, target.senderId, signal)
       if (kind !== recipient.kind)
@@ -205,9 +218,7 @@ export async function reviewSlackMessage(
       const { label } = recipient
       if (parsed?.kind === 'name' && normalize(label.slice(1)) !== normalize(parsed.name))
         throw new SlackTargetResolutionError(`This channel is now called ${label}. Review the name and try again.`)
-      const thread = replyTo
-        ? (await readSlackReply(credentials, target.senderId, targetId, replyTo, signal)).thread
-        : undefined
+      const thread = replyTo ? (await readReply(targetId, replyTo)).thread : undefined
       const mentions = await reviewSlackMentions(text, credentials, target, participants, signal)
       return {
         ...target,
@@ -226,13 +237,13 @@ export async function reviewSlackMessage(
         ? await resolveDmTarget(destination, { workspace: parsed.kind === 'id' ? parsed.workspace : undefined, signal })
         : undefined
     const credentials = dm?.credentials ?? (await slackConnection.credentials())
-    const from = await account(credentials, signal)
+    const { from, readReply } = await account(credentials, signal)
     let thread: SlackRoot | undefined
     let targetId: unknown =
       parsed.kind === 'self' ? from.senderId : parsed.kind === 'userId' ? parsed.userId : undefined
     if (dm && dmId.test(dm.channelId)) {
       if (replyTo) {
-        const source = await readSlackReply(credentials, from.senderId, dm.channelId, replyTo, signal)
+        const source = await readReply(dm.channelId, replyTo)
         targetId = source.peer
         thread = source.thread
       } else {
@@ -262,7 +273,7 @@ export async function reviewSlackMessage(
     )
     const review = { ...target, label: profile.name, text, mentions }
     if (!replyTo) return { ...review, dmChannel: dm?.channelId }
-    thread ??= (await readSlackReply(credentials, from.senderId, targetId, replyTo, signal)).thread
+    thread ??= (await readReply(targetId, replyTo)).thread
     return { ...review, thread }
   } catch (error) {
     throw refused(error, destination || 'yourself')
@@ -277,7 +288,8 @@ async function approvedConversation(permissions: SendPermissions | 'draft', revi
   let channel = targetId
   try {
     credentials = await slackConnection.credentials(workspace)
-    if (credentials.workspace !== workspace || (await account(credentials, signal)).senderId !== review.senderId)
+    const { from, readReply } = await account(credentials, signal)
+    if (credentials.workspace !== workspace || from.senderId !== review.senderId)
       throw new SlackTargetResolutionError('The connected Slack account changed. Review the message again.')
     await requirePosting(permissions, review)
     if (channelId.test(targetId)) {
@@ -290,13 +302,7 @@ async function approvedConversation(permissions: SendPermissions | 'draft', revi
         throw new SlackTargetResolutionError('The Slack conversation changed. Review the destination again.')
     }
     if (review.thread) {
-      const { thread: current } = await readSlackReply(
-        credentials,
-        review.senderId,
-        targetId,
-        review.thread.url,
-        signal,
-      )
+      const { thread: current } = await readReply(targetId, review.thread.url)
       if (
         current.channel !== review.thread.channel ||
         current.ts !== review.thread.ts ||
