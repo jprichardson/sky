@@ -1,6 +1,6 @@
 ---
 created: 2026-07-28
-updated: 2026-12-17
+updated: 2026-12-18
 ---
 
 # Notebook time and the notebook filesystem
@@ -186,6 +186,8 @@ reports `49:30` rather than silently rolling over. There's a 365-day safety limi
 walk-back, and a notebook with no started day inside it — empty, or holding only days
 prepared by a task move — has no notebook clock: `fetchNow()` throws, and the web pages
 fall back to the machine's date. It never reads an unstarted file as "now".
+In headless mode, `fetchNow()` and `fetchNowSync()` bypass the day-file walk-back and return calendar time directly
+(`now.normalize()` in `fetchNow.ts`).
 
 ### An outside moment files the same way
 
@@ -312,9 +314,10 @@ layout — the examples show the default:
 | `normalizeToPlainDate(input)` | `PlainDate` from a `PlainDate` or `YYYY-MM-DD` string |
 | `computePreviousRef(path, date)` | A relative day reference |
 
-Paths are relative to `DIR_TIME` (`<notebook>/time`), so every one of these takes an
-optional `timeDir` — which is how the test suite runs against fixtures instead of your real
-notebook.
+Path builders return paths relative to `DIR_TIME` (`<notebook>/time`) and stay pure.
+The disk-I/O helpers (`readDay`, `writeDay`, `fetchNow`, `fetchNowSync`, `dayTimezone`,
+`convertToNotebookTimezone`, and `notebookTimeAt`) take an optional `timeDir` — either as a parameter or in an
+options object — which is how the test suite runs against fixtures instead of your real notebook.
 
 ## Layouts
 

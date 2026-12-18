@@ -1,6 +1,6 @@
 ---
 created: 2026-07-28
-updated: 2026-12-17
+updated: 2026-12-18
 ---
 
 # Overview
@@ -138,7 +138,7 @@ timezones, and the date types — is [its own document](nbfs.md).
 
 ```
 ~/Sky/
-  time/                            # every day, filed by year / month / week / day
+  time/                            # every day, filed by year / week / day
   ai/                              # the assistant's own space: memory/ holds its cross-session notes
   data/                            # tracking data, weather, location history
   decisions/                       # decision records
@@ -249,10 +249,11 @@ notebook without touching your real one.
 | `SKY_INPUT_DIR` | `inputDir` |
 | `SKY_OUTPUT_DIR` | `outputDir` |
 
-The service's settings pages live at `/settings` — appearance, voice, AI, connections,
-notebook. Its
-Advanced section shows this file resolved: every value, and whether it came from the file,
-a default, or one of these variables.
+The service's settings pages live at `/settings` — Appearance, Me (About me, Writing style, Spelling & grammar),
+AI (Models, Speech & audio, Prompts), Connections, Browser automation, Extensions, Notebook (Files & folders,
+Day review & catch-up, Reminders), Advanced, Experimental, and About Sky.
+Its Advanced section shows this file resolved: every value, and whether it came from the file, a default, or one of
+these variables.
 
 ## Where to go next
 

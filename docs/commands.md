@@ -1,12 +1,13 @@
 ---
 created: 2026-07-28
-updated: 2026-12-12
+updated: 2026-12-18
 ---
 
 # Commands
 
-Sky ships 150+ commands. This is the tour — the ones worth knowing, grouped by what you're
-trying to do. For the authoritative list:
+Sky ships 250+ commands.
+This is the tour — the ones worth knowing, grouped by what you're trying to do.
+For the authoritative list:
 
 ```bash
 sky cli:commands              # every command name
@@ -152,8 +153,9 @@ sky tags:rename                                    # rename a tag everywhere
 ```bash
 sky slack:new --from-link <url>  # import a Slack conversation as a message document
 sky slack:unread                 # unread across channels and DMs
-sky slack:follow:new             # track a thread until it resolves
-sky slack:follow:check           # poll tracked threads for new activity
+sky slack:follow:message <link>  # capture and track a Slack thread until it resolves
+sky slack:follow:channel <ch>    # watch a channel and follow every new root message
+sky slack:follow:check           # poll tracked threads and channel watches for new activity
 sky slack:auth                   # check and repair agent-slack credentials
 sky slack:draft:list             # drafts waiting in Slack, most recently edited first
 sky slack:draft:clear            # delete every draft (scheduled sends are kept)

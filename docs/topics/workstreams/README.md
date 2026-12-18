@@ -1,6 +1,6 @@
 ---
 created: 2026-09-04
-updated: 2026-12-14
+updated: 2026-12-18
 ---
 
 # Workstreams — from a loose objective to work that moves forward
@@ -59,9 +59,9 @@ themselves evidence of useful progress.
 
 ## Implementation and responsibilities
 
-The implementation is composed in `src/lib/workstreams/` and
-`src/service/handler/workstreams/`. The React surface lives in
-`src/web/client/workstreams/workstreams*.tsx`, with the existing Sky shell.
+The implementation is composed in `src/lib/workstreams/` and `src/service/handler/workstreams/`.
+The React surface lives in PascalCase components under `src/web/client/workstreams/` (starting at
+`WorkstreamsMain.tsx`), with the existing Sky shell.
 
 Prose and report previews follow the
 [shared HTML selection rule](../../../src/web/docs/README.md#text-selection-and-rendered-html).
@@ -120,13 +120,13 @@ Use `workstreams:list`, `workstreams:create`, `workstreams:draft`,
 Creation alone grants no unattended authority. The main app supplies explicit
 responsibility controls and links to the system automation's pause state.
 
-The browser integration test uses an isolated synthetic notebook and the real
-HTTP routes, store, runner, Today bridge, and Outbox. Run it from `src/` with
-`SKY_BROWSER_TESTS=1 bun test service/handler/http-workstreams-e2e_test.ts service/handler/http-workstreams-agentic-e2e_test.ts`.
-It uses Playwright's installed Chromium by default; `SKY_BROWSER_EXECUTABLE`
-can select another compatible local browser. Normal unit runs skip this test.
-The menu and relationship scenarios are in `http-workstreams-menu-e2e_test.ts`
-and `http-workstreams-relationships-e2e_test.ts`, beside those integration tests.
+The browser integration tests use an isolated synthetic notebook and the real HTTP routes, store, runner, Today
+bridge, and Outbox.
+Run them from `src/` with `SKY_BROWSER_TESTS=1 bun test` against `service/handler/http-workstreams-e2e_test.ts`,
+`service/handler/http-workstreams-canvas-e2e_test.ts`, and `service/handler/http-workstreams-menus-e2e_test.ts`.
+They use Playwright's installed Chromium by default; `SKY_BROWSER_EXECUTABLE` can select another compatible local
+browser.
+Normal unit runs skip these tests.
 
 The current executor prepares Markdown deliverables and presentation/video
 outlines. It records missing recordings or native artifacts as inputs still
@@ -194,9 +194,12 @@ it does not create or promote a record. Promotion remains an explicit choice.
 The canvas can be a starting point as well as a view of existing work. With no
 workstreams, show a compact outcome composer on the blank canvas. Submitting
 the intention starts a short conversation with the Cerebras capture profile;
-creation remains an explicit action. Ongoing reviews, action assessments, and
-reports use the configured Astra profile independently of intake. Timeline also
-shows its week ruler.
+creation remains an explicit action.
+Ongoing reviews, action assessments, and reports use the configured Astra profile (`ASTRA_PROFILE`) independently of
+intake.
+Guest and agent assignment helpers in `src/lib/workstreams/ai.ts` (`draftAssignment`, `assessAssignment`, and
+`replyToOwner`) use the `balanced` model role instead of `ASTRA_PROFILE`.
+Timeline also shows its week ruler.
 An empty filter result offers a way to clear filters. This is an empty state within the full
 interface. View switching, navigation, and access to existing work remain, and
 filters, relationships, and context are available as work is added.

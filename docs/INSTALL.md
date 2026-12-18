@@ -1,6 +1,6 @@
 ---
 created: 2026-07-28
-updated: 2026-12-17
+updated: 2026-12-18
 ---
 
 # Installing Sky
@@ -311,8 +311,8 @@ See [storage roots](nbfs.md#storage-roots) for details.
 On macOS, setup creates the notebook directory skeleton, writes `~/.sky/config.jsonc`, installs the
 launchd service templates to `~/Library/LaunchAgents`, and builds the command manifest.
 
-If `~/.sky/config.jsonc` already exists it asks before overwriting, and preserves your
-`commands.dirs` and `slack.workspace` settings if you say yes.
+If `~/.sky/config.jsonc` already exists it asks before overwriting, and preserves your `commands.dirs`,
+`commands.day.start`, and `slack.workspace` settings if you say yes.
 
 **Verify:**
 

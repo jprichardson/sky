@@ -1,6 +1,6 @@
 ---
 created: 2026-07-28
-updated: 2026-12-12
+updated: 2026-12-18
 ---
 
 # Architecture
@@ -162,6 +162,7 @@ import { Command, CommandResult } from '#commands/mod.ts'
 | `#commands/*` | `commands/*` |
 | `#service/*` | `service/*` |
 | `#test` | `test/mod.ts` |
+| `#test/*` | `test/*` |
 
 ## Toolchain
 
@@ -175,13 +176,14 @@ import { Command, CommandResult } from '#commands/mod.ts'
 All from `src/`:
 
 ```bash
+bun run dev:check        # full gate: fmt check + lint + typecheck + VS Code extension checks
 bun run dev:fmt          # format
 bun run dev:lint         # oxlint + banned-API and task-shape checks
 bun run dev:typecheck    # tsc --noEmit
-bun run dev:test:unit    # unit tests (1900+ across 424 files)
+bun run dev:test:unit    # unit tests (6000+ across 1000+ files)
 ```
 
-**All three of fmt, lint and typecheck are mandatory after changing code.**
+**`bun run dev:check` (fmt check, lint, typecheck, and VS Code extension checks) is mandatory after changing code.**
 
 ## Testing
 
@@ -190,8 +192,9 @@ bun run dev:test:unit    # unit tests (1900+ across 424 files)
 - One file: `bun test path/to/file_test.ts`
 - Everything: `bun run dev:test:unit`
 
-Use `dev:test:unit` rather than a bare `bun test` — the latter picks up editor end-to-end
-suites that need a real VS Code host.
+Use `dev:test:unit` rather than a bare `bun test`.
+A bare `bun test` also picks up `*e2e*` browser and service end-to-end suites in `src/`, which `dev:test:unit` skips.
+VS Code extension tests live separately in `extensions/vscode/` and run with `bun run dev:test:vscode`.
 
 ## Dependencies
 

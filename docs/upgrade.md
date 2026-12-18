@@ -195,15 +195,15 @@ Preserve the recovery directory and any conflicting files until the installation
 
 ## Refreshing CI timing baselines
 
-The `cli` (4 shards) and `web-browser` (8 shards) matrices in `.github/workflows/tests.yml` balance test files using
+The `cli` (2 shards) and `web-browser` (4 shards) matrices in `.github/workflows/tests.yml` balance test files using
 committed timing baselines under `.github/test-timings/`.
 Each shard uploads its measured timings as a workflow artifact.
 After a green run, download those artifacts and merge each suite from `src/` when shard balance drifts.
 
 ```bash
-bun run test/mergeTimings.ts --suite cli --expected-shards 4 \
+bun run test/mergeTimings.ts --suite cli --expected-shards 2 \
   --out ../.github/test-timings/cli.json /path/to/downloaded-artifacts
-bun run test/mergeTimings.ts --suite web-browser --expected-shards 8 \
+bun run test/mergeTimings.ts --suite web-browser --expected-shards 4 \
   --out ../.github/test-timings/web-browser.json /path/to/downloaded-artifacts
 ```
 

@@ -1,6 +1,6 @@
 ---
 created: 2026-08-11
-updated: 2026-12-12
+updated: 2026-12-18
 ---
 
 # Dependencies
@@ -38,7 +38,7 @@ If you never run those commands, you never need the tool.
 | **device-location** | `util:location`, `day:location`, and the location lookup inside `day:start` | [skywrite/DeviceLocation](https://github.com/skywrite/DeviceLocation) |
 | **gui-prompt** | the dialog in `util:desktop:rename` | [skywrite/gui-prompt](https://github.com/skywrite/gui-prompt) |
 | **librsvg** | `google:agent` background art | `brew install librsvg` |
-| A Chromium-family browser | all `google:*` browser automation | Brave, Chrome, Chromium, or Edge in `/Applications` |
+| A Chromium-family browser | `browser:task` and `google:*` browser automation | Brave, Chrome, Chromium, or Edge in `/Applications`, or Playwright's bundled Chromium (`bunx --no-install playwright install chromium` from `src/`; add `--with-deps` on Linux) |
 | VS Code's `code` CLI | the review step of `person:move:bulk` | VS Code → *Shell Command: Install 'code' in PATH* |
 | Editor | the VS Code extension's *Open with Editor* command | [editor.io](https://example.com) |
 
@@ -89,8 +89,7 @@ Listed so a port has a checklist rather than a surprise.
 | `open` | opening attachment folders, OAuth and QR flows |
 | `sips` | converting HEIC/HEIF images to PNG for AI vision |
 | `textutil` | reading `.docx`, `.doc`, `.rtf`, `.odt`, `.pages` in `summary:doc` |
-| `launchctl` | the background service (`services:*`) |
-| `security` | reading Slack tokens from the Keychain |
+| `launchctl` | the background service (`services`) |
 | `qlmanage` | last-resort SVG rasterizer |
 | `ioreg` | idle detection |
 | `ps` | recovering a wedged automation browser |
