@@ -9,7 +9,6 @@ import {
   type ElementHandle,
   type FileChooser,
   type Frame,
-  type Locator,
   type Page,
 } from 'playwright'
 import { z } from 'zod'
@@ -25,7 +24,7 @@ import type { CallOptions, McpToolDefinition, McpToolResult } from '../mcp/clien
 import type { BrowserUploads } from '../task/uploads.ts'
 import { unpackAppleExtension } from './applePasswords.ts'
 import { SignInBroker, type SignInResult } from './broker.ts'
-import { addEditableText, readBlocks } from './editableText.ts'
+import { editableSnapshot, fillEditable } from './editableText.ts'
 import { captureSignInForm } from './form.ts'
 import { NativeApprovalError } from './nativeApproval.ts'
 import { NativeAuthentication, type NativeAuthenticationApproval } from './nativeAuthentication.ts'
@@ -59,7 +58,8 @@ const definitions = {
     schema: z.object({ target, element }).strict(),
   },
   browser_type: {
-    description: 'Fill an ordinary text field. Use sign_in for logins.',
+    description:
+      'Replace the text of an input, textarea or editable text block with plain text. Use sign_in for logins. Set submit only to press Enter afterward.',
     schema: z
       .object({
         target,
@@ -604,20 +604,6 @@ export class PrivateBrowserSession {
     )
   }
 
-  private async ordinaryField(locator: Locator): Promise<boolean> {
-    return locator.evaluate((element) => {
-      if (!(element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement)) return false
-      const info = [
-        element.type,
-        element.name,
-        element.id,
-        element.autocomplete,
-        element.getAttribute('aria-label') ?? '',
-      ].join(' ')
-      return !/password|passcode|one.?time|verification|security.?code|\botp\b/i.test(info)
-    })
-  }
-
   private async signIn(signal?: AbortSignal): Promise<SignInResult> {
     if (await verificationVisible(this.page)) return this.verify(signal)
     if (this.nativeAuth && this.requestedOrigin && secureOrigin(this.page.url()) !== this.requestedOrigin)
@@ -904,10 +890,7 @@ export class PrivateBrowserSession {
           )
         }
         case 'browser_snapshot': {
-          const snapshot = await addEditableText(
-            await this.page.ariaSnapshot({ mode: 'ai', boxes: args.boxes === true }),
-            readBlocks(this.page),
-          )
+          const snapshot = await editableSnapshot(this.page, args.boxes === true)
           const viewport = await this.page.evaluate(() => ({ width: innerWidth, height: innerHeight }))
           return await this.withDownloads(
             `- Page URL: ${this.visibleUrl()}\n- Page Title: ${await this.page.title()}\n- Viewport: ${viewport.width}x${viewport.height}\n\n\`\`\`yaml\n${snapshot}\n\`\`\``,
@@ -932,12 +915,22 @@ export class PrivateBrowserSession {
         case 'browser_click':
           await locator!.click()
           break
-        case 'browser_type':
-          if ((await this.privateEntry()) || !(await this.ordinaryField(locator!)))
-            return result('Use sign_in or ask the person to complete credential fields.', true)
-          await locator!.fill(String(args.text))
-          if (args.submit) await locator!.press('Enter')
+        case 'browser_type': {
+          const kind = (await this.privateEntry())
+            ? 'protected_field'
+            : await fillEditable(locator!, String(args.text), args.submit === true)
+          if (kind !== 'filled') {
+            const message = {
+              protected_field: 'Use sign_in or ask the person to complete credential fields.',
+              not_editable:
+                'The selected control is not editable. Open the editor and choose its text field from a fresh snapshot.',
+              text_not_confirmed:
+                'The editor did not confirm the requested text. Sky did not press Enter. Check the editor before trying again.',
+            }[kind]
+            return { ...result(message, true), structuredContent: { kind } }
+          }
           break
+        }
         case 'browser_select_option':
           await locator!.selectOption(args.values as string[])
           break

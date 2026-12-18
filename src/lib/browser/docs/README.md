@@ -1,6 +1,6 @@
 ---
 created: 2026-09-25
-updated: 2026-12-15
+updated: 2026-12-18
 ---
 
 # Sky's browser
@@ -132,6 +132,13 @@ and a document editor marks each heading, paragraph and table cell as one.
 Before this, a document read as placeholders such as "Heading 2" and its links, with none of the words.
 `signIn/editableText.ts` reads each such block's text through its reference and adds it as a text line under it.
 The legacy shared driver's snapshot is Playwright's own and still lacks those words.
+
+The private worker's `browser_type` replaces plain text in inputs, textareas and editable blocks.
+Playwright can fold a roleless editor into its parent in the full snapshot.
+Read those editors' own references first, then snapshot the page last so sibling references keep working.
+Before typing, the worker checks the referenced element and its editing host for credential fields and read-only state.
+It keeps the same element through the edit and checks the block's visible text before an optional Enter.
+If the editor rejects the change or replaces the block, inspect a fresh snapshot before retrying.
 
 With the official
 extension, a background tab can time out on a click and then leave Chromium's

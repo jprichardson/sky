@@ -542,6 +542,138 @@ test('an unresponsive browser input ends its task page before recovery', { timeo
 const said = (reply: McpToolResult) =>
   reply.content.flatMap((part) => (part.type === 'text' && 'text' in part ? [part.text] : [])).join('\n')
 
+async function typeInto(browser: PrivateBrowserSession, label: string, text: string, submit = false) {
+  const page = said(await browser.callTool('browser_snapshot', {}))
+  const target = page
+    .split('\n')
+    .find((line) => line.includes(`textbox "${label}"`))
+    ?.match(/\[ref=(\w+)\]/)?.[1]
+  if (!target) throw new Error(`Missing synthetic editor reference for ${label}`)
+  return browser.callTool('browser_type', { target, text, submit })
+}
+
+test(
+  'browser_type fills live editor references as plain text and submits only on request',
+  { timeout: 30000 },
+  async () =>
+    fixture(async ({ browser, page }) => {
+      await browser.callTool('browser_navigate', { url: 'https://atlas.example/editor' })
+      await page.setContent(
+        '<div role="textbox" aria-label="Comment" contenteditable="true"><strong>old draft</strong></div>' +
+          '<div role="textbox" aria-label="Note" contenteditable="plaintext-only"></div>' +
+          '<input aria-label="Title"><textarea aria-label="Description"></textarea>' +
+          '<script>document.oninput = e => e.target.dataset.changed = "yes"; document.onkeydown = e => { if (e.key === "Enter") { e.preventDefault(); e.target.dataset.sent = "yes" } }</script>',
+      )
+      const draft = 'Atlas & <em>ideas</em>\nLine two ✓'
+      const written = await typeInto(browser, 'Comment', draft)
+      const note = await typeInto(browser, 'Note', 'Ready', true)
+      const title = await typeInto(browser, 'Title', 'Summary')
+      const description = await typeInto(browser, 'Description', 'More details')
+      const snapshot = said(await browser.callTool('browser_snapshot', {}))
+      assert({
+        given: 'a formatted comment, a plaintext editor and two native fields',
+        should: 'replace text, trigger input, preserve literal markup and only press Enter for the note',
+        actual: [
+          [written, note, title, description].map((reply) => reply.isError),
+          await page.getByLabel('Comment').innerText(),
+          await page.locator('em').count(),
+          await page.locator('[data-changed]').count(),
+          await page
+            .locator('[data-sent]')
+            .evaluateAll((fields) => fields.map((field) => field.getAttribute('aria-label'))),
+          await page.getByLabel('Title').inputValue(),
+          await page.getByLabel('Description').inputValue(),
+          snapshot.includes('Line two ✓'),
+        ],
+        expected: [[false, false, false, false], draft, 0, 4, ['Note'], 'Summary', 'More details', true],
+      })
+    }),
+)
+
+test('browser_type can target an editable div without an explicit textbox role', { timeout: 30000 }, async () =>
+  fixture(async ({ browser, page }) => {
+    await browser.callTool('browser_navigate', { url: 'https://atlas.example/editor' })
+    const editor = '<div contenteditable="true">Previous comment</div>'
+    for (const html of [editor, `<form>${editor}<button type="button">Send</button></form>`]) {
+      await page.setContent(html)
+      const snapshot = said(await browser.callTool('browser_snapshot', { boxes: true }))
+      const table = buildActionTable(snapshot)
+      const target = table.rows.find((row) => row.role === 'textbox')?.ref
+      if (!target) throw new Error('No reference for the comment editor')
+      const reply = await browser.callTool('browser_type', { target, text: 'New comment' })
+      const send = table.rows.find((row) => row.name === 'Send')
+      assert({
+        given: 'a roleless editor on its own or next to another control',
+        should: 'expose the editor itself to both drivers and preserve other references',
+        actual: [
+          reply.isError,
+          await page.locator('div').innerText(),
+          table.rows.filter((row) => row.role === 'textbox').length,
+          send && (await page.getByRef(send.ref).innerText()),
+        ],
+        expected: [false, 'New comment', 1, html === editor ? undefined : 'Send'],
+      })
+    }
+  }),
+)
+
+test('browser_type edits a referenced block without replacing its parent document', { timeout: 30000 }, async () =>
+  fixture(async ({ browser, page }) => {
+    await browser.callTool('browser_navigate', { url: 'https://atlas.example/editor' })
+    await page.setContent(
+      '<div contenteditable><p>Before</p><p role="textbox" aria-label="Paragraph">Old</p><p>After</p></div>' +
+        '<div contenteditable aria-label="Passcode"><p role="textbox" aria-label="Digits">Enter here</p></div>',
+    )
+    const written = await typeInto(browser, 'Paragraph', 'Updated')
+    const refused = await typeInto(browser, 'Digits', '1234')
+    assert({
+      given: 'two paragraph references that inherit editability from their containers',
+      should: 'change only the chosen paragraph and respect a protected parent',
+      actual: [written.isError, refused.structuredContent, await page.locator('p').allTextContents()],
+      expected: [false, { kind: 'protected_field' }, ['Before', 'Updated', 'After', 'Enter here']],
+    })
+  }),
+)
+
+test('browser_type refuses protected fields, read-only blocks and editor rejections', { timeout: 30000 }, async () =>
+  fixture(async ({ browser, page }) => {
+    await browser.callTool('browser_navigate', { url: 'https://atlas.example/editor' })
+    await page.setContent(
+      '<div role="textbox" aria-label="Password" contenteditable="true"></div>' +
+        '<div role="textbox" aria-label="Verification code" contenteditable="true"></div>' +
+        '<div role="textbox" aria-label="Preview" contenteditable="false">Original</div>' +
+        '<div role="textbox" aria-label="Locked" contenteditable="true" aria-readonly="true">Original</div>' +
+        '<div role="textbox" aria-label="Disabled" contenteditable="true" aria-disabled="true">Original</div>' +
+        '<div role="textbox" aria-label="Rejected" contenteditable="true" onbeforeinput="event.preventDefault()">Original</div>' +
+        '<div role="textbox" aria-label="Replaced" contenteditable="true" oninput="this.replaceWith(this.cloneNode(false))">Original</div>' +
+        '<script>document.onkeydown = e => { if (e.key === "Enter") document.title = "Sent" }</script>',
+    )
+    const failures: unknown[] = []
+    for (const label of ['Password', 'Verification code', 'Preview', 'Locked', 'Disabled', 'Rejected', 'Replaced']) {
+      const reply = await typeInto(browser, label, 'Private draft', true)
+      failures.push([reply.isError, reply.structuredContent, said(reply).includes('Private draft')])
+    }
+    assert({
+      given: 'sensitive and read-only controls, and an editor which cancels browser input',
+      should: 'distinguish each cause without echoing the draft, changing text or submitting',
+      actual: [failures, await page.locator('[role=textbox]').allTextContents(), await page.title()],
+      expected: [
+        [
+          'protected_field',
+          'protected_field',
+          'not_editable',
+          'not_editable',
+          'not_editable',
+          'text_not_confirmed',
+          'text_not_confirmed',
+        ].map((kind) => [true, { kind }, false]),
+        ['', '', 'Original', 'Original', 'Original', 'Original', ''],
+        '',
+      ],
+    })
+  }),
+)
+
 test(
   'a scroll moves the panel in the middle of the window, not the header a click left the pointer on',
   { timeout: 30000 },
