@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import * as path from 'node:path'
 import { assert, test } from '#test'
@@ -14,11 +14,14 @@ async function run(calls: Parameters<typeof scriptedBrowserModel>[0], maxSteps =
   const dir = await mkdtemp(path.join(tmpdir(), 'sky-browser-ending-'))
   const actions: string[] = []
   try {
+    const filesDir = path.join(dir, 'files')
+    await mkdir(filesDir)
+    const model = scriptedBrowserModel(calls)
     const result = await runBrowserTask({
       objective: 'Check the Atlas page.',
       taskDir: dir,
-      filesDir: dir,
-      model: scriptedBrowserModel(calls),
+      filesDir,
+      model,
       when: '2025-01-01 09:00',
       maxSteps,
       onNeedsYou: async () => false,
@@ -43,11 +46,51 @@ async function run(calls: Parameters<typeof scriptedBrowserModel>[0], maxSteps =
         },
       },
     })
-    return { ...result, actions }
+    const trace = await readFile(path.join(dir, 'trace.jsonl'), 'utf8')
+    return { ...result, actions, trace, prompt: JSON.stringify(model.model.doStreamCalls[0].prompt) }
   } finally {
     await rm(dir, { recursive: true, force: true })
   }
 }
+
+test('the reasoning driver uses its actual tools and traces results without page or report text', async () => {
+  const task = await run([look, click, done])
+  const entries = task.trace
+    .trim()
+    .split('\n')
+    .map((line) => JSON.parse(line))
+  assert({
+    given: 'a restricted driver, a failed click and an optimistic final report',
+    should: 'only recommend available tools and record the verified outcome outside downloads',
+    actual: [
+      task.prompt.includes('browser_snapshot') && task.prompt.includes('sign_in'),
+      /browser_find|screenshot|browser_wait_for|read_file|save_file/.test(task.prompt),
+      task.files,
+      /Atlas|entries|control is disabled|step-\d/i.test(task.trace),
+      entries.map(({ kind, step, tool, status, reason, driver, outcome }) =>
+        [kind, step, tool, status, reason, driver, outcome].filter(Boolean).join(' '),
+      ),
+      entries.every((entry) => entry.at && (entry.kind !== 'result' || entry.ms >= 0)),
+    ],
+    expected: [
+      true,
+      false,
+      [],
+      false,
+      [
+        'start reasoning',
+        'action 1 browser_snapshot',
+        'result 1 browser_snapshot ok',
+        'action 2 browser_click',
+        'result 2 browser_click failed disabled',
+        'action 3 finish_task',
+        'result 3 finish_task ok',
+        'end partial',
+      ],
+      true,
+    ],
+  })
+})
 
 test('the browser task stops at a structured result and returns its report', async () => {
   for (const [outcome, report] of [
@@ -71,6 +114,16 @@ test('browser handoffs and sign-in failures stop before the model can claim succ
   const waiting = await run([look, { name: 'wait_for_person', input: { message } }, click, done])
   const declined = await run([look, { name: 'sign_in' }, click, done])
   assert({
+    given: 'a handoff message and a declined login',
+    should: 'record only the blocked status and fixed sign-in reason',
+    actual: [
+      waiting.trace.includes(message),
+      waiting.trace.includes('"status":"blocked"'),
+      declined.trace.includes('"reason":"declined"'),
+    ],
+    expected: [false, true, true],
+  })
+  assert({
     given: 'an unanswered handoff or a declined login',
     should: 'return the recovery instruction and skip subsequent actions',
     actual: [
@@ -91,8 +144,15 @@ test('a closing message alone cannot certify a browser task', async () => {
   assert({
     given: 'a confident reply without a structured outcome, at normal exit or after a tool limit',
     should: 'distinguish missing confirmation from interrupted work',
-    actual: [unconfirmed.outcome, limit.outcome, limit.cutShort, repeated.outcome, repeated.cutShort],
-    expected: ['failed', 'partial', 'steps', 'partial', 'repetition'],
+    actual: [
+      unconfirmed.outcome,
+      limit.outcome,
+      limit.cutShort,
+      repeated.outcome,
+      repeated.cutShort,
+      repeated.trace.includes('"cutShort":"repetition"'),
+    ],
+    expected: ['failed', 'partial', 'steps', 'partial', 'repetition', true],
   })
 })
 

@@ -1,4 +1,4 @@
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import * as path from 'node:path'
 import { assert, test } from '#test'
@@ -160,6 +160,17 @@ test('a failed sign-in returns its reason, closes the browser, and never waits f
           return false
         },
         ask: async () => reply({ operation: pick('ask_person'), ...quiet, needs_person: { noul: 0.98 } }),
+      })
+      const trace = await readFile(path.join(root, 'trace.jsonl'), 'utf8')
+      assert({
+        given: reason,
+        should: 'keep the fixed sign-in reason without logging page text, account details or provider messages',
+        actual: [
+          trace.includes('"driver":"jev"'),
+          trace.includes(`"reason":"${reason}"`),
+          /atlas|https?|brokerage|password/i.test(trace),
+        ],
+        expected: [true, true, false],
       })
       assert({
         given: reason,
@@ -676,6 +687,18 @@ test('a browser server that dies mid-move is started again on the same page, onc
       browser: session('first', true),
       launch: async () => session('second', false),
       onNeedsYou: async () => true,
+    })
+    const trace = await readFile(path.join(root, 'trace.jsonl'), 'utf8')
+    const clicks = trace
+      .trim()
+      .split('\n')
+      .map((line) => JSON.parse(line))
+      .filter((entry) => entry.kind === 'result' && entry.tool === 'browser_click')
+    assert({
+      given: 'the trace across two browser connections',
+      should: 'keep both action results without addresses, filenames or raw errors',
+      actual: [clicks.map(({ status }) => status), /atlas|http|\.pdf|server stopped/i.test(trace)],
+      expected: [['failed', 'ok'], false],
     })
     assert({
       given: 'a first server that dies on the click',

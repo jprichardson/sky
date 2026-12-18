@@ -9,11 +9,12 @@ import { DIR_DAY_ATTACHMENTS, DIR_STATE } from '#config'
 import { ExistingBrowserSettingsStore } from '#lib/browser/existing/settings.ts'
 import { askWith } from '#lib/browser/jev/decide.ts'
 import { runEpilogue } from '#lib/browser/jev/epilogue.ts'
-import { runJevTask } from '#lib/browser/jev/runJevTask.ts'
+import { jevBrowserOutcome, runJevTask } from '#lib/browser/jev/runJevTask.ts'
 import { browserTaskHost } from '#lib/browser/task/host.ts'
 import { browserOutcome, type BrowserReport, FINISH_TASK_TOOL } from '#lib/browser/task/outcome.ts'
 import { runBrowserTask, WAIT_FOR_PERSON_TOOL } from '#lib/browser/task/runTask.ts'
 import { createTaskDir, taskFiles } from '#lib/browser/task/taskDir.ts'
+import { BrowserTaskTrace } from '#lib/browser/task/trace.ts'
 import { prepareBrowserUploads } from '#lib/browser/task/uploads.ts'
 import { PasswordManagerSettingsStore } from '#lib/credentials/passwordManagers.ts'
 import type { SecretsProvider } from '#lib/secrets/SecretsProvider.ts'
@@ -254,6 +255,7 @@ export default class BrowserTaskCommand extends Command {
     ) => {
       closeLine()
       const outcome = browserOutcome(result)
+      await trace.end(result)
       const { report, server } = result
       const files = finalFiles(result.files)
       await writeFile(
@@ -316,11 +318,14 @@ export default class BrowserTaskCommand extends Command {
       ...createSaveFileTool({ filesDir: task.filesDir, cwd: process.cwd() }),
     }
 
+    const trace = new BrowserTaskTrace(task.dir, jev ? 'jev' : 'reasoning')
     if (jev) {
-      const language = jevLanguageModel()
+      let language
       let jevResult
       try {
+        language = jevLanguageModel()
         jevResult = await runJevTask({
+          trace,
           objective,
           ask: askWith(decisionModel('default', { secrets: context.secrets })),
           typingModel: language,
@@ -351,12 +356,7 @@ export default class BrowserTaskCommand extends Command {
         })
       // Jev stops making moves. The final page reading or file checks must still verify the task.
       let report = jevResult.report
-      let outcome: BrowserReport['outcome'] =
-        jevResult.outcome === 'done'
-          ? (jevResult.readingOutcome ?? 'partial')
-          : jevResult.outcome === 'blocked'
-            ? 'blocked'
-            : 'partial'
+      let outcome = jevBrowserOutcome(jevResult)
       if (jevResult.files.length > 0 && jevResult.outcome !== 'stopped' && !context.signal?.aborted) {
         output.log('')
         output.log(
@@ -373,7 +373,10 @@ export default class BrowserTaskCommand extends Command {
             files: jevResult.files,
             outcome: jevResult.reason ?? jevResult.outcome,
             when: `${now.date} ${now.time}`,
-            onEvent,
+            onEvent: (event) => {
+              trace.hostEvent(event)
+              onEvent(event)
+            },
             abortSignal: context.signal,
           })
           closeLine()
@@ -409,6 +412,7 @@ export default class BrowserTaskCommand extends Command {
         ? await prepareBrowserUploads(uploadRequest.paths, uploadRequest.origin, task.dir)
         : undefined
       result = await runBrowserTask({
+        trace,
         objective,
         uploads,
         model: aiModelByProfile(driver.profile),

@@ -1,14 +1,13 @@
-import { appendFile } from 'node:fs/promises'
-import * as path from 'node:path'
 import type { ResolvedModel } from '#shared/ai/models.ts'
-import { instantNow } from '#universal/dates/nbdt/mod.ts'
 import { attachBrowserDriver, closeTab, firstUrl } from '../mcp/browserDriver.ts'
 import { type McpClient, McpError } from '../mcp/client.ts'
 import { claimDownloads, type DownloadClaim, splitResult, type ToolCaller } from '../mcp/tools.ts'
 import { launchPrivateBrowser } from '../signIn/launch.ts'
 import { readSignInResult, signInProblem } from '../signIn/outcome.ts'
 import { withNativeSignIn } from '../task/host.ts'
+import type { BrowserReport } from '../task/outcome.ts'
 import { taskFiles } from '../task/taskDir.ts'
+import { type BrowserTaskTrace, withBrowserTrace } from '../task/trace.ts'
 import { type Advice, type AdviceTrigger, advise, type AdviseOptions, type AdviseResult } from './advisor.ts'
 import { type AskJev, decide, type Decision, JevAnswerError, nextBest } from './decide.ts'
 import type { Operation } from './questions.ts'
@@ -106,6 +105,7 @@ export interface JevTaskOptions {
   readPage?: (options: ReadPageOptions) => Promise<ReadPageResult>
   taskDir: string
   filesDir: string
+  trace?: BrowserTaskTrace
   /**
    * The person is needed. `show` brings the task's window to the front; call
    * it only when someone will act there. Resolves true once they are done.
@@ -153,7 +153,26 @@ function needsYouMessage(table: ActionTable, decision: Decision): string {
   return `The page ${page} needs you: sign in, enter any code, pass any check, or make the choice it asks for. Then continue.`
 }
 
+/** File verification can still change the outcome after Jev stops making moves. */
+export function jevBrowserOutcome(result: JevTaskResult): BrowserReport['outcome'] {
+  if (result.signInFailure || result.handoff || result.outcome === 'blocked') return 'blocked'
+  return result.outcome === 'done' ? (result.readingOutcome ?? 'partial') : 'partial'
+}
+
 export async function runJevTask(options: JevTaskOptions): Promise<JevTaskResult> {
+  return withBrowserTrace(
+    options,
+    'jev',
+    (trace) => drive(options, trace),
+    (result) => ({
+      outcome: jevBrowserOutcome(result),
+      stopped: result.outcome === 'stopped',
+      cutShort: result.outcome === 'out_of_steps' ? 'steps' : undefined,
+    }),
+  )
+}
+
+async function drive(options: JevTaskOptions, trace: BrowserTaskTrace): Promise<JevTaskResult> {
   const startUrl = options.startUrl ?? startUrlOf(options.objective)
   if (!startUrl) throw new Error('Say which site to open, with its full address (https://…).')
   const maxSteps = options.maxSteps ?? MAX_STEPS
@@ -163,7 +182,6 @@ export async function runJevTask(options: JevTaskOptions): Promise<JevTaskResult
   const canAdvise = adviserModel !== undefined || options.advise !== undefined
   const canRead = options.readerModel !== undefined || options.readPage !== undefined
 
-  const traceFile = path.join(options.taskDir, 'trace.jsonl')
   let claim: DownloadClaim | undefined
   const launch = async (): Promise<BrowserSession> => {
     if (options.launch) return options.launch()
@@ -181,7 +199,8 @@ export async function runJevTask(options: JevTaskOptions): Promise<JevTaskResult
     claim = { from: driver.downloadsDir, to: options.filesDir }
     return client
   }
-  let browser: BrowserSession = options.browser ?? (await launch())
+  let client = options.browser ?? (await launch())
+  let browser = trace.browser(client)
   /** The server died mid-task: how many times it has been brought back. Once is a hiccup; twice is a wall. */
   let relaunches = 0
   const MAX_RELAUNCHES = 1
@@ -221,12 +240,8 @@ export async function runJevTask(options: JevTaskOptions): Promise<JevTaskResult
     return own ?? `${row.index}|${row.role}|${row.name}|${row.near ?? ''}`
   }
 
-  // The trace survives a killed run: one line per thing that happened.
-  const trace = (record: Record<string, unknown>) =>
-    appendFile(traceFile, `${JSON.stringify({ at: instantNow(), ...record })}\n`).catch(() => undefined)
   const remember = (line: string) => {
     history.push(line)
-    void trace({ kind: 'history', line })
   }
 
   const stopped = (error: unknown): boolean => error instanceof McpError && /stopped|did not answer/.test(error.message)
@@ -248,8 +263,8 @@ export async function runJevTask(options: JevTaskOptions): Promise<JevTaskResult
       relaunches++
       remember(`The browser server stopped during ${name}; started it again${lastUrl ? ` at ${lastUrl}` : ''}.`)
       say(`The browser server stopped; starting it again${lastUrl ? ` at ${lastUrl}` : ''}`)
-      void trace({ kind: 'relaunch', during: name, url: lastUrl })
-      browser = await launch()
+      client = await launch()
+      browser = trace.browser(client)
       if (lastUrl) await browser.callTool('browser_navigate', { url: lastUrl }, { signal: options.abortSignal })
       return { ok: false, text: `The browser server stopped during ${name} and was started again.` }
     }
@@ -353,7 +368,6 @@ export async function runJevTask(options: JevTaskOptions): Promise<JevTaskResult
     usage.adviserOutput += result.usage.output
     usage.adviserMs += result.ms
     const { advice } = result
-    void trace({ kind: 'advice', trigger, ...advice, ms: result.ms, raw: result.raw?.slice(0, 600) })
     if (advice.failed) {
       say(`Adviser: ${advice.reason}`)
       return null // no reading happened: Jev's own judgment stands
@@ -423,7 +437,6 @@ export async function runJevTask(options: JevTaskOptions): Promise<JevTaskResult
         ? `Step ${step}: adviser ${what}${scrollNote(result)}`
         : `Step ${step}: adviser ${what} — failed: ${result.text.slice(0, 200)}`,
     )
-    void trace({ kind: 'step', step, adviser: true, what, ok: result.ok })
     return result
   }
 
@@ -471,7 +484,6 @@ export async function runJevTask(options: JevTaskOptions): Promise<JevTaskResult
         table = buildActionTable(snapshot.text)
       }
       const print = fingerprint(table)
-      void trace({ kind: 'page', step, url: table.url, title: table.title, controls: table.rows.length })
       // A download is progress even when the page looks the same: a page
       // with several forms is downloaded from several times over.
       const progressed = downloads.length > downloadsSeen || scrolled
@@ -541,13 +553,6 @@ export async function runJevTask(options: JevTaskOptions): Promise<JevTaskResult
         ...(decision.note ? { note: decision.note } : {}),
       }
       steps.push(entry)
-      void trace({
-        kind: 'step',
-        ...entry,
-        needsPerson: decision.needsPerson,
-        done: decision.done,
-        risky: decision.risky,
-      })
 
       // Jev wants the person. The adviser, or the person's own earlier answer, may overrule it.
       let asks = decision.operation === 'ask_person' || decision.needsPerson >= PERSON_GATE
@@ -642,12 +647,6 @@ export async function runJevTask(options: JevTaskOptions): Promise<JevTaskResult
             ),
           )
           const signed = login.output.ok ? readSignInResult(login.output.text) : null
-          void trace({
-            kind: 'sign_in',
-            status: signed?.status ?? 'invalid_result',
-            operation: signed?.operation,
-            reason: signed?.reason,
-          })
           if (signed?.status === 'submitted' || signed?.status === 'navigated') {
             remember(
               signed.status === 'submitted'
@@ -676,7 +675,7 @@ export async function runJevTask(options: JevTaskOptions): Promise<JevTaskResult
             ? `Jev: needs you (${Math.round(decision.needsPerson * 100)}%)`
             : `Jev: asks first (risky ${Math.round(decision.risky * 100)}%)`,
         )
-        const continued = await options.onNeedsYou(message, show)
+        const continued = await trace.handoff(() => options.onNeedsYou(message, show))
         if (!continued) {
           outcome = 'stopped'
           handoff = message
@@ -835,8 +834,8 @@ export async function runJevTask(options: JevTaskOptions): Promise<JevTaskResult
     }
   } finally {
     // The private worker releases the browser while retaining its profile and sign-ins.
-    if (outcome === 'done' && !options.browser && !options.privateSignIn) await closeTab(browser as McpClient)
-    await browser.close()
+    if (outcome === 'done' && !options.browser && !options.privateSignIn) await closeTab(browser)
+    await client.close()
   }
 
   const files = await taskFiles(options.filesDir)
@@ -850,10 +849,8 @@ export async function runJevTask(options: JevTaskOptions): Promise<JevTaskResult
       outcome: reason ?? outcome,
       abortSignal: options.abortSignal,
     })
-    void trace({ kind: 'reading', ms: read.ms, chars: read.text.length, failed: read.failed })
     reading = read.failed ? { failed: read.failed } : { text: read.text, outcome: read.outcome }
   } else if (unreadPage !== undefined && files.length === 0) reading = { failed: unreadPage }
-  void trace({ kind: 'end', outcome, reason, files })
   return {
     report: report({ outcome, reason: reason ?? '', steps, history, files, downloads, usage, reading }),
     outcome,
@@ -866,14 +863,14 @@ export async function runJevTask(options: JevTaskOptions): Promise<JevTaskResult
     steps,
     history,
     usage,
-    server: browser.serverInfo ? `${browser.serverInfo.name} ${browser.serverInfo.version}` : undefined,
+    server: client.serverInfo ? `${client.serverInfo.name} ${client.serverInfo.version}` : undefined,
   }
 }
 
 /** What the reasoning model found on the page the task ended on, or why it could not read it. */
 type Reading = { text: string; outcome: ReadPageResult['outcome'] } | { failed: string }
 
-/** The closing words, written by code from the trace; only a reading of the final page is the model's. */
+/** The closing words use the task history and the model's reading of the final page. */
 function report(input: {
   outcome: JevOutcome
   reason: string

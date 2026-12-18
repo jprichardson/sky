@@ -8,6 +8,7 @@ import type { PrivateBrowserClient } from '../signIn/run.ts'
 import { browserTaskEnding, type BrowserReport } from './outcome.ts'
 import { browserTaskInstructions } from './prompt.ts'
 import { taskFiles } from './taskDir.ts'
+import { type BrowserTaskTrace, withBrowserTrace } from './trace.ts'
 import type { BrowserUploads } from './uploads.ts'
 
 // One browser task: Sky's chat engine drives the browser server's tools
@@ -26,6 +27,7 @@ export interface BrowserTaskOptions {
   /** The task's folder; the browser server logs here and files land in files/ */
   taskDir: string
   filesDir: string
+  trace?: BrowserTaskTrace
   /** The model's clock, a notebook datetime: `YYYY-MM-DD HH:MM` */
   when: string
   /** The host's tools beside the browser: read_file, save_file … */
@@ -65,6 +67,10 @@ export interface BrowserTaskResult extends BrowserReport {
 }
 
 export async function runBrowserTask(options: BrowserTaskOptions): Promise<BrowserTaskResult> {
+  return withBrowserTrace(options, 'reasoning', (trace) => drive(options, trace))
+}
+
+async function drive(options: BrowserTaskOptions, trace: BrowserTaskTrace): Promise<BrowserTaskResult> {
   const privateBrowser = !!(options.privateSignIn || options.uploads || options.browser)
   const connection = options.browser
     ? { client: options.browser, driver: undefined }
@@ -84,9 +90,10 @@ export async function runBrowserTask(options: BrowserTaskOptions): Promise<Brows
         }
       : await attachBrowserDriver({ headless: options.headless, root: options.browserRoot })
   const { client, driver } = connection
+  const browser = trace.browser(client)
   // Only the private browser can bring its task window forward; the shared driver's window is the person's to find.
   const show = async () => {
-    await client
+    await browser
       .callTool('sky_show_browser', {}, { signal: options.abortSignal, timeoutMs: 30_000 })
       .catch(() => undefined)
   }
@@ -95,7 +102,7 @@ export async function runBrowserTask(options: BrowserTaskOptions): Promise<Brows
   let handoff: string | undefined
   try {
     const definitions = await client.listTools()
-    const browserTools = browserToolsFrom(client, definitions, {
+    const browserTools = browserToolsFrom(browser, definitions, {
       downloads: driver ? { from: driver.downloadsDir, to: options.filesDir } : undefined,
       allow: privateBrowser ? [...BROWSER_TOOL_NAMES, 'sign_in'] : BROWSER_TOOL_NAMES,
       timeoutMs: privateBrowser ? 300000 : undefined,
@@ -120,7 +127,7 @@ export async function runBrowserTask(options: BrowserTaskOptions): Promise<Brows
           : { continued: false, note: 'The person stopped the task. Report what was done and what remains.' }
       },
     })
-    const hostTools = typeof options.tools === 'function' ? options.tools(client) : options.tools
+    const hostTools = typeof options.tools === 'function' ? options.tools(browser) : options.tools
     const ending = browserTaskEnding('browser')
     const tools = { ...browserTools, [WAIT_FOR_PERSON_TOOL]: waitForPerson, ...hostTools, ...ending.tools }
     const toolNames = Object.keys(tools)
@@ -128,7 +135,10 @@ export async function runBrowserTask(options: BrowserTaskOptions): Promise<Brows
     const engine = new ChatEngine({
       model: options.model,
       approvalHandler: async () => ({ approved: false, reason: 'Browser tasks run without approval rounds.' }),
-      onEvent: options.onEvent,
+      onEvent: (event) => {
+        trace.hostEvent(event)
+        options.onEvent?.(event)
+      },
       maxSteps: options.maxSteps ?? DEFAULT_MAX_STEPS,
     })
     engine.appendUserMessage(options.objective, options.when)
@@ -163,7 +173,7 @@ export async function runBrowserTask(options: BrowserTaskOptions): Promise<Brows
     }
   } finally {
     // The private worker releases the browser while retaining its profile and sign-ins.
-    if (finished && !privateBrowser) await closeTab(client)
+    if (finished && !privateBrowser) await closeTab(browser)
     await client.close()
   }
 }

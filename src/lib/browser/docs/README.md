@@ -453,6 +453,13 @@ Both drivers write the outcome to the task folder's `report.md` and return it to
 Only `completed` counts as success. The command and chat keep the report and available files for
 `partial`, `blocked` and `failed` tasks so a follow-up can check previous changes before retrying.
 
+`task/trace.ts` records both drivers' actions as they run.
+Match an `action` to its `result` by step number, including when calls overlap.
+An action without a result may have taken effect before interruption. Check the page before repeating it.
+The trace contains tool names, timestamps, durations, fixed result categories and the final task outcome.
+It excludes arguments, page content, addresses, filenames, model replies and raw errors.
+The separate report and downloads can contain task content.
+
 ## Where things live
 
 | Path | What |
@@ -462,7 +469,7 @@ Only `completed` counts as success. The command and chat keep the report and ava
 | `~/.sky/browser/tasks/<date>_<HHMM>_<summary>/` | One folder per task |
 | `…/files/` | Downloads and screenshots; the only place `save_file` moves from |
 | `…/report.md` | What Sky did, saved, and could not do |
-| `…/trace.jsonl` | Every step, plan and adviser reply as it happened |
+| `…/trace.jsonl` | Owner-only action and result log for either driver |
 
 ## The Jev driver
 
@@ -522,9 +529,7 @@ accessibility snapshot instead of a page script:
    A check only reads; the finishing turn alone moves files, told what is
    in the task folder at that moment, so a report never contradicts what
    was saved.
-8. `trace.jsonl` in the task folder records every page, step, plan and
-   adviser reply as they happen, so a run killed midway can still be read.
-   When the view goes blank after a move, a download popup that closed
+8. When the view goes blank after a move, a download popup that closed
    being the usual cause, the loop finds the task's tab again or reopens
    its last page before going on, and the adviser may send the task back
    to any address it has been to.

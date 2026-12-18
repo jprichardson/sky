@@ -41,6 +41,14 @@ test('browser:task agrees with the saved report and keeps downloads when work is
     })
     const data = result.data as { dir: string; outcome: string; report: string; files: string[] }
     const saved = await readFile(path.join(data.dir, 'report.md'), 'utf8')
+    const trace = await readFile(path.join(data.dir, 'trace.jsonl'), 'utf8')
+    const end = JSON.parse(trace.trim().split('\n').at(-1)!)
+    assert({
+      given: `a task ending as ${outcome} after driver and file checks`,
+      should: 'flush the final outcome to the trace without the task details',
+      actual: [end.kind, end.outcome, trace.includes('Atlas')],
+      expected: ['end', outcome, false],
+    })
     const files = downloaded ? [path.join(data.dir, 'files', 'Atlas.pdf')] : []
     assert({
       given: `a browser task ending as ${outcome}`,
