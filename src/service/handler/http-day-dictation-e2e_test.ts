@@ -22,6 +22,32 @@ interface AudioFixture {
 }
 type DictationWindow = Window & { entryAudio: AudioFixture }
 
+/**
+ * Appends loopback (`127.0.0.1` / `::1`) twins for UDP host candidates while keeping the originals.
+ * Because `connectPeers` stubs `getUserMedia` without browser microphone permission, Chromium disables
+ * adapter enumeration, binds an any-address UDP socket, and advertises only the default-route host
+ * candidate (masked behind mDNS). On hosts whose default route is a VPN tunnel, self-addressed STUN
+ * packets to that interface are dropped; adding loopback candidates lets the two same-page peers
+ * connect directly over the any-address socket while preserving compatibility when adapters are enumerated.
+ */
+function withLoopbackCandidates(sdp: string): string {
+  return sdp
+    .split('\r\n')
+    .flatMap((line) => {
+      const match = line.match(/^(a=candidate:)(\S+)( \d+ udp \d+ )(\S+)( \d+ typ host(?:\s.*)?)$/i)
+      if (!match) return [line]
+      const [, prefix, foundation, middle, address, suffix] = match
+      const base = foundation!.slice(0, 29)
+      const extra: string[] = []
+      if (address !== '127.0.0.1' && !address!.includes(':'))
+        extra.push(`${prefix}${base}lo4${middle}127.0.0.1${suffix}`)
+      if (address !== '::1' && (address!.includes(':') || address!.endsWith('.local')))
+        extra.push(`${prefix}${base}lo6${middle}::1${suffix}`)
+      return [line, ...extra]
+    })
+    .join('\r\n')
+}
+
 /** The second peer plays OpenAI locally. The app still negotiates SDP, sends its track and commits over SCTP. */
 async function connectPeers(page: Page) {
   await page.addInitScript(() => {
@@ -76,8 +102,8 @@ async function connectPeers(page: Page) {
           }
         })
       return peer.localDescription!.sdp
-    }, route.request().postData()!)
-    await route.fulfill({ status: 201, contentType: 'application/sdp', body: answer })
+    }, withLoopbackCandidates(route.request().postData()!))
+    await route.fulfill({ status: 201, contentType: 'application/sdp', body: withLoopbackCandidates(answer) })
   })
 }
 
