@@ -2,6 +2,7 @@ import { Hono } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
 import { AgentChat, AgentMessage, AssignmentCommand, AssignmentReport } from '#lib/agents/assignments.ts'
 import { AgentError, agentBrief, type AgentsHost } from '#lib/agents/host.ts'
+import { Access } from '#lib/agents/inference/manager.ts'
 import { agentKey, selfKey } from '#lib/agents/types.ts'
 import { Id, WorkstreamError } from '#lib/workstreams/types.ts'
 import type { WorkstreamsRoutesOptions } from '../workstreams/mod.ts'
@@ -23,6 +24,15 @@ export function createAgentRoutes(host: AgentsHost, projects?: WorkstreamsRoutes
     return c.json({ message: 'Could not access the agent files. Check the local Sky directories and try again.' }, 500)
   })
   app.get('/', async (c) => c.json(await host.list(), 200, { 'Cache-Control': 'no-store' }))
+  app.on(['GET', 'POST'], '/:key/inference', async (c) => {
+    if (host.identity() || !host.inference) return c.notFound()
+    const key = c.req.param('key')
+    c.header('Cache-Control', 'no-store')
+    if (c.req.method === 'GET') return c.json(await host.inference.settings(key))
+    const grant = Access.safeParse(await c.req.json().catch(() => null))
+    if (!grant.success) return c.json({ message: 'Choose daily limits of 1–10,000 requests and 0–100 images.' }, 400)
+    return c.json(await host.inference.settings(key, grant.data))
+  })
   app.on(['GET', 'POST'], '/:key/chat', async (c) => {
     c.header('Cache-Control', 'no-store')
     const key = c.req.param('key')

@@ -297,3 +297,36 @@ test(
     }
   },
 )
+
+test('Only the owner can change shared model access for an agent', async () => {
+  const { agents } = fixture()
+  const grant = { enabled: true, dailyRequests: 12, dailyImages: 1 }
+  const route = 'http://localhost/agents/_api/atlas/inference'
+  const seen: unknown[] = []
+  agents.inference = {
+    start: () => () => {},
+    async settings(key, update) {
+      if (update) seen.push({ key, ...update })
+      return { ...grant, connected: true, usage: { day: '2026-01-01', requests: 0, images: 0, models: {} } }
+    },
+  }
+  const app = createTestHttpApp(['/sample/time'], { agents })
+  const send = (body: unknown, origin = 'http://localhost') =>
+    app.request(route, {
+      method: 'POST',
+      headers: { origin, 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+    })
+  const foreign = await send(grant, 'https://example.org')
+  const extra = await send({ ...grant, url: 'https://example.org' })
+  const outOfRange = await send({ ...grant, dailyImages: -1 })
+  const owner = await send(grant)
+  agents.identity = () => ({ name: 'Atlas', role: 'Editor', key: '_self' })
+  const guest = await send(grant)
+  assert({
+    given: 'cross-origin, destination override, invalid limit, owner and nested agent attempts',
+    should: 'accept only the explicit local grant',
+    actual: [foreign.status, extra.status, outOfRange.status, owner.status, guest.status, seen],
+    expected: [403, 400, 400, 200, 404, [{ key: 'atlas', ...grant }]],
+  })
+})

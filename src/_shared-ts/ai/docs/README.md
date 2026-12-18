@@ -1,6 +1,6 @@
 ---
 created: 2026-09-01
-updated: 2026-12-16
+updated: 2026-12-17
 ---
 
 # Model registry — roles, profiles, providers
@@ -26,6 +26,10 @@ New chats can start with a per-call effort override on top of the Chat preset
 ([chat defaults](../../../service/handler/chat/docs/README.md#text-chat-and-thread-controls)).
 The registry reads assignments and presets fresh for each resolution,
 so the service needs no restart. Existing profile names remain valid.
+
+[Shared model access for agents](../../lib/agents/docs/README.md#sharing-model-access) replaces only the final
+provider transport inside a managed VM. Keep token counting, caching and stream handling above that transport.
+A new provider operation also needs a host-side permission check before a shared credential can sign it.
 
 The summary commands use `taskProfile` to resolve `ai.taskAssignments` for each run.
 An absent entry follows the shipped role (Reasoning for daily and meeting summaries, Frontier for weekly).

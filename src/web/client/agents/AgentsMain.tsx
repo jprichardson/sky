@@ -7,6 +7,7 @@ import { AgentPortrait } from './AgentPortrait.tsx'
 import { Assignments } from './Assignments.tsx'
 import { NewAgent } from './NewAgent.tsx'
 import { request } from './request.ts'
+import { SharedModels } from './SharedModels.tsx'
 import './AgentsMain.css'
 
 const labels = {
@@ -118,6 +119,7 @@ function Profile({
         )}
         <p>Time zone · {a.timezone}</p>
       </section>
+      {view === 'Profile' && <SharedModels key={a.key} agent={a} />}
       <div className="sky-agent-brief" hidden={view !== 'Profile'}>
         <h2>Starting brief</h2>
         <p>

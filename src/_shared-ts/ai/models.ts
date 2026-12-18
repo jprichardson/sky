@@ -167,7 +167,8 @@ const PROVIDER_OPTIONS_KEY: Record<Provider, string> = {
   subq: 'openai',
 }
 
-const modelFetch = createModelFetch()
+// Ollama and LM Studio belong to this installation, even in a guest with access to shared cloud models.
+const modelFetch = createModelFetch({ local: true })
 const ollama = createOllama({ fetch: modelFetch })
 let _lmStudioProvider: { baseUrl: string; provider: ReturnType<typeof createOpenAI> } | null = null
 

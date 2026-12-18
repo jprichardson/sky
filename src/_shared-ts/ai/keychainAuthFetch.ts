@@ -1,5 +1,6 @@
 import type { SecretsProvider } from '#lib/secrets/SecretsProvider.ts'
 import { env } from '#shared/sys/mod.ts'
+import { modelTransport, sharingModels } from './sharedInference.ts'
 
 /** Where a provider's key lives in the keychain: `sky secrets:set <category> <name>`. */
 export interface KeychainSecret {
@@ -47,6 +48,7 @@ export async function hasKey(
   secret: KeychainSecret,
   lookup: EnvLookup = env.get,
 ): Promise<boolean> {
+  if (secret.name === 'main' && sharingModels(secret.category)) return true
   if (secret.env && lookup(secret.env)) return true
   return (await secrets.list(secret.category)).some((entry) => entry.name === secret.name)
 }
@@ -101,12 +103,13 @@ export function keychainAuthFetch(
   secrets: SecretsProvider,
   secret: KeychainSecret,
   missing: string,
-  base: typeof fetch = fetch,
+  base?: typeof fetch,
 ): typeof fetch {
   let held: { key: string; change: number } | undefined
   return (async (input: RequestInfo | URL, init?: RequestInit) => {
     const signal = init?.signal === undefined && input instanceof Request ? input.signal : init?.signal
     signal?.throwIfAborted()
+    if (secret.name === 'main' && sharingModels(secret.category)) return (base ?? modelTransport())(input, init)
     const change = changes.get(slotOf(secret)) ?? 0
     if (held?.change !== change)
       held = { key: await waitForKey(() => readKey(secrets, secret, missing), signal), change }
@@ -114,6 +117,6 @@ export function keychainAuthFetch(
     const headers = new Headers(init?.headers)
     if (secret.header) headers.set(secret.header, held.key)
     else headers.set('authorization', `Bearer ${held.key}`)
-    return base(input, { ...init, headers })
+    return (base ?? fetch)(input, { ...init, headers })
   }) as typeof fetch
 }

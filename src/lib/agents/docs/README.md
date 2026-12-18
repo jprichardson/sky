@@ -16,6 +16,34 @@ Subsequent edits in the guest's **Settings → About me** belong to that Sky.
 The brief describes the role and success criteria. It grants no credentials and enforces no action policy.
 Configure dedicated accounts inside the guest before trying the [press release workflow](../../../../docs/todo/roles-and-agents.md#first-trial-in-smolvm).
 
+## Sharing model access
+
+In **Agents → Profile → Shared models**, turn on **Use my connections** for an individual agent.
+Both Sky installations need this feature.
+The agent chooses its own presets and constructs its own requests.
+The default Balanced role needs Anthropic and chat images need OpenAI on the owner’s Sky.
+Keep the owner’s service running while the agent uses shared models.
+
+The host initiates a private channel through SmolVM after checking the machine and its folder and port mappings.
+A small process running as the guest’s Sky user serves `~/.sky/inference.sock` inside Linux.
+This works with existing machines without adding a mount or opening a host port.
+The guest SDKs keep their native request formats, streaming, token counting and cache behavior.
+The provider key stays on the host. The relay has no interface to the owner’s notebook, tools or chat.
+
+Treat the VM as an untrusted caller, even when its agent prompt says to stay within a role.
+The host allows specific model operations for Sky’s built-in Anthropic, OpenAI, Gemini, Cerebras, SubQ and Jev models.
+It also accepts OpenAI image creation and edits, and transcription with inline files.
+It rejects arbitrary destinations, redirects, saved response references, hosted file retrieval and server tools.
+Live voice and account management require separate access.
+The host sees the request and response in transit, and forwards the request to the chosen provider.
+
+Sharing starts off. Each enabled agent has daily request and image limits that reset on the host’s calendar day.
+These count attempts, including token checks, cache refreshes and retries. Costs vary by model and request size.
+The host keeps the settings and current day’s per-model counts in `inference.json` and `inference-usage.json`
+beside the registration. Disabling sharing closes the channel and cancels active calls.
+Separate guest keys and any existing SmolVM credential bindings have independent permissions and billing.
+Remove those separately when the guest no longer needs them.
+
 ## Agent mode
 
 The optional `agent` object in the installation's `~/.sky/config.jsonc` identifies the notebook in the sidebar and

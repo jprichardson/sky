@@ -1,6 +1,6 @@
 import OpenAI, { toFile } from 'openai'
 import sharp from 'sharp'
-import { openaiKey } from '#shared/ai/llm/openaiProvider.ts'
+import { openaiMediaOptions } from '#shared/ai/llm/openaiProvider.ts'
 import { runImageStage } from './failure.ts'
 import { finishImageEdit } from './finish.ts'
 import type { ImageReviewSummary } from './finish.ts'
@@ -75,7 +75,7 @@ export async function renderImages(
   })
   if (problem) throw new Error(problem)
   if (request.markup) await validateImageMarkup(request.markup, request.refs[0]!)
-  const api = client ?? new OpenAI({ apiKey: await openaiKey() })
+  const api = client ?? new OpenAI(await openaiMediaOptions())
   let refs = [...request.refs]
   let prompt = request.prompt
   let background = request.background

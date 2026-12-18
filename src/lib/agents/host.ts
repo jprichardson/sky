@@ -8,6 +8,7 @@ import { readSystemTimezone } from '#lib/sys/systemTimezone.ts'
 import { agentIdentity, readSkyConfigFile } from '#shared/config/loader.ts'
 import { AGENTS_FOLDER } from '#shared/config/roots.ts'
 import { PlainDate } from '#universal/dates/nbdt/mod.ts'
+import type { AgentInference } from './inference/manager.ts'
 import { portraitVersion, readPortrait } from './portrait.ts'
 import {
   checkFolder,
@@ -140,8 +141,10 @@ export function createAgentsHost(config: HostConfig, runtime = { findSmolvm, lif
   async function summary(record: RecordData, binary: string | null): Promise<AgentSummary> {
     const roots = config.agentRoots(record.key)
     const version = portraitVersion(roots.DIR_SKY_LOCAL)
+    let hasCredentialBindings = false
     const result = (status: AgentSummary['status'], message: string) => ({
       ...record,
+      ...(hasCredentialBindings && { hasCredentialBindings }),
       portraitVersion: version,
       status,
       message,
@@ -157,6 +160,7 @@ export function createAgentsHost(config: HostConfig, runtime = { findSmolvm, lif
       .machine(binary, roots)
       .inspect()
       .catch(() => null)
+    hasCredentialBindings = !!vm?.credentials?.length
     if (vm?.state === 'running') {
       try {
         checkMachine(vm, record.port, await mountPaths(roots))
@@ -258,4 +262,4 @@ export function createAgentsHost(config: HostConfig, runtime = { findSmolvm, lif
     },
   }
 }
-export type AgentsHost = ReturnType<typeof createAgentsHost>
+export type AgentsHost = ReturnType<typeof createAgentsHost> & { inference?: AgentInference }

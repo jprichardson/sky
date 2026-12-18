@@ -81,6 +81,7 @@ export function createArgs(port: number, [notebook, data]: string[]) {
 }
 
 export interface MachineInfo {
+  credentials?: unknown[]
   name: string
   state: string
   port_mappings: { host: number; guest: number }[]

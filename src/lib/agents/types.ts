@@ -31,6 +31,7 @@ export const pressRelations: AgentBrief = {
 
 export type AgentAction = 'start' | 'stop'
 export interface AgentSummary extends AgentBrief {
+  hasCredentialBindings?: boolean
   key: string
   portraitVersion?: number
   timezone: string

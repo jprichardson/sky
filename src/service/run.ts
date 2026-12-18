@@ -5,7 +5,8 @@ import { sweepTotals, syncGmailFollowAccounts } from '#commands/all/google/email
 import { slackConnection } from '#commands/all/slack/lib/agentSlack.ts'
 import CommandContext from '#commands/lib/core/CommandContext.ts'
 import CommandService from '#commands/lib/core/CommandService.ts'
-import { createAgentsHost } from '#lib/agents/host.ts'
+import { createAgentsHost, type AgentsHost } from '#lib/agents/host.ts'
+import { createAgentInference } from '#lib/agents/inference/manager.ts'
 import { automationPassInput, createAutomationProcess } from '#lib/automations/process.ts'
 import type { BeeperNotice } from '#lib/beeper/mod.ts'
 import { runAutoClosePass, runAutoRefreshPass, type RecoveryAttempt } from '#lib/dayRecovery/mod.ts'
@@ -186,6 +187,9 @@ const needsResponse = createServiceNeedsResponseHost({
   ownerAddresses,
   lastLeft: dayReview.lastLeft,
 })
+const agents: AgentsHost = createAgentsHost(config)
+const inference = createAgentInference(agents, config, () => hold('agent model request'))
+agents.inference = inference
 const server = createServer({
   upgrading,
   port: config.PORT_SERVER as number,
@@ -223,7 +227,7 @@ const server = createServer({
   })(),
   clock: createClockHost(config, env.toObject()),
   meetings: createMeetingsHost(config, () => server.markdownStore, store),
-  agents: createAgentsHost(config),
+  agents,
   automations: createAutomationsHost(config, env.toObject()),
   outbox: createOutboxHost(config, env.toObject()),
   extensions: createExtensionsHost(config, env.toObject(), () => reload.request('extensions reloaded')),
@@ -303,6 +307,7 @@ export default async function run() {
 
     const startStarted = performance.now()
     await server.start()
+    inference.start()
     await confirmService()
     startScheduler(currentInstallation(), (error) =>
       logServer.warn('Automatic update deferred. {message}', { message: String(error) }),
