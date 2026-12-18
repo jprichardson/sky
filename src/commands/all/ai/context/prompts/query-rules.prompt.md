@@ -2,7 +2,7 @@
 name: query-rules
 schema: 0.2.0
 created: 2026-10-05
-updated: 2026-12-17
+updated: 2026-12-18
 description: The notebook query-writing rules shared by the chat's query writer, its evolve step, and the research agent — filters by entity, tags, past chats, text search ordering, and time
 ---
 
@@ -54,11 +54,14 @@ Use the correct filter for each entity type. Do NOT guess — only use filters t
 - People come most active first, so a `limit` keeps the ones the user is most in touch with
 - Do NOT use `bodyContains` for where someone lives — a person's location is not in their body text
 
-**Slack channels** → `toContains: "#channel-name"`
-- Works on: messages, videos
-- Channel content stores the channel in the `to:` field with the `#` prefix (e.g. `to: "#next-data"`)
-- Query BOTH root fields — channel messages are `messages`, Looms/recordings posted to the channel are `videos`: `messages(where: { toContains: "#finance-updates" }, limit: 20) { from to when date summary markdown path }` plus the same `where` on `videos`
-- Do NOT add `medium` to channel queries — the `#` prefix already implies Slack, and channel videos have `medium: "Loom"`/`"Video"`, not `"Slack"`
+**Slack channels** → `to: "#channel-name"`
+- Match a named channel with `to` and its exact lowercase name including `#`. Exclude it with `toNot`.
+  Reserve `toContains` for partial searches because `#atlas` would also match `#atlas-news`.
+- For messages use
+  `messages(where: { medium: "Slack", to: "#atlas" }, limit: 20) { from to when { datetime } date summary markdown path }`.
+- For channel context also query
+  `videos(where: { to: "#atlas" }, limit: 20) { from to when { datetime } date summary markdown path }`.
+  Omit `medium` on videos because recordings can have a different medium such as Loom.
 - Use `involves` for people, not channels
 
 **Tags** → `tagsContains`, `tagsContainsAny`, `tagsContainsAll`, or `tagsStartsWith`

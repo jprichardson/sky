@@ -489,6 +489,8 @@ const FILTER_TYPES: Record<string, FilterDef> = {
       recent: 'String',
       from: 'String',
       fromNot: 'String',
+      to: 'String',
+      toNot: 'String',
       toContains: 'String',
       toNotContains: 'String',
       medium: 'String',

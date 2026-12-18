@@ -484,6 +484,44 @@ test('executeQuery - involvesAny and involvesAll work end-to-end against the sch
   })
 })
 
+test('executeQuery - message recipients support exact inclusion and exclusion alongside substring searches', async () => {
+  const messages = [
+    ['Slack', '#atlas'],
+    ['Slack', '#atlas-news'],
+    ['Email', 'Jane Doe'],
+    ['Email', 'Jane Doe, Sam Smith'],
+  ].map(([medium, to], i) => ({
+    doc: new Document({ medium, to }, 'See #atlas for the discussion.'),
+    path: `/test/time/2031/W03/01-16/actions/messages/Example-${i}.md`,
+  }))
+  const store = { ...createMockStore(), time: createMockCollection(messages) } as unknown as MarkdownStore
+  const result = await executeQuery(
+    `{
+      channel: messages(where: { medium: "Slack", to: "#atlas" }) { to }
+      others: messages(where: { medium: "Slack", toNot: "#atlas" }) { to }
+      partial: messages(where: { toContains: "#atlas" }) { to }
+      excluded: messages(where: { toNotContains: "#atlas", medium: "Slack" }) { to }
+      recipient: messages(where: { to: "Jane Doe" }) { to }
+    }`,
+    store,
+  )
+  assert({
+    given: 'channels with overlapping names and email addressed to one or several people',
+    should: 'compare the whole recipient for to and toNot and keep partial matching opt-in',
+    actual: { errors: result.errors, data: structuredClone(result.data) },
+    expected: {
+      errors: undefined,
+      data: {
+        channel: [{ to: '#atlas' }],
+        others: [{ to: '#atlas-news' }],
+        partial: [{ to: '#atlas' }, { to: '#atlas-news' }],
+        excluded: [],
+        recipient: [{ to: 'Jane Doe' }],
+      },
+    },
+  })
+})
+
 test('executeQuery - toContains filters channel messages and videos', async () => {
   const store = createMockStore()
 

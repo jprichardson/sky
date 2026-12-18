@@ -23,6 +23,8 @@ import {
 export interface MessageFilter extends DatedFilter, TagFilter, TextFilter, InvolvesFilter {
   from?: string
   fromNot?: string
+  to?: string
+  toNot?: string
   toContains?: string
   toNotContains?: string
   medium?: string
@@ -37,6 +39,8 @@ export function matchesMessageFilter(
   if (!matchesDatedFilter(doc, filter, path)) return false
   if (filter.from && !matchesExact(doc, 'from', filter.from)) return false
   if (filter.fromNot && matchesExact(doc, 'from', filter.fromNot)) return false
+  if (filter.to && !matchesExact(doc, 'to', filter.to)) return false
+  if (filter.toNot && matchesExact(doc, 'to', filter.toNot)) return false
   if (filter.toContains && !matchesContains(doc, 'to', filter.toContains)) return false
   if (filter.toNotContains && matchesContains(doc, 'to', filter.toNotContains)) return false
   if (filter.medium && !matchesExact(doc, 'medium', filter.medium)) return false
